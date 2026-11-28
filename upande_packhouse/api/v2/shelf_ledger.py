@@ -33,7 +33,7 @@ from upande_packhouse.api.v2.core import stock
 
 OUT_LABEL = {
 	"Issued to Sales Order": "Issued to an order",
-	"Offline Issuing": "Removed offline (farm app)",
+	"Offline Issuing": "Removed via app",
 	"Issued from Coldstore": "Issued from the cold store",
 	"Transferred (Trolley/Truck)": "Taken for transfer (trolley or truck)",
 	"Transferred (Shelf-to-Shelf)": "Moved to another shelf",
@@ -51,11 +51,12 @@ EXIT_ENTRIES = {
 	"Discard": "Discarded",
 	"Issuing From Cold Store": "Issued from the cold store",
 	"Issue From The Cold Store": "Issued from the cold store",
-	"Offline Issuing": "Removed offline",
+	"Offline Issuing": "Removed via app",
 }
 CHUNK = 500
 S2S_SECONDS = 30
 RESHELVE_HOURS = 24
+WHY_ROLES = {"System Manager", "Packhouse Manager", "Stock Manager"}  # who sees the reconciliation detail
 PULL_TOLERANCE = timedelta(seconds=3)  # a lot is closed a moment after its last draw
 
 
@@ -128,9 +129,11 @@ def get_ledger(farm: str | None = None, day: str | None = None):
 			res["moves"].sort(key=lambda m: (m["t"], m["k"] != "i"))
 		out.update(res, discard_days=age)
 		out["live"] = None
+		out["can_see_why"] = bool(WHY_ROLES & set(frappe.get_roles()))
 		if d == getdate(today()):
 			out["live"] = {"stems": sum(float(r.stems or 0) for r in stock.bucket_rows(farms=scope))}
-			out["gap"] = _gap(scope, res, now, age)
+			if out["can_see_why"]:
+				out["gap"] = _gap(scope, res, now, age)
 		return out
 	except frappe.PermissionError:
 		raise
@@ -144,7 +147,8 @@ def build(farm, day, now, discard_days):
 	start = datetime.combine(day, time.min)
 	end = min(start + timedelta(days=1), now)
 	age = timedelta(days=discard_days)
-	lots = _read_lots(farm, start, end, age)
+	live_keys = _live_keys(farm)
+	lots = _read_lots(farm, start, end, age, live_keys)
 	# the same buckets' earlier lots take issues first-shelved-first too: needed to place issues, never shown
 	lots += _read_context(farm, lots, end)
 	for l in lots:
@@ -155,7 +159,7 @@ def build(farm, day, now, discard_days):
 			0,
 			"",
 		)
-	_date_open_lots(lots, end, age)
+	_date_open_lots(lots, end, age, live_keys)
 	left_out, order_of = _place_pulls(lots, end)
 	for l in lots:
 		l["rem"] = l["q"] - sum(p[1] for p in l["pulls"])
@@ -272,9 +276,24 @@ def _move(l, kind, t, label, qty, ref="", so="", inferred=0, why=""):
 	}
 
 
-def _read_lots(farm, start, end, age):
+def _live_keys(farm):
+	"""(bucket, variety, stem length) with stems on the farm's shelves right now: the one thing that shows an old,
+	never-closed lot is still there."""
+	return {
+		(r["b"], r["v"], r["l"])
+		for r in _rows(
+			"""SELECT DISTINCT si.bucket_id b, si.variety v, COALESCE(si.stem_length, '') l
+			   FROM `tabShelf Item` si JOIN `tabShelf` s ON s.name = si.parent
+			   WHERE s.farm = %s AND si.stem_qty > 0""",
+			(farm,),
+		)
+	}
+
+
+def _read_lots(farm, start, end, age, live_keys):
 	"""Lots on the farm's shelves at any time in the day. A lot the log never closed and shelved before `age` ago was
-	over before the day (the discard age), so those are not read at all."""
+	over before the day (the discard age), unless the live shelf still holds that bucket, variety and length: then it
+	is still there and is read."""
 	lots = _rows(
 		"""SELECT name, bucket_id, shelf, variety, stem_length, stem_qty, shelved_on, removed_on, reason
 		   FROM `tabShelving Log`
@@ -282,6 +301,17 @@ def _read_lots(farm, start, end, age):
 		     AND ((removed_on IS NOT NULL AND removed_on >= %(start)s) OR (removed_on IS NULL AND shelved_on >= %(floor)s))""",
 		{"f": farm, "end": end, "start": start, "floor": start - age},
 	)
+	have = {l["name"] for l in lots}
+	for c in _chunks(sorted({b for b, _v, _l in live_keys if b})):
+		for l in _rows(
+			"""SELECT name, bucket_id, shelf, variety, stem_length, stem_qty, shelved_on, removed_on, reason
+			   FROM `tabShelving Log`
+			   WHERE farm = %(f)s AND bucket_id IN %(c)s AND removed_on IS NULL AND shelved_on IS NOT NULL
+			     AND shelved_on < %(floor)s""",
+			{"f": farm, "c": c, "floor": start - age},
+		):
+			if l["name"] not in have and (l["bucket_id"], l["variety"], l["stem_length"] or "") in live_keys:
+				lots.append(l)
 	for l in lots:
 		l["q"] = float(l["stem_qty"] or 0)
 		l["shelf"] = l["shelf"] or "(no shelf)"
@@ -317,7 +347,7 @@ def _read_context(farm, lots, end):
 	return extra
 
 
-def _date_open_lots(lots, end, age):
+def _date_open_lots(lots, end, age, live_keys):
 	"""When a lot the log never closed was really over, and why: the first of the evidence below that is before `end`."""
 	never = [l for l in lots if not l["removed_on"]]
 	buckets = sorted({l["bucket_id"] for l in never if l["bucket_id"]})
@@ -355,13 +385,12 @@ def _date_open_lots(lots, end, age):
 			for t, _k in harvests[l["bucket_id"]]
 			if t > t0
 		]
-		cand.append(
-			(
-				t0 + age,
-				"Aged out",
-				f"still open {int(age.total_seconds() // 86400)} days after shelving, past the discard age",
-			)
-		)
+		if (l["bucket_id"], l["variety"], l["len"]) not in live_keys:
+			# only a lot the live shelf no longer holds can have aged out; one still on the shelf has not left
+			cand.append((t0 + age, "Aged out", f"still open {int(age.total_seconds() // 86400)} days after shelving, past the discard age"))
+		if not cand:
+			l["exit_at"] = None  # nothing shows it left: still on the shelf
+			continue
 		t, label, why = min(cand, key=lambda x: x[0])
 		if t < end:
 			l["exit_at"], l["exit_label"], l["inferred"], l["why"] = t, label, 1, why
