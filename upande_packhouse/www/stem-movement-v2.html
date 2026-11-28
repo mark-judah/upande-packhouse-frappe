@@ -69,7 +69,7 @@
   const JOURNEY = "/packhouse-dashboard-v2/bucket-journey-v2?mode=bucket&q=";
   const ALLOCATION = "/packhouse-dashboard-v2/sales-allocation-v2?sales_order=";
   const IN_ORDER = ["Shelved from receiving", "Reshelved after a clear", "Arrived from another shelf", "Arrived from another farm (trolley or truck)", "Returned from trolley or truck"];
-  const OUT_ORDER = ["Issued to an order", "Issued to an order (offline)", "Issued to an order (no pick row)", "Removed via app", "Used as a replacement bucket", "Shelf cleared", "Moved to another shelf", "Taken for transfer (trolley or truck)", "Issued from the cold store", "Discarded", "Clean-up (stale allocation)", "Aged out"];
+  const OUT_ORDER = ["Issued to an order", "Issued to an order (offline)", "Issued to an order (no pick row)", "Issued Offline (Via App)", "Used as a replacement bucket", "Shelf cleared", "Moved to another shelf", "Taken for transfer (trolley or truck)", "Issued from the cold store", "Discarded", "Clean-up (stale allocation)", "Aged out"];
   const esc = PH.esc, N = PH.fmt.num;
   const st = PH.state({ farm: "", day: "", q: "", variety: "", len: "", types: "" });
   let data = null, seq = 0, table = null, view = [];
@@ -136,7 +136,7 @@
   }
 
   let whyOpen = false;
-  /** Sales see one plain line about how far the movements explain the shelf; the causes are for the roles in `can_see_why`. */
+  /** Everyone sees one plain line about how far the movements explain the shelf; "Why?" shows the causes. */
   function paintNotes(all, filtered) {
     const out = [];
     if (isToday() && data.live && !filtered) {
@@ -148,7 +148,7 @@
         const msg = diff < 0
           ? `${N(-diff)} stems on the shelf have no movement recorded today`
           : `${N(diff)} stems recorded as movements are not on the shelf`;
-        out.push(`<div class="ph-notice sm-note"><div>The movements below explain ${pct}% of the stock on the shelf now: ${msg}.${data.can_see_why ? ` <button type="button" class="ph-btn ph-btn--ghost ph-btn--sm" id="why-toggle">${whyOpen ? "Hide why" : "Why?"}</button>` : ""}${data.can_see_why && whyOpen ? whyDetail(all, diff) : ""}</div></div>`);
+        out.push(`<div class="ph-notice sm-note"><div>The movements below explain ${pct}% of the stock on the shelf now: ${msg}.${` <button type="button" class="ph-btn ph-btn--ghost ph-btn--sm" id="why-toggle">${whyOpen ? "Hide why" : "Why?"}</button>`}${whyOpen ? whyDetail(all, diff) : ""}</div></div>`);
       }
     }
     PH.$("#notes").innerHTML = out.join("");
