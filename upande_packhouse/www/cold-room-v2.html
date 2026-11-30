@@ -57,7 +57,6 @@
   <div>
     <div class="ph-head__eyebrow">Packhouse · Tracking</div>
     <h1 class="ph-head__title">Cold Room</h1>
-    <p class="ph-head__sub" id="sub">Live cold store stock and shelf capacity</p>
   </div>
   <div class="ph-head__tools">
     <button class="ph-btn" id="export" disabled title="Exports the capacity table; while a list is open, exports that list"><svg class="ph-ic" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>Export capacity CSV</button>
@@ -78,7 +77,6 @@
     <input type="date" id="f-from" aria-label="From"><span class="ph-daterange__sep">→</span><input type="date" id="f-to" aria-label="To">
   </label>
 </div>
-<p class="ph-muted" id="scope" style="margin:calc(-1 * var(--sp-2)) 0 var(--sp-4)"></p>
 
 
 <section class="ph-kpis" id="kpis"></section>
@@ -88,29 +86,29 @@
   <section class="ph-card" id="cap-card">
     <div class="ph-card__head">
       <h2 class="ph-card__title">Cold room capacity</h2>
-      <span class="ph-card__meta" id="cap-meta">buckets on shelves vs shelf capacity · click a store for its shelves</span>
+      <span class="ph-card__meta" id="cap-meta"></span>
     </div>
     <div id="cap"></div>
   </section>
 
   <div class="ph-row ph-row--2">
     <section class="ph-card">
-      <div class="ph-card__head"><h2 class="ph-card__title">Stock age</h2><span class="ph-card__meta">stems on shelf by days since harvest · click a bar</span></div>
+      <div class="ph-card__head"><h2 class="ph-card__title">Stock age</h2><span class="ph-card__meta">days since harvest</span></div>
       <div class="ph-chart ph-chart--lg" id="c-age"></div>
     </section>
     <section class="ph-card">
-      <div class="ph-card__head"><h2 class="ph-card__title">Stems by variety</h2><span class="ph-card__meta" id="variety-meta">top 15 · click a bar</span></div>
+      <div class="ph-card__head"><h2 class="ph-card__title">Stems by variety</h2><span class="ph-card__meta" id="variety-meta">top 15</span></div>
       <div class="ph-chart ph-chart--lg" id="c-variety"></div>
     </section>
   </div>
 
   <div class="ph-row ph-row--2">
     <section class="ph-card">
-      <div class="ph-card__head"><h2 class="ph-card__title">Stems by length</h2><span class="ph-card__meta">on shelf · click a bar</span></div>
+      <div class="ph-card__head"><h2 class="ph-card__title">Stems by length</h2><span class="ph-card__meta">on shelf</span></div>
       <div class="ph-chart ph-chart--lg" id="c-length"></div>
     </section>
     <section class="ph-card">
-      <div class="ph-card__head"><h2 class="ph-card__title">Stems by farm</h2><span class="ph-card__meta">on shelf · click a slice</span></div>
+      <div class="ph-card__head"><h2 class="ph-card__title">Stems by farm</h2><span class="ph-card__meta">on shelf</span></div>
       <div class="ph-chart ph-chart--lg" id="c-farm"></div>
     </section>
   </div>
@@ -142,6 +140,7 @@
   let dash = null, buckets = null, bucketsReq = null;
   let temp = null, hum = null;
   let seq = 0, bseq = 0, lastDrill = null;
+  let lastLoad = Promise.resolve(); // the dashboard's latest load: an open drawer redraws once it is in
 
   /* ── Filters ── */
   PH.regionPills("#f-region", st, "region");
@@ -179,13 +178,12 @@
       ["#c-variety", "#c-age", "#c-length", "#c-farm"].forEach((c) => PH.skeleton(c, "block", 6));
     }
     const my = ++seq;
-    return PH.call(API + "get_cold_room", scopeArgs(), { silent: background })
+    lastLoad = PH.call(API + "get_cold_room", scopeArgs(), { silent: background })
       .then((m) => {
         if (my !== seq) return;
         dash = m || {};
         const rf = PH.regionFarms(st.get("region"));
         PH.options("#f-farm", (dash.farm_options || []).filter((f) => !rf || rf.includes(f)), st.get("farm"));
-        renderScope();
         renderKpis();
         renderCapacity();
         PH.$("#conditions").hidden = !dash.sensors_available;
@@ -201,16 +199,9 @@
         PH.error("#cap", e.message, () => load());
         ["#c-variety", "#c-age", "#c-length", "#c-farm", "#c-temp", "#c-hum"].forEach((c) => PH.set(c, ""));
       });
+    return lastLoad;
   }
 
-  function renderScope() {
-    const sc = dash.scope || {}, o = dash.outside_range || {};
-    const range = sc.from_date || sc.to_date ? PH.date.label(sc.from_date, sc.to_date || sc.from_date) : "all dates";
-    let t = "Stock on shelf is the live shelf position, " + (sc.from_date || sc.to_date ? "limited to stems harvested (else shelved) " + range : "all dates") + ".";
-    if (sc.from_date || sc.to_date) t += " " + PH.fmt.num(o.stems || 0) + " more stems on the shelves in these farms were harvested outside this range.";
-    t += " Shelf capacity is always live (dates do not apply). " + (sc.flow_defaulted ? "Received, not shelved covers the last " + (sc.flow_days || 5) + " days (pick a range to change)." : "Received, not shelved uses the same range, by receipt date.");
-    PH.text("#scope", t);
-  }
 
   // Sensor: the selected farm's store from Cold Store Capacity; otherwise the first
   // configured store in scope. Only called when the optional sensors module is present.
@@ -246,30 +237,79 @@
     const c = (dash.bucket_capacity || {}).total || {};
     const sc = dash.scope || {};
     const alarm = c.level === "almost" || c.level === "full";
+    const n = PH.fmt.num;
+    const week = (dash.age_bands || []).filter((x) => x.from_days >= 7).reduce((a, x) => a + (x.stems || 0), 0);
+    const range = sc.from_date || sc.to_date ? PH.date.label(sc.from_date, sc.to_date || sc.from_date) : sc.flow_defaulted ? "last " + (sc.flow_days || 5) + " days" : "all dates";
     PH.kpis("#kpis", [
-      { label: "Stems on shelf", value: t.stems || 0, unit: PH.fmt.plural(t.buckets || 0, "bucket") + " on shelves", dark: true,
-        onClick: openStemsModal, title: "Stems on shelves in the current filters (live shelf position, dates by harvest date). Click for the variety / length / farm rows." },
-      { label: "Total shelves available", value: c.shelves == null ? "—" : c.shelves, unit: c.shelves == null ? "" : PH.fmt.num(c.shelves_empty) + " empty · " + PH.fmt.num(c.shelves_in_use) + " in use",
-        onClick: openAllShelves, title: "Registered shelves in the current farms (live, dates do not apply). Click to list every shelf, empty or in use." },
+      { label: "Stems on shelf", value: t.stems || 0, unit: PH.fmt.plural(t.buckets || 0, "bucket") + " · " + PH.fmt.plural(t.varieties || 0, "variety", "varieties"),
+        trend: { dir: "flat", text: n(t.free || 0) + " free · " + n(t.allocated || 0) + " allocated" }, dark: true, onClick: openStemsModal },
+      { label: "Total shelves available", value: c.shelves == null ? "—" : c.shelves, unit: c.shelves == null ? "" : n(c.shelves_empty) + " empty · " + n(c.shelves_in_use) + " in use",
+        trend: c.shelves == null ? null : { dir: "flat", text: n(c.shelves_full || 0) + " full · " + n(c.shelves_partial || 0) + " half full" }, onClick: openAllShelves },
       { label: "Used capacity", value: c.pct == null ? "—" : PH.fmt.qty(c.pct, 1), suffix: c.pct == null ? "" : "%",
-        unit: PH.fmt.num(c.occupied || 0) + " of " + PH.fmt.num(c.capacity || 0) + " buckets",
-        bar: Math.min(100, c.pct || 0), barClass: LVL_BAR[c.level],
-        trend: c.level ? { dir: alarm ? "down" : c.level === "getting" ? "flat" : "up", text: lvlLabel(c) } : null,
-        onClick: () => openShelfModal(""), title: "Buckets on shelves divided by bucket capacity (" + ((dash.bucket_capacity || {}).buckets_per_shelf || 2) + " buckets per shelf). Click for the shelves behind it." },
+        unit: n(c.occupied || 0) + " of " + n(c.capacity || 0) + " buckets",
+        trend: c.level ? { dir: alarm ? "down" : c.level === "getting" ? "flat" : "up", text: lvlLabel(c) + " · " + n(c.free || 0) + " buckets free" } : null,
+        onClick: () => openShelfModal("") },
       { label: "Average age", value: t.avg_age_days == null ? "—" : PH.fmt.qty(t.avg_age_days, 1), suffix: t.avg_age_days == null ? "" : "d",
-        unit: t.oldest_days != null ? "oldest " + PH.fmt.num(t.oldest_days) + " days" : "no stock",
-        onClick: openAgeModal, title: "Average age of stems on shelf, in days since harvest (shelving date when no harvest date). Stem-weighted: a bucket of 500 stems counts five times a bucket of 100. Click for every bucket by age." },
-      { label: "Received, not shelved", value: ns.buckets || 0, unit: PH.fmt.num(ns.stems || 0) + " stems" + (sc.flow_defaulted ? " · last " + (sc.flow_days || 5) + " days" : ""),
-        onClick: openNotShelvedModal, title: "Buckets received and not yet put on a shelf" + (sc.flow_defaulted ? " (last " + (sc.flow_days || 5) + " days; pick a date range to change)" : " in the date range") + ". Same list as Buckets > Received, not shelved." },
+        unit: t.oldest_days != null ? "oldest " + n(t.oldest_days) + " days" : "no stock",
+        trend: t.avg_age_days == null ? null : { dir: week ? "down" : "flat", text: n(week) + " stems 7 days or older" }, onClick: openAgeModal },
+      { label: "Received, not shelved", value: ns.buckets || 0, unit: n(ns.stems || 0) + " stems",
+        trend: { dir: "flat", text: "received " + range }, onClick: openNotShelvedModal },
     ]);
   }
 
-  /* KPI and chart drilldowns: read-only lists whose totals equal the figure clicked */
-  function drill(title, sub, size) {
+  /* KPI and chart drilldowns: read-only lists whose totals equal the figure clicked. Each opens from the right with
+     the page's filters on top (site, crop, farm, dates): they are the page's own, so the page follows them, and the
+     list is built again by `fill` for the new filters. */
+  const SCOPE_KEYS = ["region", "crop", "farm", "from", "to", "alld"];
+  function drill(title, sub, size, fill) {
+    let alive = true;
     const body = document.createElement("div");
-    const m = PH.modal({ title, sub, body, size: size || "xl", drawer: true });
+    const m = PH.modal({ title, sub: sub || " ", body, size: size || "xl", drawer: true, onClose: () => { alive = false; } });
     lastDrill = null;
-    return { body, m };
+    // the drawer's controls bind to the page state through this relay, quiet once the drawer is closed
+    const subs = [];
+    const rst = { get: st.get, set: (p, o) => st.set(p, o), on: (fn) => subs.push(fn), defaults: st.defaults };
+    st.on((v, changed) => {
+      if (alive) subs.forEach((fn) => { try { fn(v, changed); } catch (e) { console.error(e); } });
+    });
+    const bar = document.createElement("div");
+    bar.className = "ph-filters";
+    bar.style.marginBottom = "var(--sp-4)";
+    bar.innerHTML = '<div class="ph-pills" data-f="region"></div>'
+      + '<div class="ph-pills" data-f="crop"><button data-value="all">All crops</button><button data-value="standard">Standards</button><button data-value="spray">Sprays</button><button data-value="fillers">Fillers</button></div>'
+      + '<select class="ph-select" data-f="farm" aria-label="Farm"><option value="">All farms</option></select>'
+      + '<div class="ph-pills" data-f="preset"><button data-value="all">All dates</button><button data-value="today">Today</button><button data-value="7d">7 days</button><button data-value="30d">30 days</button></div>'
+      + '<label class="ph-daterange"><input type="date" data-f="from" aria-label="From"><span class="ph-daterange__sep">→</span><input type="date" data-f="to" aria-label="To"></label>';
+    const host = document.createElement("div");
+    body.append(bar, host);
+    const q = (k) => bar.querySelector('[data-f="' + k + '"]');
+    PH.regionPills(q("region"), rst, "region");
+    PH.pills(q("crop"), rst, "crop");
+    PH.bindSelect(q("farm"), rst, "farm");
+    PH.dateRange({ pills: q("preset"), from: q("from"), to: q("to"), state: rst });
+    const allBtn = q("preset").querySelector('[data-value="all"]');
+    allBtn.addEventListener("click", () => st.set({ alld: true, from: "", to: "" }));
+    const paint = () => {
+      allBtn.classList.toggle("is-on", !!st.get("alld") || (!st.get("from") && !st.get("to")));
+      const rf = PH.regionFarms(st.get("region"));
+      PH.options(q("farm"), ((dash && dash.farm_options) || []).filter((f) => !rf || rf.includes(f)), st.get("farm"));
+    };
+    const d = { m, body: host, sub: (t) => PH.text(m.el.querySelector(".ph-modal__sub"), t) };
+    const run = () => {
+      if (!alive) return;
+      paint();
+      lastDrill = null;
+      if (fill) fill(d);
+    };
+    rst.on((v, changed) => {
+      paint();
+      if (fill && changed.some((k) => SCOPE_KEYS.includes(k))) {
+        PH.skeleton(host, "rows", 6);
+        lastLoad.then(run, run);
+      }
+    });
+    run();
+    return d;
   }
   function drillTable(d, name, rows, cfg) {
     lastDrill = { name, rows, cols: cfg.columns };
@@ -322,66 +362,77 @@
     host.querySelector("[data-floor-days]").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; pick = b.dataset.day; show(); });
     show();
   }
-  /* Stock rows (one per bucket / variety / length) behind a number, filtered by `pick` */
+  /* Stock rows (one per bucket / variety / length) behind a number, filtered by `pick`, with a variety pick */
   function openStockRows(title, sub, pick, name) {
-    const d = drill(title, sub);
-    PH.skeleton(d.body, "rows", 6);
-    ensureBuckets().then((b) => {
-      if (!b) return PH.error(d.body, "Could not load buckets");
-      const all = (b.age || []).filter(pick).sort((x, y) => (y.age_days || 0) - (x.age_days || 0));
-      if (!all.length) return PH.empty(d.body, "No stems here", "Nothing on the shelves matches.");
-      // crop and variety within the list
-      const f = { crop: "all", variety: "" };
-      const crops = [["all", "All crops"], ["standard", "Standards"], ["spray", "Sprays"], ["fillers", "Fillers"]];
-      const bar = document.createElement("div");
-      bar.className = "ph-filters";
-      bar.style.marginBottom = "var(--sp-4)";
-      bar.innerHTML = '<div class="ph-pills" data-crop>' + crops.map(([v, l]) => '<button type="button" data-value="' + v + '">' + l + "</button>").join("") + "</div>"
-        + '<select class="ph-select" data-variety aria-label="Variety"></select>';
-      const host = document.createElement("div");
-      PH.set(d.body, "");
-      d.body.append(bar, host);
-      const sel = bar.querySelector("[data-variety]");
-      const show = () => {
-        bar.querySelectorAll("[data-crop] button").forEach((x) => x.classList.toggle("is-on", x.dataset.value === f.crop));
-        const inCrop = all.filter((r) => f.crop === "all" || r.crop === f.crop);
-        const varieties = [...new Set(inCrop.map((r) => r.variety).filter(Boolean))].sort();
-        if (f.variety && !varieties.includes(f.variety)) f.variety = "";
-        sel.innerHTML = '<option value="">All varieties</option>' + varieties.map((v) => '<option value="' + PH.esc(v) + '"' + (v === f.variety ? " selected" : "") + ">" + PH.esc(v) + "</option>").join("");
-        const rows = inCrop.filter((r) => !f.variety || r.variety === f.variety);
-        const stems = rows.reduce((a, r) => a + (r.stems || 0), 0);
-        PH.text(d.m.el.querySelector(".ph-modal__sub"), sub + " · " + PH.fmt.num(stems) + " stems in " + PH.fmt.plural(new Set(rows.map((r) => r.bucket_id)).size, "bucket"));
-        lastDrill = { name: name + (f.crop === "all" ? "" : "-" + f.crop) + (f.variety ? "-" + f.variety : ""), rows, cols: BUCKET_COLS };
-        if (!rows.length) return PH.empty(host, "No stems here", "Nothing on the shelves matches.");
-        PH.table(host, { rows, columns: BUCKET_COLS, pageSize: 100, tall: true });
-      };
-      bar.querySelector("[data-crop]").addEventListener("click", (e) => { const x = e.target.closest("button"); if (!x) return; f.crop = x.dataset.value; show(); });
-      sel.addEventListener("change", () => { f.variety = sel.value; show(); });
-      show();
-    }).catch((e) => PH.error(d.body, e.message));
+    let variety = "";
+    let age = "";
+    drill(title, sub, "xl", (d) => {
+      PH.skeleton(d.body, "rows", 6);
+      ensureBuckets().then((b) => {
+        if (!b) return PH.error(d.body, "Could not load buckets");
+        const all = (b.age || []).filter(pick).sort((x, y) => (y.age_days || 0) - (x.age_days || 0));
+        if (!all.length) {
+          d.sub(sub + " · 0 stems");
+          return PH.empty(d.body, "No stems here", "Nothing on the shelves matches.");
+        }
+        PH.set(d.body, '<div class="ph-filters" style="margin-bottom:var(--sp-4)"><select class="ph-select" data-variety aria-label="Variety"></select><select class="ph-select" data-age aria-label="Age"></select></div><div data-rows></div>');
+        const sel = d.body.querySelector("[data-variety]");
+        const ageSel = d.body.querySelector("[data-age]");
+        const host = d.body.querySelector("[data-rows]");
+        // a bucket's age in whole days; Day 0 to Day 15, then one choice for anything older
+        const dayOf = (r) => Math.max(0, Math.round(r.age_days || 0));
+        const ageKey = (r) => (dayOf(r) > 15 ? "16+" : String(dayOf(r)));
+        const AGES = Array.from({ length: 16 }, (_, i) => [String(i), "Day " + i]).concat([["16+", "Over 15 days"]]);
+        const show = () => {
+          const varieties = [...new Set(all.map((r) => r.variety).filter(Boolean))].sort();
+          if (variety && !varieties.includes(variety)) variety = "";
+          sel.innerHTML = '<option value="">All varieties</option>' + varieties.map((v) => '<option value="' + PH.esc(v) + '"' + (v === variety ? " selected" : "") + ">" + PH.esc(v) + "</option>").join("");
+          const ofVariety = all.filter((r) => !variety || r.variety === variety);
+          const count = {};
+          ofVariety.forEach((r) => { count[ageKey(r)] = (count[ageKey(r)] || 0) + (r.stems || 0); });
+          ageSel.innerHTML = '<option value="">All ages</option>' + AGES.map(([k, l]) => '<option value="' + k + '"' + (k === age ? " selected" : "") + (count[k] ? "" : " disabled") + ">" + l + (count[k] ? " · " + PH.fmt.num(count[k]) : "") + "</option>").join("");
+          const rows = ofVariety.filter((r) => !age || ageKey(r) === age);
+          const stems = rows.reduce((a, r) => a + (r.stems || 0), 0);
+          d.sub(sub + " · " + PH.fmt.num(stems) + " stems in " + PH.fmt.plural(new Set(rows.map((r) => r.bucket_id)).size, "bucket"));
+          lastDrill = { name: name + (variety ? "-" + variety : "") + (age ? "-day-" + age : ""), rows, cols: BUCKET_COLS };
+          PH.table(host, { rows, columns: BUCKET_COLS, pageSize: 100, tall: true });
+        };
+        sel.addEventListener("change", () => { variety = sel.value; show(); });
+        ageSel.addEventListener("change", () => { age = ageSel.value; show(); });
+        show();
+      }).catch((e) => PH.error(d.body, e.message));
+    });
   }
   function openStemsModal() {
-    const rows = shelfRows().filter((r) => r.shelved > 0);
-    const t = dash.totals || {};
-    const d = drill("Stems on shelf", PH.fmt.num(t.stems || 0) + " stems · " + PH.fmt.plural(t.buckets || 0, "bucket") + " · by variety, length and farm");
-    drillTable(d, "stems-on-shelf", rows, { sort: { key: "shelved", dir: "desc" },
-      columns: [{ key: "variety", label: "Variety", cls: "is-strong" }, { key: "stem_length", label: "Length", format: (v) => v || "N/A" }, { key: "farm", label: "Farm" },
-        numCol("shelved", "Stems"), numCol("buckets", "Buckets"), { key: "avg_age_days", label: "Avg age (d)", num: true, format: (v) => (v == null ? "—" : PH.fmt.qty(v, 1)) }] });
+    const subOf = () => { const t = (dash && dash.totals) || {}; return PH.fmt.num(t.stems || 0) + " stems · " + PH.fmt.plural(t.buckets || 0, "bucket"); };
+    drill("Stems on shelf", subOf(), "xl", (d) => {
+      if (!dash) return PH.error(d.body, "Could not load cold room data");
+      d.sub(subOf());
+      drillTable(d, "stems-on-shelf", shelfRows().filter((r) => r.shelved > 0), { sort: { key: "shelved", dir: "desc" },
+        columns: [{ key: "variety", label: "Variety", cls: "is-strong" }, { key: "stem_length", label: "Length", format: (v) => v || "N/A" }, { key: "farm", label: "Farm" },
+          numCol("shelved", "Stems"), numCol("buckets", "Buckets"), { key: "avg_age_days", label: "Avg age (d)", num: true, format: (v) => (v == null ? "—" : PH.fmt.qty(v, 1)) }] });
+    });
   }
   function openAllShelves() { openShelfModal("", true); }
   function openAgeModal() {
-    const t = dash.totals || {};
-    openStockRows("Average age", "Stem-weighted mean " + (t.avg_age_days == null ? "—" : PH.fmt.qty(t.avg_age_days, 1) + " days") + " · age = days since harvest (else shelving), oldest first", () => true, "average-age");
+    const t = (dash && dash.totals) || {};
+    openStockRows("Average age", "Average " + (t.avg_age_days == null ? "—" : PH.fmt.qty(t.avg_age_days, 1) + " days"), () => true, "average-age");
   }
   function openNotShelvedModal() {
-    const ns = (dash.flows || {}).not_shelved || {};
-    const d = drill("Received, not shelved", PH.fmt.plural(ns.buckets || 0, "bucket") + " · " + PH.fmt.num(ns.stems || 0) + " stems waiting for a shelf" + ((dash.scope || {}).flow_defaulted ? " · received in the last " + ((dash.scope || {}).flow_days || 5) + " days" : ""));
-    PH.skeleton(d.body, "rows", 4);
-    ensureBuckets().then((b) => {
-      if (!b) return PH.error(d.body, "Could not load buckets");
-      PH.set(d.body, "");
-      floorView(d.body, b.received_not_shelved || [], "received-not-shelved");
-    }).catch((e) => PH.error(d.body, e.message));
+    const subOf = () => {
+      const ns = ((dash && dash.flows) || {}).not_shelved || {};
+      const sc = (dash && dash.scope) || {};
+      return PH.fmt.plural(ns.buckets || 0, "bucket") + " · " + PH.fmt.num(ns.stems || 0) + " stems" + (sc.flow_defaulted ? " · last " + (sc.flow_days || 5) + " days" : "");
+    };
+    drill("Received, not shelved", subOf(), "xl", (d) => {
+      d.sub(subOf());
+      PH.skeleton(d.body, "rows", 4);
+      ensureBuckets().then((b) => {
+        if (!b) return PH.error(d.body, "Could not load buckets");
+        PH.set(d.body, "");
+        floorView(d.body, b.received_not_shelved || [], "received-not-shelved");
+      }).catch((e) => PH.error(d.body, e.message));
+    });
   }
   /* chart bars */
   const openVariety = (v) => openStockRows(v, "Variety " + v + " on shelf", (r) => r.variety === v, "variety-" + v);
@@ -422,7 +473,7 @@
     const stores = ((c && c.stores) || []).filter((s) => s.capacity > 0 || s.occupied > 0).sort((a, b) => (b.pct == null ? -1 : b.pct) - (a.pct == null ? -1 : a.pct) || a.farm.localeCompare(b.farm));
     if (!c || !c.total || !stores.length) return PH.empty("#cap", "No cold stores in these filters", "No shelves are registered for the selected farms.");
     const lv = c.levels.slice().sort((a, b) => a.from_pct - b.from_pct).map((l) => l.from_pct).join(" / ");
-    PH.text("#cap-meta", "buckets on shelves vs shelf capacity · live, dates do not apply");
+    PH.text("#cap-meta", "");
     const total = stores.length > 1 ? rowHtml(Object.assign({ farm_key: "" }, c.total), { total: true, title: allStoresLabel() }) : "";
     const note = c.total.shared_buckets > 0 ? ` ${PH.fmt.plural(c.total.shared_buckets, "bucket")} sit${c.total.shared_buckets === 1 ? "s" : ""} in more than one store (reused bucket ids); the total counts each once.` : "";
     PH.set("#cap", `<div class="cr-cols"><span>Cold store</span><span>Buckets used / capacity</span><span>Shelves: full · half · empty</span></div>` + total + stores.map((s) => rowHtml(s)).join("") +
@@ -449,12 +500,16 @@
     });
   }
   function openShelfModal(farmKey, withEmpty) {
-    const bc = dash.bucket_capacity || {};
     const noFarm = farmKey === null; // the store of shelves with no farm
-    const g = noFarm ? (bc.stores || []).find((s) => !s.farm_key) : farmKey ? (bc.stores || []).find((s) => s.farm_key === farmKey) : bc.total;
-    const body = document.createElement("div");
-    lastDrill = null;
-    const m = PH.modal({ title: withEmpty ? "Total shelves available" : (noFarm ? "No farm" : farmKey || allStoresLabel()) + " · shelves", size: "xl", sub: g ? PH.fmt.num(g.occupied) + " of " + PH.fmt.num(g.capacity) + " buckets (" + pctText(g) + ")" : "", body, drawer: true });
+    const storeOf = () => {
+      const bc = (dash && dash.bucket_capacity) || {};
+      return noFarm ? (bc.stores || []).find((s) => !s.farm_key) : farmKey ? (bc.stores || []).find((s) => s.farm_key === farmKey) : bc.total;
+    };
+    const g0 = storeOf();
+    drill(withEmpty ? "Total shelves available" : (noFarm ? "No farm" : farmKey || allStoresLabel()) + " · shelves", g0 ? PH.fmt.num(g0.occupied) + " of " + PH.fmt.num(g0.capacity) + " buckets (" + pctText(g0) + ")" : "", "xl", (d) => {
+    const bc = (dash && dash.bucket_capacity) || {};
+    const g = storeOf();
+    const body = d.body;
     PH.skeleton(body, "rows", 6);
     const args = Object.assign({}, scopeArgs());
     if (noFarm) args.shelf_farm = ""; else if (farmKey) args.shelf_farm = farmKey;
@@ -466,7 +521,7 @@
       const lead = withEmpty
         ? PH.fmt.num(r.registered_shelves) + " shelves registered: " + PH.fmt.num(r.occupied_shelves) + " in use, " + PH.fmt.num(r.empty_shelves) + " empty."
         : (g ? PH.fmt.num(g.occupied) + " of " + PH.fmt.num(g.capacity) + " buckets (" + pctText(g) + "). " : "") + PH.fmt.num(r.over_shelves) + " shelves hold more than " + (bc.buckets_per_shelf || 2) + " buckets.";
-      PH.text(m.el.querySelector(".ph-modal__sub"), lead + " Click a shelf to see its buckets.");
+      d.sub(lead);
       // Full (no room left), half full (some room, some buckets) and empty: three lists of the same shelves.
       const room = (sh) => sh.capacity || bc.buckets_per_shelf || 2;
       const groups = {
@@ -492,6 +547,7 @@
       });
       show();
     }).catch((e) => PH.error(body, e.message));
+    });
   }
 
   /* ── Charts ── */
@@ -505,7 +561,7 @@
     if (!dash) return;
     const all = dash.by_variety || [];
     const vs = all.slice(0, 15);
-    PH.text("#variety-meta", "top " + vs.length + " of " + all.length + " · click a bar");
+    PH.text("#variety-meta", "top " + vs.length + " of " + all.length);
     chartOrEmpty("#c-variety", vs.length, "No stems on shelf", {
       type: "bar", horizontal: true, labels: vs.map((x) => x.variety), series: [{ label: "Stems", data: vs.map((x) => x.stems) }],
       onClick: (i, label) => openVariety(label),
