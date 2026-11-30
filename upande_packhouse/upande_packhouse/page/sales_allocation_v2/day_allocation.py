@@ -4448,6 +4448,10 @@ def _share_split(sales_order_item, variety, give, message=None):
 		)
 	share = give / stems
 	cols = set(frappe.db.get_table_columns("Sales Order Item"))
+	# the variety already has a line in this part of the mix: the stems go onto it, never a second line of it
+	target = _same_variety_line(row, variety)
+	if target:
+		return _give_to_line(row, target, give, share, boxes, cols, message)
 	item = frappe.db.get_value("Item", variety, ["item_name", "description"], as_dict=True)
 	new = dict(row)
 	for f in SPLIT_SCALED:
@@ -4506,6 +4510,123 @@ def _share_split(sales_order_item, variety, give, message=None):
 	return {
 		"kept": stems - give,
 		"parts": [{"variety": variety, "stems": give, "sales_order_item": new["name"]}],
+	}
+
+
+def _same_variety_line(row, variety):
+	"""The order's line of `variety` in the same part of the same mix as `row` (its mixed bunch, or its mixed box),
+	at the same length, unit, price and boxes -- the one a share given to `variety` goes onto. None when there is
+	none: a new line is made."""
+	if cint(row.custom_mixed_bunch) and row.custom_bunch_group:
+		part = "IFNULL(custom_mixed_bunch, 0) = 1 AND custom_bunch_group = %(g)s"
+		group = row.custom_bunch_group
+	elif cint(row.custom_mixed_box) and row.custom_mix_group:
+		part = "IFNULL(custom_mixed_box, 0) = 1 AND IFNULL(custom_mixed_bunch, 0) = 0 AND custom_mix_group = %(g)s"
+		group = row.custom_mix_group
+	else:
+		return None
+	found = frappe.db.sql(  # nosemgrep: frappe-sql-format-injection -- `part` is one of the two fixed clauses above
+		"""SELECT * FROM `tabSales Order Item`
+		   WHERE parent = %(so)s AND name != %(me)s AND item_code = %(v)s AND IFNULL(custom_length, '') = %(len)s
+		     AND uom = %(uom)s AND conversion_factor = %(cf)s AND rate = %(rate)s
+		     AND IFNULL(custom_number_of_boxes, 0) = %(boxes)s AND IFNULL(delivered_qty, 0) = 0 AND """
+		+ part
+		+ " ORDER BY idx LIMIT 1",
+		{
+			"so": row.parent,
+			"me": row.name,
+			"v": variety,
+			"len": row.custom_length or "",
+			"uom": row.uom,
+			"cf": row.conversion_factor,
+			"rate": row.rate,
+			"boxes": cint(row.custom_number_of_boxes),
+			"g": group,
+		},
+		as_dict=True,
+	)
+	return found[0] if found else None
+
+
+def _give_to_line(row, target, give, share, boxes, cols, message=None):
+	"""`row` gives `give` stems of its share of every box to `target`, the line its new variety already has in the
+	same part of the mix: one line of the variety, the box holding what it was ordered to. The plan follows: the
+	source's confirmations keep their share, `target`'s grows by what was given (an expected-harvest confirmation
+	of its own when it had none)."""
+	moved = {f: flt(flt(row[f]) * share, 6) for f in SPLIT_SCALED if f in cols and row.get(f) is not None}
+	adds = {f: flt(flt(target.get(f)) + v, 6) for f, v in moved.items()}
+	adds["custom_packrate_mixed_box"] = flt(target.custom_packrate_mixed_box) + give / boxes
+	if target.get("custom_packrate"):
+		adds["custom_packrate"] = str(int(adds["custom_packrate_mixed_box"]))
+	keeps = {f: flt(flt(row[f]) - v, 6) for f, v in moved.items()}
+	keeps["custom_packrate_mixed_box"] = (flt(row.stock_qty) - give) / boxes
+	if row.get("custom_packrate"):
+		keeps["custom_packrate"] = str(int((flt(row.stock_qty) - give) / boxes))
+	for name, sets in ((target.name, adds), (row.name, keeps)):
+		frappe.db.sql(  # nosemgrep: frappe-sql-format-injection -- the columns are the table's own, values are bound
+			"UPDATE `tabSales Order Item` SET {0}, modified = NOW() WHERE name = %(name)s".format(  # nosemgrep
+				", ".join(f"`{k}` = %({k})s" for k in sets)
+			),
+			{**sets, "name": name},
+		)
+	frappe.db.sql("UPDATE `tabSales Order` SET modified = NOW() WHERE name = %s", row.parent)
+
+	# the plan: the source keeps its share, the variety's line takes what was given
+	src = allocation_plan.live_confirmations(soi=row.name)
+	planned = sum(flt(c.stems) for c in src)
+	main = max(src, key=lambda c: flt(c.stems)) if src else None
+	# whole stems, taken off the expected harvest first: what is already held from the shelf stays held
+	to_plan = float(round(planned * share))
+	take = to_plan
+	for c in sorted(src, key=lambda c: (c.source == "Real", -flt(c.stems))):
+		cut = min(flt(c.stems), take)
+		if cut <= 1e-6:
+			continue
+		take -= cut
+		if flt(c.stems) - cut <= 1e-6:
+			allocation_plan.release_confirmation(c.name, "Manual", keep_open=True)
+		else:
+			frappe.db.set_value("Allocation Confirmation", c.name, "stems", flt(c.stems) - cut)
+	if main and to_plan > 1e-6:
+		have = allocation_plan.live_confirmations(soi=target.name)
+		grow = max(have, key=lambda c: flt(c.stems)) if have else None
+		if grow:
+			frappe.db.set_value("Allocation Confirmation", grow.name, "stems", flt(grow.stems) + to_plan)
+		else:
+			from upande_packhouse.api.v2 import allocation_guards as guards
+
+			allocation_plan._confirmation(
+				frappe.get_doc("Allocation Plan", main.plan),
+				{
+					"sales_order": target.parent,
+					"sales_order_item": target.name,
+					"customer": main.customer,
+					"ordered_variety": target.item_code,
+					"ordered_length": target.custom_length,
+					"mix_key": guards._mix_key(target),
+				},
+				"Virtual",
+				to_plan,
+				main.farm,
+				target.item_code,
+				target.custom_length,
+				forecast_basis=main.forecast_basis,
+				team=main.team,
+			)
+	if main:
+		allocation_plan.refresh_mirror(row.parent, row.name, main.farm)
+		allocation_plan.refresh_mirror(row.parent, target.name, main.farm)
+	_split_commit()
+	what = message or "{0} gives {1} stems of each box's share to {2} ({3} boxes)".format(
+		row.item_code, int(give), target.item_code, boxes
+	)
+	frappe.log_error(title="Variety split", message="{0} {1}: {2}".format(row.parent, row.name, what))
+	from upande_packhouse.allocation_log import log
+
+	log("Variety added", what, sales_order_item=row.name)
+	return {
+		"kept": flt(row.stock_qty) - give,
+		"parts": [{"variety": target.item_code, "stems": give, "sales_order_item": target.name}],
 	}
 
 

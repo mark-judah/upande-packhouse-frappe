@@ -863,10 +863,17 @@ def _box_of(ln, boxes):
 	mixed box are one box, box_groups) by its name, a straight line on its own."""
 	key = boxes.get(ln.name) or ("line", ln.name)
 	if key[0] == "line":
-		return {"box": "line", "box_name": "", "box_kind": "Straight"}
+		return {"box": "line", "box_name": "", "box_kind": "Straight", "box_part": ""}
 	kind = "Mixed box" if cint(ln.custom_mixed_box) and not cint(ln.custom_mixed_bunch) else "Mixed bunch"
 	name = (ln.custom_mix_name or str(ln.custom_bunch_group or "").split("::")[0] or "").strip()
-	return {"box": "|".join(str(k) for k in key), "box_name": name, "box_kind": kind}
+	# which part of the box the line fills: one variety can sit in a mixed bunch and in the mixed box both
+	bunch = str(ln.custom_bunch_group or "").split("::")[-1].strip() if kind == "Mixed bunch" else ""
+	part = (
+		_("Mixed bunch {0}").format(bunch)
+		if bunch
+		else (_("Mixed bunch") if kind == "Mixed bunch" else _("Mixed box"))
+	)
+	return {"box": "|".join(str(k) for k in key), "box_name": name, "box_kind": kind, "box_part": part}
 
 
 @frappe.whitelist()
