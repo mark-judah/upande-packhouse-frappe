@@ -235,25 +235,14 @@
     if (!dash) return;
     const t = dash.totals || {}, ns = (dash.flows || {}).not_shelved || {};
     const c = (dash.bucket_capacity || {}).total || {};
-    const sc = dash.scope || {};
-    const alarm = c.level === "almost" || c.level === "full";
     const n = PH.fmt.num;
-    const week = (dash.age_bands || []).filter((x) => x.from_days >= 7).reduce((a, x) => a + (x.stems || 0), 0);
-    const range = sc.from_date || sc.to_date ? PH.date.label(sc.from_date, sc.to_date || sc.from_date) : sc.flow_defaulted ? "last " + (sc.flow_days || 5) + " days" : "all dates";
+    // three rows a tile: the label, the figure and one line
     PH.kpis("#kpis", [
-      { label: "Stems on shelf", value: t.stems || 0, unit: PH.fmt.plural(t.buckets || 0, "bucket") + " · " + PH.fmt.plural(t.varieties || 0, "variety", "varieties"),
-        trend: { dir: "flat", text: n(t.free || 0) + " free · " + n(t.allocated || 0) + " allocated" }, dark: true, onClick: openStemsModal },
-      { label: "Total shelves available", value: c.shelves == null ? "—" : c.shelves, unit: c.shelves == null ? "" : n(c.shelves_empty) + " empty · " + n(c.shelves_in_use) + " in use",
-        trend: c.shelves == null ? null : { dir: "flat", text: n(c.shelves_full || 0) + " full · " + n(c.shelves_partial || 0) + " half full" }, onClick: openAllShelves },
-      { label: "Used capacity", value: c.pct == null ? "—" : PH.fmt.qty(c.pct, 1), suffix: c.pct == null ? "" : "%",
-        unit: n(c.occupied || 0) + " of " + n(c.capacity || 0) + " buckets",
-        trend: c.level ? { dir: alarm ? "down" : c.level === "getting" ? "flat" : "up", text: lvlLabel(c) + " · " + n(c.free || 0) + " buckets free" } : null,
-        onClick: () => openShelfModal("") },
-      { label: "Average age", value: t.avg_age_days == null ? "—" : PH.fmt.qty(t.avg_age_days, 1), suffix: t.avg_age_days == null ? "" : "d",
-        unit: t.oldest_days != null ? "oldest " + n(t.oldest_days) + " days" : "no stock",
-        trend: t.avg_age_days == null ? null : { dir: week ? "down" : "flat", text: n(week) + " stems 7 days or older" }, onClick: openAgeModal },
-      { label: "Received, not shelved", value: ns.buckets || 0, unit: n(ns.stems || 0) + " stems",
-        trend: { dir: "flat", text: "received " + range }, onClick: openNotShelvedModal },
+      { label: "Stems on shelf", value: t.stems || 0, unit: PH.fmt.plural(t.buckets || 0, "bucket"), dark: true, onClick: openStemsModal },
+      { label: "Total shelves available", value: c.shelves == null ? "—" : c.shelves, unit: c.shelves == null ? "" : n(c.shelves_in_use || 0) + " in use of " + n(c.shelves), onClick: openAllShelves },
+      { label: "Used capacity", value: c.pct == null ? "—" : PH.fmt.qty(c.pct, 1), suffix: c.pct == null ? "" : "%", unit: n(c.occupied || 0) + " of " + n(c.capacity || 0) + " buckets", onClick: () => openShelfModal("") },
+      { label: "Average age", value: t.avg_age_days == null ? "—" : PH.fmt.qty(t.avg_age_days, 1), suffix: t.avg_age_days == null ? "" : "d", unit: t.oldest_days != null ? "oldest " + n(t.oldest_days) + " days" : "no stock", onClick: openAgeModal },
+      { label: "Received, not shelved", value: ns.buckets || 0, unit: PH.fmt.plural(ns.stems || 0, "stem"), onClick: openNotShelvedModal },
     ]);
   }
 
