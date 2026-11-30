@@ -1,6 +1,6 @@
-"""Progressive Issuing with Allow Partial Packing: a draft pick list of a partly allocated mix (WR03 COOL MIX,
-20 of 28 boxes allocated, 15 on the shelf, 5 still coming) issues its complete boxes -- its lines being short of
-the boxes still to allocate no longer closes it."""
+"""Progressive Issuing: a draft pick list of a partly allocated mix (WR03 COOL MIX, 20 of 28 boxes allocated, 15
+on the shelf, 5 still coming) issues its complete boxes -- its lines being short of the boxes still to allocate
+no longer closes it, with or without Allow Partial Packing."""
 
 from unittest.mock import patch
 
@@ -27,8 +27,8 @@ class UnitTestProgressivePartialPacking(UnitTestCase):
 	def test_partial_packing_issues_the_complete_boxes(self):
 		self.assertFalse(self._short(partial=True))
 
-	def test_without_partial_packing_a_short_line_still_waits(self):
-		self.assertTrue(self._short(partial=False))
+	def test_without_partial_packing_the_complete_boxes_issue_too(self):
+		self.assertFalse(self._short(partial=False))
 
 	def test_no_complete_box_allocated_still_waits(self):
 		self.assertTrue(self._short(partial=True, complete=0))
