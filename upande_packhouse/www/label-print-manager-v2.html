@@ -281,13 +281,14 @@ button.ll-chip:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
   const INT = {}; // per type: { sig, key } request key for the current intent
   const RP = {};  // per type: reprint state
   const F = {
-    bunch: { farm: "", vsel: [], vopen: false, vact: 0, rows: [], loaded: false, loading: false, q: "", only: false, err: "", note: "", created: false },
+    bunch: { farm: "", len: false, vsel: [], vopen: false, vact: 0, rows: [], loaded: false, loading: false, q: "", only: false, err: "", note: "", created: false },
     bucket: { qty: "" },
     shelf: { rows: [{ prefix: "", row: "", from: 1, to: "" }], levels: { T: true, M: true, B: true } },
     sf_shelf: { rows: [{ row: "", from: 1, to: "" }], levels: { T: true, M: true, B: true } },
     trolley: { rows: [{ farm: "", prefix: "", qty: "", from: "", to: "", auto: true }] },
     staging: { text: "" },
   };
+  try { F.bunch.len = ls.get("ll.bunch.len") === "1"; } catch (e) { F.bunch.len = false; }
   // Trolley rows on a farm's series start after the highest number already made, each row after the one above.
   function trolleyFill() {
     const next = {};
@@ -406,7 +407,7 @@ button.ll-chip:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
     return { count: c.count, why: c.count > max ? "A batch is limited to " + N(max) + " labels" : c.err, sum: c.count ? `<b>${N(c.count)}</b> ${tLabel(t).toLowerCase()} labels · <span class="ph-mono">${esc(c.first)}</span>${c.count > 1 ? ` → <span class="ph-mono">${esc(c.last)}</span>` : ""}` : "Fill in the form to see what will print.", fixed: c };
   }
   function specOf(t) {
-    if (t === "bunch") return { rows: bunchRows().map((r) => ({ farm: F.bunch.farm, variety: r.variety, bunch_size: r.bunch_size, stem_length: r.stem_length, qty: toInt(r.qty) })) };
+    if (t === "bunch") return { rows: bunchRows().map((r) => ({ farm: F.bunch.farm, variety: r.variety, bunch_size: r.bunch_size, ...(F.bunch.len ? { stem_length: r.stem_length } : {}), qty: toInt(r.qty) })) };
     if (t === "bucket") return { qty: toInt(F.bucket.qty) };
     if (t === "staging") return { names: F.staging.text.split(/\r?\n/) };
     const f = F[t], rows = f.rows.filter((r) => !rowCheck(t, r)).map((r) => ({ prefix: (r.prefix || "").toUpperCase(), row: (r.row || "").toUpperCase(), from: toInt(r.from), to: toOf(r) }));
@@ -419,7 +420,7 @@ button.ll-chip:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
     if (t === "bunch") return s.rows.length ? { rows: s.rows.slice(0, 300) } : bunchSample(); // a sample row until a quantity is typed
     return s;
   };
-  const bunchSample = () => { const m = boot.types.bunch.sample; return { rows: [{ farm: m.farm, variety: m.variety, bunch_size: m.bunch_size, stem_length: m.stem_length, qty: 1 }] }; };
+  const bunchSample = () => { const m = boot.types.bunch.sample; return { rows: [{ farm: m.farm, variety: m.variety, bunch_size: m.bunch_size, qty: 1 }] }; };
   const curTab = () => (VIEWS.includes(st.get("tab")) ? st.get("tab") : "print");
 
   /* ════════════════ preview ════════════════ */
@@ -564,6 +565,7 @@ button.ll-chip:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
         <div class="ph-field"><label for="b-farm">Farm</label><select class="ph-control" id="b-farm"><option value="">Choose a farm…</option>${boot.farms.map((x) => `<option value="${esc(x.name)}"${x.name === f.farm ? " selected" : ""}>${esc(x.name)}</option>`).join("")}</select></div>
         <div class="ph-field"><label>Farm code</label><div class="ll-code" id="b-code"></div></div>
       </div>
+      <label class="ph-switch ll-mt"><input type="checkbox" id="b-len"${f.len ? " checked" : ""}><i></i>Stem length on bunch labels</label>
       <div id="b-note" class="ll-mt"></div>
       <div id="b-body"></div>`;
     paintFarmCode(); paintBunchBody();
@@ -577,14 +579,14 @@ button.ll-chip:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
   function paintBunchBody() {
     const f = F.bunch, b = PH.$("#b-body");
     if (!b) return;
-    if (!f.farm) { PH.empty(b, "Choose a farm", "Its planted spray-rose varieties appear here, once per stem length, ready for quantities.", "box"); return; }
+    if (!f.farm) { PH.empty(b, "Choose a farm", f.len ? "Its planted spray-rose varieties appear here, once per stem length." : "Its planted spray-rose varieties appear here.", "box"); return; }
     if (f.loading) { PH.skeleton(b, "rows", 6); return; }
     if (f.err) { PH.error(b, f.err, () => loadBunch(f.farm)); return; }
     if (!f.rows.length) { PH.empty(b, "Nothing to label", f.note || "No varieties found for this farm.", "box"); return; }
     b.innerHTML = `
       <div class="ph-field ll-mt"><label for="b-vin">Varieties</label><div id="b-ms"></div></div>
       <div class="ll-tools">
-        <label class="ph-search">${PH.icon("search")}<input type="search" id="b-q" placeholder="Search variety or length" aria-label="Search varieties" value="${esc(f.q)}"></label>
+        <label class="ph-search">${PH.icon("search")}<input type="search" id="b-q" placeholder="${f.len ? "Search variety or length" : "Search variety"}" aria-label="Search varieties" value="${esc(f.q)}"></label>
         <label class="ph-switch"><input type="checkbox" id="b-only"${f.only ? " checked" : ""}><i></i>Only rows with labels</label>
       </div>
       <div class="ll-tools" style="margin-top:0">
@@ -669,17 +671,18 @@ button.ll-chip:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
   }
   function visibleRows() {
     const f = F.bunch, q = f.q.trim().toLowerCase();
-    return f.rows.filter((r) => (!f.vsel.length || f.vsel.includes(r.variety)) && (!q || (r.variety + " " + r.stem_length + " " + r.bunch_size).toLowerCase().includes(q)) && (!f.only || toInt(r.qty) > 0));
+    return f.rows.filter((r) => (!f.vsel.length || f.vsel.includes(r.variety)) && (!q || (r.variety + " " + (r.stem_length || "") + " " + r.bunch_size).toLowerCase().includes(q)) && (!f.only || toInt(r.qty) > 0));
   }
   function paintGrid() {
+    const f = F.bunch;
     const g = PH.$("#b-grid");
     if (!g) return;
     const keep = g.querySelector(".ll-gridwrap");
     const top = keep ? keep.scrollTop : 0;
     const vis = visibleRows();
     if (!vis.length) { PH.empty(g, "No rows match", "Clear the search or the 'only rows with labels' switch.", "search"); return; }
-    g.innerHTML = `<div class="ph-table-wrap ll-gridwrap"><table class="ph-table ph-table--compact"><thead><tr><th>Variety</th><th>Bunch size</th><th>Stem length</th><th class="is-num">Last week / day</th><th class="is-num">Labels</th></tr></thead><tbody>${
-      vis.map((r) => `<tr data-i="${r._i}"${toInt(r.qty) > 0 ? ' class="is-on"' : ""}><td class="is-strong">${esc(r.variety)}</td><td>${esc(r.bunch_size)}</td><td>${esc(r.stem_length)}</td><td class="is-num">${r.prev_week_avg ? N(r.prev_week_avg) : '<span class="ph-muted">-</span>'}</td><td class="is-num"><input class="ph-table-input ll-qty" type="number" inputmode="numeric" min="0" step="1" data-i="${r._i}" value="${toInt(r.qty) || ""}" placeholder="0" aria-label="Labels for ${esc(r.variety)} ${esc(r.stem_length)}"></td></tr>`).join("")
+    g.innerHTML = `<div class="ph-table-wrap ll-gridwrap"><table class="ph-table ph-table--compact"><thead><tr><th>Variety</th><th>Bunch size</th>${f.len ? "<th>Stem length</th>" : ""}<th class="is-num">Last week / day</th><th class="is-num">Labels</th></tr></thead><tbody>${
+      vis.map((r) => `<tr data-i="${r._i}"${toInt(r.qty) > 0 ? ' class="is-on"' : ""}><td class="is-strong">${esc(r.variety)}</td><td>${esc(r.bunch_size)}</td>${f.len ? `<td>${esc(r.stem_length)}</td>` : ""}<td class="is-num">${r.prev_week_avg ? N(r.prev_week_avg) : '<span class="ph-muted">-</span>'}</td><td class="is-num"><input class="ph-table-input ll-qty" type="number" inputmode="numeric" min="0" step="1" data-i="${r._i}" value="${toInt(r.qty) || ""}" placeholder="0" aria-label="Labels for ${esc(r.variety)}${f.len ? " " + esc(r.stem_length) : ""}"></td></tr>`).join("")
     }</tbody></table></div>`;
     g.querySelector(".ll-gridwrap").scrollTop = top;
   }
@@ -692,7 +695,7 @@ button.ll-chip:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
   function loadBunch(farm) {
     const f = F.bunch, my = (loadBunch.seq = (loadBunch.seq || 0) + 1);
     f.loading = true; f.err = ""; f.rows = []; f.vsel = []; f.loaded = false; paintBunchBody(); paintBar();
-    return call("bunch_table", { farm }, { silent: true }).then((r) => {
+    return call("bunch_table", { farm, with_length: f.len ? 1 : 0 }, { silent: true }).then((r) => {
       if (my !== loadBunch.seq) return;
       f.loading = false; f.loaded = true; f.note = r.note || "";
       f.rows = (r.rows || []).map((x, i) => Object.assign(x, { _i: i, qty: 0 }));
@@ -714,6 +717,7 @@ button.ll-chip:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
       paintTotals(); paintBar(); schedulePreview(400);
     } else if (e.type === "input" && el.id === "b-q") { f.q = el.value; clearTimeout(bunchEvents.t); bunchEvents.t = setTimeout(paintGrid, 150); }
     else if (e.type === "change" && el.id === "b-only") { f.only = el.checked; paintGrid(); }
+    else if (e.type === "change" && el.id === "b-len") { f.len = el.checked; ls.set("ll.bunch.len", f.len ? "1" : "0"); if (f.farm) loadBunch(f.farm); else paintBunchBody(); }
     else if (e.type === "click") {
       const fill = el.closest("[data-fill]");
       if (fill) { visibleRows().forEach((r) => { if (!toInt(r.qty)) r.qty = +fill.dataset.fill; }); f.created = false; paintGrid(); paintTotals(); paintBar(); schedulePreview(); }
@@ -1116,7 +1120,7 @@ button.ll-chip:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
     const it = RP[t].items[0];
     if (!it) return null;
     const m = it.meta || {};
-    if (t === "bunch") { const rows = [{ farm: m.farm || "", variety: m.variety || "", bunch_size: m.bunch_size || "", stem_length: m.stem_length || "", qty: 1 }].filter((r) => r.variety && r.bunch_size && r.stem_length); return rows.length ? { rows } : bunchSample(); }
+    if (t === "bunch") { const rows = [{ farm: m.farm || "", variety: m.variety || "", bunch_size: m.bunch_size || "", qty: 1 }].filter((r) => r.variety && r.bunch_size); return rows.length ? { rows } : bunchSample(); }
     if (t === "shelf" || t === "sf_shelf") { const x = /^(?:([A-Z0-9]+)-)?([A-Z]+)(\d+)([A-Z])$/.exec(it.code.toUpperCase()); return x ? { rows: [{ prefix: x[1] || "X", row: x[2], from: +x[3], to: +x[3] }], levels: [x[4]] } : null; }
     if (t === "trolley") { const x = /^([A-Z0-9]+)-TROLLEY-(\d+)$/.exec(it.code.toUpperCase()); return x ? { rows: [{ prefix: x[1], from: +x[2], to: +x[2] }] } : null; }
     if (t === "staging") return { names: [it.code] };

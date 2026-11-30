@@ -149,7 +149,12 @@ def solve(design, ctxs, label_type):
 	W, H = design["page"]["w"] * MM, design["page"]["h"] * MM
 	m = design["margin"] * MM
 	lay = design["layout"]
-	lines = design["lines"]
+	# a line that comes out empty on every label (bunch labels printed without a stem length) takes no room
+	lines = [
+		ln
+		for ln in design["lines"]
+		if not _placeholders(ln["text"]) or any(fill(ln["text"], c).strip() for c in ctxs)
+	]
 	pos = lay["text_position"]
 	gap = lay["gap"] * MM
 	has_text = any(ln["text"].strip() for ln in lines)
@@ -272,6 +277,7 @@ def solve(design, ctxs, label_type):
 		"bw": bw,
 		"bh": bh,
 		"caps": caps,
+		"lines": lines,
 		"sizes": sizes,
 		"gap_l": gap_l,
 		"unit": unit,
@@ -324,7 +330,7 @@ def label_ops(design, geo, ctx, label_type):
 	ops.append(b"f")
 	top = geo["t_top"]
 	lay = design["layout"]
-	for ln, cap, sz in zip(design["lines"], geo["caps"], geo["sizes"], strict=False):
+	for ln, cap, sz in zip(geo.get("lines", design["lines"]), geo["caps"], geo["sizes"], strict=False):
 		s = fill(ln["text"], ctx, ln["upper"])
 		if s:
 			w = _tw(s, ln["bold"], sz)

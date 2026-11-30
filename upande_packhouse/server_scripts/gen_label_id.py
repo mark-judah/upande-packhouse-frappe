@@ -163,7 +163,7 @@ def generate_id(
 					"qr_code_image": file_doc.file_url,
 					"label_print_doc": label_doc_name,
 					"bunch_size": bunch_size,
-					"stem_length": stem_length,
+					"stem_length": None,  # assigned when the bunch is graded
 					"farm": farm,
 					"farm_code": farm_code,
 				}
