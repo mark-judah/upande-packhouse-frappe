@@ -895,6 +895,8 @@ frappe.pages["sales-allocation-v2"].add_styles = function () {
         .ufd-sa2 .mv-to tr.ca-group td { white-space: normal; }
         .ufd-sa2 tr.ca-group.ca-var td { padding-top:4px; padding-bottom:4px; border-top:0; color:var(--ink-mute); }
         .ufd-sa2 tr.ca-group.ca-var td:nth-child(2) { padding-left:72px; }
+        .ufd-sa2 tr.ca-group.ca-part td { font:600 10.5px var(--sans); color:var(--ink-3); text-transform:uppercase; letter-spacing:.03em; padding-top:8px; }
+        .ufd-sa2 tr.ca-group.ca-part td:nth-child(2) { padding-left:58px; }
         .ufd-sa2 .ds-none { padding:9px 14px; font-size:12px; color:var(--ink-mute); }
 
         /* ─── Narrow screens ─── */
@@ -6272,9 +6274,16 @@ frappe.pages["sales-allocation-v2"]._open_confirm_dialog = function () {
 					? ""
 					: g.lines
 							.map(
-								(
-									l
-								) => `<tr class="ca-group ca-var" data-of="${i}" data-mix="${i}:${gi}" hidden>
+								(l, li) => `${
+									g.parts &&
+									g.parts[l.part] &&
+									(li === 0 || g.lines[li - 1].part !== l.part)
+										? `<tr class="ca-group ca-var ca-part" data-of="${i}" data-mix="${i}:${gi}" hidden>
+				<td></td>
+				<td colspan="7">${esc(g.parts[l.part])}</td>
+			</tr>`
+										: ""
+								}<tr class="ca-group ca-var" data-of="${i}" data-mix="${i}:${gi}" hidden>
 				<td></td>
 				<td colspan="3">${esc(l.variety)} ${esc(l.length)}</td>
 				<td></td><td></td><td></td><td></td>

@@ -1236,11 +1236,31 @@ def _release_groups(order, boxes=None):
 			"custom_mix_name",
 			"custom_mixed_bunch",
 			"custom_bunch_group",
+			"custom_line",
+			"conversion_factor",
 		],
 		order_by="idx",
 	)
 	keys = box_keys(lines)
 	lines = [ln for ln in lines if ln.name in stems]
+	# each mixed line's bunch on its spec, the way the box is packed (Bunch 1 mixed, Bunch 4 mono ...)
+	spec_rows = [
+		{
+			"sales_order_item": ln.name,
+			"idx": ln.idx,
+			"item_code": ln.item_code,
+			"specification": ln.custom_line,
+			"custom_mixed_box": ln.custom_mixed_box,
+			"custom_mixed_bunch": ln.custom_mixed_bunch,
+			"custom_bunch_group": ln.custom_bunch_group,
+			"custom_mix_group": ln.custom_mix_group,
+			"box_key": "|".join(str(k) for k in keys.get(ln.name, ())),
+		}
+		for ln in lines
+		if cint(ln.custom_mixed_box) or cint(ln.custom_mixed_bunch)
+	]
+	sa._spec_bunches(spec_rows)
+	bunch_of = {r["sales_order_item"]: r for r in spec_rows}
 	groups = {}
 	for ln in lines:
 		key = keys[ln.name]
@@ -1270,11 +1290,33 @@ def _release_groups(order, boxes=None):
 		fills = math.ceil(s / per - 1e-9) if per > 0 else 0
 		g["stems"] += s
 		g["_fills"].append(fills)
+		sb = bunch_of.get(ln.name) or {}
+		if sb.get("spec_bunch"):
+			part, pos = "s:" + str(sb["spec_bunch"]), sb.get("spec_bunch_pos") or 0
+		elif cint(ln.custom_mixed_bunch):
+			part, pos = "b:" + str(ln.custom_bunch_group or ""), 1e8
+		else:
+			part, pos = "m", 1e9
 		g["lines"].append(
-			{"variety": ln.item_code, "length": ln.custom_length or "", "stems": s, "boxes": fills}
+			{
+				"variety": ln.item_code,
+				"length": ln.custom_length or "",
+				"stems": s,
+				"boxes": fills,
+				"part": part,
+				"_pos": pos,
+				"_idx": ln.idx,
+				"_per": per,
+				"_bunch": flt(ln.conversion_factor) or 1,
+				"_slot": sb.get("spec_slot") or ln.name,
+				"_bid": sb.get("spec_bunch"),
+				"_type": sb.get("spec_bunch_type")
+				or ("Mixed Bunch" if cint(ln.custom_mixed_bunch) else "Mono Bunch"),
+			}
 		)
 	out = []
 	for g in sorted(groups.values(), key=lambda x: x["idx"]):
+		_bunch_parts(g)
 		fills = g.pop("_fills")
 		g.pop("idx")
 		# every variety of a mix shares the same boxes
@@ -1285,6 +1327,37 @@ def _release_groups(order, boxes=None):
 		g["team"] = teams.pop() if len(teams) == 1 else ""
 		out.append(g)
 	return out
+
+
+def _bunch_parts(g):
+	"""Order a mix's released lines bunch by bunch, as the box is packed, and give each bunch its heading
+	(`parts`: {part: "Bunch 1 · mixed · 12 stems a bunch · 9 bunches a box"}) when the box has more than one."""
+	lines = sorted(g["lines"], key=lambda ln: (ln["_pos"], ln["part"], ln["_idx"]))
+	order = list(dict.fromkeys(ln["part"] for ln in lines))
+	heads = {}
+	if g["kind"] != "line" and (len(order) > 1 or any(ln["_bid"] for ln in lines)):
+		for p in order:
+			members = [ln for ln in lines if ln["part"] == p]
+			slots = {}
+			for ln in members:
+				x = slots.setdefault(ln["_slot"], [0.0, ln["_bunch"]])
+				x[0] += ln["_per"]
+			bunches = max((round(st / b, 2) for st, b in slots.values()), default=0)
+			stems = sum(ln["_per"] for ln in members) / bunches if bunches else 0
+			shape = _("{0} stems a bunch · {1} bunches a box").format(_num(round(stems, 2)), _num(bunches))
+			first = members[0]
+			if first["_bid"]:
+				kind = _("mono") if first["_type"] == "Mono Bunch" else _("mixed")
+				heads[p] = "{0} · {1} · {2}".format(_("Bunch {0}").format(first["_bid"]), kind, shape)
+			elif p == "m":
+				heads[p] = _("Mono bunches")
+			else:
+				heads[p] = "{0} · {1}".format(_("Mixed bunch {0}").format(p.rsplit("::", 1)[-1]), shape)
+	for ln in lines:
+		for k in ("_pos", "_idx", "_per", "_bunch", "_slot", "_bid", "_type"):
+			ln.pop(k, None)
+	g["lines"] = lines
+	g["parts"] = heads
 
 
 def _fill_teams(order, location=None):
