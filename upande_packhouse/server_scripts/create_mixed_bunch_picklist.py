@@ -27,6 +27,8 @@ from upande_packhouse.server_scripts.create_mixed_box_picklist import (
 	_get_shelf_farm_for_location,
 	_lookup_shelf,
 	line_box_offset,
+	mix_packrate,
+	mix_stems_per_box,
 	open_box_slots,
 	placed_stems_by_box,
 	rows_on_other_pick_lists,
@@ -345,7 +347,7 @@ def _generate_bunch_locations(
 			}
 		]
 
-	stems_per_box = int(so_item.get("custom_packrate_mixed_box") or 10)
+	stems_per_box = mix_stems_per_box(so_item)
 	num_boxes = int(so_item.get("custom_number_of_boxes") or 1)
 
 	conversion_factor = so_item.conversion_factor or 1
@@ -423,7 +425,7 @@ def _bunch_row(
 		"custom_box_label": so_item.get("custom_box_label"),
 		"custom_box_id": box_id,
 		# Mixed bunches use the mixed-box packrate field.
-		"packrate": so_item.get("custom_packrate_mixed_box"),
+		"packrate": mix_packrate(so_item),
 		"custom_flower_food": so_item.get("custom_flower_food"),
 		# A bucket on a sales shelf (awaiting_transfer = 0) is already here: ready to issue, like
 		# the straight-box rows. A remote one waits until it is shelved at the hub.

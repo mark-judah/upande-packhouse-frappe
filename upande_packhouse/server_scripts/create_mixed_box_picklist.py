@@ -2,7 +2,7 @@ from collections import defaultdict
 
 import frappe
 from frappe import _
-from frappe.utils import cint, nowdate
+from frappe.utils import cint, flt, nowdate
 
 from upande_packhouse.packing_guide import sync_packing_guide
 
@@ -517,6 +517,26 @@ def shift_boxes(locs, offset):
 	return locs
 
 
+def mix_stems_per_box(so_item):
+	"""Stems a box of a mixed box or bunch line holds: its pack rate -- or, when a variety added beside it left
+	stems that do not divide by its boxes (the pack rate is their whole-stem share), the share rounded up, so
+	every stem fits; the two varieties are packed in the same bunches."""
+	rate = int(so_item.get("custom_packrate_mixed_box") or 10)
+	stems = flt(so_item.get("stock_qty"))
+	boxes = int(so_item.get("custom_number_of_boxes") or 1)
+	if stems > rate * boxes and stems - rate * boxes < boxes:
+		return -(-int(stems + 0.5) // boxes)
+	return rate
+
+
+def mix_packrate(so_item):
+	"""The Packrate a mix line's pick rows link to: its stems a box (custom_packrate_mixed_box), provisioned when
+	no Packrate of that number exists yet -- a variety added beside another takes a share (18, 2) no spec made."""
+	from upande_packhouse.spec import _ensure_packrate
+
+	return _ensure_packrate(so_item.get("custom_packrate_mixed_box"))
+
+
 def open_box_slots(placed_by_box, stems_per_box, num_boxes, start_box_num=1):
 	"""[(box_num, free_stems)] for every box of the line that still has room.
 
@@ -588,7 +608,7 @@ def _generate_box_locations(
 		]
 
 	if so_item.get("custom_mixed_box") == 1:
-		stems_per_box = int(so_item.get("custom_packrate_mixed_box") or 10)
+		stems_per_box = mix_stems_per_box(so_item)
 		num_boxes = int(so_item.get("custom_number_of_boxes") or 1)
 	else:
 		stems_per_box = int(so_item.get("custom_packrate") or 10)
@@ -683,7 +703,7 @@ def _generate_flat_locations(
 			"custom_box_label": so_item.get("custom_box_label"),
 			"custom_box_id": box_counter,
 			"packrate": (
-				so_item.get("custom_packrate_mixed_box")
+				mix_packrate(so_item)
 				if so_item.get("custom_mixed_box") == 1
 				else so_item.get("custom_packrate")
 			),
@@ -779,7 +799,7 @@ def _generate_box_locations_with_splitting(
 				"custom_box_label": so_item.get("custom_box_label"),
 				"custom_box_id": box_num,
 				"packrate": (
-					so_item.get("custom_packrate_mixed_box")
+					mix_packrate(so_item)
 					if so_item.get("custom_mixed_box") == 1
 					else so_item.get("custom_packrate")
 				),

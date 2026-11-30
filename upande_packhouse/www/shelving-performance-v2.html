@@ -167,10 +167,6 @@
   const level = (v, good, warn, high) => (v == null ? "" : high ? (v >= good ? "good" : v >= warn ? "warn" : "bad") : (v <= good ? "good" : v <= warn ? "warn" : "bad"));
   const score = (v, cls, n) => (v == null ? "—" : { __raw: `<span class="sp-score"><span class="ph-progress"><i class="${cls}" style="width:${Math.min(100, v)}%"></i></span><b>${PH.fmt.pct(v, 1)}</b><small>${n == null ? "" : PH.fmt.num(n)}</small></span>` });
   // shelved, with its share of what that row's cold rooms received
-  const ofReceived = (key) => ({ key, num: true, total: true, html: (v, r) => {
-    const t = r && r.received;
-    return { __raw: `${PH.fmt.num(v || 0)}${t ? ` <small class="sp-share">(${PH.fmt.pct((100 * (v || 0)) / t, 1)})</small>` : ""}` };
-  } });
   // a bucket count with its share of the total: "490 (46.6%)"
   const share = (key, total) => ({ key, num: true, total: true, html: (v) => {
     const t = typeof total === "function" ? total() : total;
@@ -195,7 +191,7 @@
   const tShelvers = PH.table("#t-shelvers", { pageSize: 50, empty: "Nobody shelved in this range", rows: [], sort: { key: "buckets", dir: "desc" }, columns: [
     { key: "name", label: "Shelved by", cls: "is-strong" },
     { key: "farms", label: "Cold room" },
-    { ...ofReceived("buckets"), label: "Shelved" },
+    { key: "buckets", label: "Shelved", num: true, total: true },
     { key: "stems", label: "Stems", num: true, total: true },
     { key: "on_time_pct", label: "On time", html: (v, r) => score(v, level(v, 90, 70, true), r.on_time) },
   ] });
@@ -337,7 +333,7 @@
           ],
           shelvers: [
             { key: "name", label: "Shelved by", cls: "is-strong" },
-            { ...ofReceived("buckets"), label: "Shelved" },
+            { key: "buckets", label: "Shelved", num: true, total: true },
             { key: "stems", label: "Stems", num: true, total: true },
           ],
           waiting: [

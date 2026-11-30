@@ -100,6 +100,7 @@ class UnitTestDowngradeCompletesBox(UnitTestCase):
 		]
 		with (
 			patch.object(da.frappe, "get_all", return_value=["Amber"]),
+			patch.object(da, "_slots_of_rows", return_value={}),
 			patch.object(da.frappe.db, "get_value", return_value=line),
 			patch.object(da.sa, "get_sales_order_items_with_buckets", return_value=view),
 			patch.object(da, "_left_on_buckets", return_value={("L82", "Giselle", "72cm"): 70}),

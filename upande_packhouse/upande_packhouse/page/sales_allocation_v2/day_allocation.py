@@ -60,7 +60,24 @@ def _per_box(item):
 	its stems over its boxes -- the rule complete_boxes packs by."""
 	mixed = cint(item.get("custom_mixed_box")) or cint(item.get("custom_mixed_bunch"))
 	rate = flt(item.get("custom_packrate_mixed_box") if mixed else item.get("custom_packrate"))
-	return rate or flt(item.get("original_stock_qty")) / (cint(item.get("custom_number_of_boxes")) or 1)
+	boxes = cint(item.get("custom_number_of_boxes")) or 1
+	stems = flt(item.get("original_stock_qty"))
+	# a variety added beside it left stems that do not divide by the boxes: the pack rate is their rounded share
+	if mixed and rate and stems > 0 and abs(rate * boxes - stems) < boxes:
+		return stems / boxes
+	return rate or stems / boxes
+
+
+def _units(members):
+	"""A box's lines by slot, each slot's lines in order (its own variety first): a variety and the one added
+	beside it (the same spec slot) are packed in the same bunches stem for stem, so a box counts them as one."""
+	units = {}
+	for it in sorted(members, key=lambda it: cint(it.get("idx"))):
+		slot = it.get("slot_key") or (
+			it.get("spec_slot") and "{0}|{1}".format(it.get("box_key"), it["spec_slot"])
+		)
+		units.setdefault(slot or it["sales_order_item"], []).append(it)
+	return list(units.values())
 
 
 def _box_key(item):
@@ -89,24 +106,31 @@ def _free(item, held, usable_only=False):
 	return math.floor(total / per_bunch + 1e-9) * per_bunch
 
 
-def _trim_to_bunches(rows):
+def _trim_to_bunches(rows, slot_of=None):
 	"""Each line's rows end on whole bunches of the line: the stems past its last whole bunch come off its last
-	rows, the youngest buckets (rows are in FIFO order), so the oldest buckets are emptied first. Returns
-	(rows kept, [(row, stems taken off)])."""
+	rows, the youngest buckets (rows are in FIFO order), so the oldest buckets are emptied first. A variety and
+	the one added beside it fill the same bunches stem for stem: their stems end on whole bunches together
+	(`slot_of`: {line: slot}, read from the orders when not given). Returns (rows kept, [(row, stems taken off)])."""
+	if slot_of is None:
+		slot_of = _slots_of_rows(rows)
+
+	def key(r):
+		return slot_of.get(r["sales_order_item"], r["sales_order_item"])
+
 	total = defaultdict(float)
 	for r in rows:
-		total[r["sales_order_item"]] += flt(r.get("qty"))
+		total[key(r)] += flt(r.get("qty"))
 	over = {}
 	for r in rows:
-		soi = r["sales_order_item"]
-		if soi not in over:
+		k = key(r)
+		if k not in over:
 			size = flt(r.get("conversion_factor")) or 1
-			over[soi] = total[soi] - math.floor(total[soi] / size + 1e-9) * size
+			over[k] = total[k] - math.floor(total[k] / size + 1e-9) * size
 	kept, off = [], []
 	for r in reversed(rows):
-		cut = min(over.get(r["sales_order_item"], 0), flt(r.get("qty")))
+		cut = min(over.get(key(r), 0), flt(r.get("qty")))
 		if cut > 1e-9:
-			over[r["sales_order_item"]] -= cut
+			over[key(r)] -= cut
 			off.append((r, cut))
 		if flt(r.get("qty")) - cut > 1e-9:
 			kept.append({**r, "qty": flt(r.get("qty")) - cut} if cut > 1e-9 else r)
@@ -114,33 +138,59 @@ def _trim_to_bunches(rows):
 	return kept, off
 
 
+def _slots_of_rows(rows):
+	"""{line: slot} for the mix lines of these rows' orders that share a slot with another line (sa.order_slots);
+	{} when none does."""
+	sois = list({r["sales_order_item"] for r in rows if r.get("sales_order_item")})
+	if not sois:
+		return {}
+	orders = frappe.get_all(
+		"Sales Order Item",
+		filters={"name": ("in", sois), "custom_mixed_box": 1},
+		pluck="parent",
+		distinct=True,
+	)
+	out = {}
+	for so in orders:
+		out.update(sa.order_slots(so))
+	return out
+
+
 def _whole_boxes(members, taken, ok):
 	"""{sales_order_item: stems to add} so the lines end on whole boxes: a line takes only the boxes its
-	stock fills, a mixed box or bunch only as many as its scarcest line fills, and the last part box only
-	when it completes the line."""
+	stock fills, a mixed box or bunch only as many as its scarcest slot fills (a variety and the one added beside
+	it counted together), and the last part box only when it completes the line."""
 	boxes, rows = None, []
-	for item in members:
-		need, have, per_box = (
-			flt(item.get("total_allocated_qty")) + _left(item),
-			flt(item.get("total_allocated_qty")),
-			_per_box(item),
-		)
-		can = 0
-		if ok(item):
-			left = need - have
-			can = left - _fifo_pick(item, left, dict(taken))[1]
-		full = math.ceil(need / per_box - 1e-9) if per_box > 0 else 0
-		if per_box > 0:
-			fills = full if have + can >= need - 1e-9 else min(full, int((have + can) / per_box + 1e-9))
+	for unit in _units(members):
+		need = have = can = per = 0.0
+		for item in unit:
+			n_have = flt(item.get("total_allocated_qty"))
+			n_need = n_have + _left(item)
+			need += n_need
+			have += n_have
+			per += _per_box(item) if _per_box(item) > 0 else 0
+			if ok(item):
+				left = n_need - n_have
+				can += left - _fifo_pick(item, left, dict(taken), whole_bunches=len(unit) == 1)[1]
+		full = math.ceil(need / per - 1e-9) if per > 0 else 0
+		if per > 0:
+			fills = full if have + can >= need - 1e-9 else min(full, int((have + can) / per + 1e-6))
 			boxes = fills if boxes is None else min(boxes, fills)
-		rows.append((item, need, have, per_box, full))
+		rows.append((unit, need, have, per, full))
 	out = {}
-	for item, need, have, per_box, full in rows:
-		if not ok(item):
-			continue
-		target = need if per_box <= 0 or boxes >= full else boxes * per_box
-		if target - have > 1e-9:
-			out[item["sales_order_item"]] = target - have
+	for unit, need, have, per, full in rows:
+		target = need if per <= 0 or boxes >= full else boxes * per
+		gap = target - have
+		# the slot's own variety first, the one added beside it the rest
+		for item in unit:
+			if gap <= 1e-9:
+				break
+			if not ok(item):
+				continue
+			add = min(max(0.0, _left(item)), gap)
+			if add > 1e-9:
+				out[item["sales_order_item"]] = add
+				gap -= add
 	return out
 
 
@@ -155,52 +205,72 @@ def _box_adds(members, taken, ok):
 	its mixed bunch) split that variety box by box; taken line by line the first emptied it and not one box
 	was complete. Only complete boxes are held (_save_pending), so stems that complete none are not taken:
 	they stay free for the orders after this one. The last part box goes when it completes the line."""
-	live = [it for it in members if ok(it)]
 	per = {it["sales_order_item"]: _per_box(it) for it in members}
-	if not live or any(per[it["sales_order_item"]] <= 0 for it in members):
-		return {it["sales_order_item"]: _left(it) for it in live}
+	# a line with nothing in the box (its stems all moved to a substitute) neither fills nor limits it
+	members = [it for it in members if per[it["sales_order_item"]] > 0]
+	if not any(ok(it) for it in members):
+		return {}
+	# a variety and the one added beside it fill the same bunches: a box counts them together
+	units = _units(members)
 
 	def have(it):
 		return flt(it.get("total_allocated_qty"))
 
-	def full(it):
-		return math.ceil((have(it) + max(0.0, _left(it))) / per[it["sales_order_item"]] - 1e-9)
+	def u_per(u):
+		return sum(per[it["sales_order_item"]] for it in u)
 
-	def target(it, boxes):
-		need = have(it) + _left(it)
-		want = need if boxes >= full(it) else boxes * per[it["sales_order_item"]]
-		return max(0.0, min(_left(it), want - have(it)))
+	def u_have(u):
+		return sum(have(it) for it in u)
 
-	def fits(boxes):
-		t = dict(taken)
-		for it in live:
-			want = target(it, boxes)
-			if want > 1e-9 and _fifo_pick(it, want, t)[1] > 1e-9:
-				return False
-		return True
+	def u_full(u):
+		return math.ceil(sum(have(it) + max(0.0, _left(it)) for it in u) / u_per(u) - 1e-9)
 
-	done = min(int(have(it) / per[it["sales_order_item"]] + 1e-9) for it in members)
-	lo, hi = done, max(full(it) for it in members)
+	def plan(boxes):
+		"""{line: stems} that make `boxes` complete boxes from the shelves, or None when they do not."""
+		t, out = dict(taken), {}
+		for u in units:
+			if not any(ok(it) for it in u):
+				continue
+			need = sum(have(it) + max(0.0, _left(it)) for it in u)
+			gap = (need if boxes >= u_full(u) else boxes * u_per(u)) - u_have(u)
+			# the slot's own variety first, the one added beside it the rest -- stem for stem
+			for it in u:
+				if gap <= 1e-9:
+					break
+				if not ok(it):
+					continue
+				ask = min(max(0.0, _left(it)), gap)
+				if ask <= 1e-9:
+					continue
+				got = ask - _fifo_pick(it, ask, t, whole_bunches=len(u) == 1)[1]
+				if got > 1e-9:
+					out[it["sales_order_item"]] = got
+					gap -= got
+			if gap > 1e-9:
+				return None
+		return out
+
+	done = min(int(u_have(u) / u_per(u) + 1e-6) for u in units)
+	lo, hi = done, max(u_full(u) for u in units)
 	while lo < hi:
 		mid = (lo + hi + 1) // 2
-		if fits(mid):
+		if plan(mid) is not None:
 			lo = mid
 		else:
 			hi = mid - 1
 	if lo <= done:
 		return {}
-	return {it["sales_order_item"]: target(it, lo) for it in live if target(it, lo) > 1e-9}
+	return {k: v for k, v in (plan(lo) or {}).items() if v > 1e-9}
 
 
 def _new_boxes(members, picked):
 	"""Complete boxes the picks add to a box group: every line of a mix as far as its scarcest line goes."""
 
 	def boxes(extra):
-		counts = [
-			int((flt(m.get("total_allocated_qty")) + extra(m)) / _per_box(m) + 1e-9)
-			for m in members
-			if _per_box(m) > 0
-		]
+		counts = []
+		for u in _units([m for m in members if _per_box(m) > 0]):
+			per = sum(_per_box(m) for m in u)
+			counts.append(int(sum(flt(m.get("total_allocated_qty")) + extra(m) for m in u) / per + 1e-6))
 		return min(counts) if counts else 0
 
 	return max(0, boxes(lambda m: picked.get(m["sales_order_item"], 0)) - boxes(lambda m: 0))
@@ -404,7 +474,7 @@ def _fifo_pick(item, left, taken, whole_bunches=True):
 			}
 		)
 	if whole_bunches:
-		picks, off = _trim_to_bunches(picks)
+		picks, off = _trim_to_bunches(picks, {})
 		left += sum(cut for _r, cut in off)
 	for p in picks:
 		key = (p["bucket_id"], p["item_code"], p["stem_length"])
@@ -1025,9 +1095,13 @@ def _split_release(sales_order, allocations):
 			"custom_length",
 			"custom_mixed_bunch",
 			"custom_bunch_group",
+			"item_code",
+			"idx",
 		],
 	)
 	keys = box_keys(items)
+	# a variety and the one added beside it fill the same bunches: a box counts their stems together
+	slot_of = sa._slot_keys(items)
 	asked = defaultdict(float)
 	for a in allocations:
 		asked[a["sales_order_item"]] += flt(a.get("qty"))
@@ -1045,26 +1119,46 @@ def _split_release(sales_order, allocations):
 
 	ordered = {it.name: flt(it.stock_qty) for it in items}
 
-	def boxes_for(n, have):
-		if per[n] <= 0:
-			return boxes_of[n]
+	def boxes_for(u, have):
+		p = sum(per[n] for n in u)
+		if p <= 0:
+			return boxes_of[u[0]]
 		# the last part box goes when it completes the line: 95 stems in 5 boxes of 20 is 4 full boxes and a
 		# fifth of 15, and the line is done -- counting whole boxes only left those 15 waiting forever
-		if ordered[n] > 0 and have >= ordered[n] - 1e-6:
-			return boxes_of[n]
-		return min(boxes_of[n], int(have / per[n] + 1e-9))
+		want = sum(ordered[n] for n in u)
+		if want > 0 and have >= want - 1e-6:
+			return boxes_of[u[0]]
+		return min(boxes_of[u[0]], int(have / p + 1e-6))
+
+	def units_of(names):
+		units = defaultdict(list)
+		for n in sorted(names, key=lambda n: idx_of[n]):
+			units[slot_of.get(n, n) if per[n] > 0 else n].append(n)
+		return list(units.values())
 
 	def filled(names, extra):
-		return min(boxes_for(n, placed[n] + extra(n)) for n in names)
+		return min(boxes_for(u, sum(placed[n] + extra(n) for n in u)) for u in units_of(names))
 
+	idx_of = {it.name: cint(it.idx) for it in items}
 	room, boxes = {}, {}
 	for key, names in groups.items():
 		if not any(asked.get(n) for n in names):
 			continue
 		full = filled(names, lambda n: min(asked.get(n, 0), still[n]))
 		boxes[key] = max(0, full - filled(names, lambda n: 0))
-		for n in names:
-			room[n] = max(0.0, full * per[n] - placed[n]) if per[n] > 0 else asked.get(n, 0)
+		for u in units_of(names):
+			if sum(per[n] for n in u) <= 0:
+				for n in u:
+					room[n] = asked.get(n, 0)
+				continue
+			if len(u) == 1:
+				room[u[0]] = max(0.0, full * per[u[0]] - placed[u[0]])
+				continue
+			# the slot's stems for those boxes, its own variety (the earlier line) first
+			budget = full * sum(per[n] for n in u) - sum(placed[n] for n in u)
+			for n in u:
+				room[n] = max(0.0, min(min(asked.get(n, 0), still[n]), math.floor(budget + 1e-6)))
+				budget -= room[n]
 	# rows in FIFO order: the oldest buckets go first, each in full, and only the line's total is rounded down
 	# to whole bunches (off its youngest bucket)
 	release, rest_of = [], []
@@ -1076,7 +1170,7 @@ def _split_release(sales_order, allocations):
 			release.append({**a, "qty": take})
 			room[soi] = room.get(soi, 0) - take
 		rest_of.append((a, qty - take))
-	release, off = _trim_to_bunches(release)
+	release, off = _trim_to_bunches(release, {n: k for n, k in slot_of.items() if k[0] != "line"})
 	back = defaultdict(float)
 	for r, cut in off:
 		back[(r["sales_order_item"], r["bucket_id"], r.get("stem_length") or "")] += cut
@@ -1119,11 +1213,31 @@ def _release_groups(order, boxes=None):
 			"custom_mix_name",
 			"custom_mixed_bunch",
 			"custom_bunch_group",
+			"custom_line",
+			"conversion_factor",
 		],
 		order_by="idx",
 	)
 	keys = box_keys(lines)
 	lines = [ln for ln in lines if ln.name in stems]
+	# each mixed line's bunch on its spec, the way the box is packed (Bunch 1 mixed, Bunch 4 mono ...)
+	spec_rows = [
+		{
+			"sales_order_item": ln.name,
+			"idx": ln.idx,
+			"item_code": ln.item_code,
+			"specification": ln.custom_line,
+			"custom_mixed_box": ln.custom_mixed_box,
+			"custom_mixed_bunch": ln.custom_mixed_bunch,
+			"custom_bunch_group": ln.custom_bunch_group,
+			"custom_mix_group": ln.custom_mix_group,
+			"box_key": "|".join(str(k) for k in keys.get(ln.name, ())),
+		}
+		for ln in lines
+		if cint(ln.custom_mixed_box) or cint(ln.custom_mixed_bunch)
+	]
+	sa._spec_bunches(spec_rows)
+	bunch_of = {r["sales_order_item"]: r for r in spec_rows}
 	groups = {}
 	for ln in lines:
 		key = keys[ln.name]
@@ -1153,11 +1267,33 @@ def _release_groups(order, boxes=None):
 		fills = math.ceil(s / per - 1e-9) if per > 0 else 0
 		g["stems"] += s
 		g["_fills"].append(fills)
+		sb = bunch_of.get(ln.name) or {}
+		if sb.get("spec_bunch"):
+			part, pos = "s:" + str(sb["spec_bunch"]), sb.get("spec_bunch_pos") or 0
+		elif cint(ln.custom_mixed_bunch):
+			part, pos = "b:" + str(ln.custom_bunch_group or ""), 1e8
+		else:
+			part, pos = "m", 1e9
 		g["lines"].append(
-			{"variety": ln.item_code, "length": ln.custom_length or "", "stems": s, "boxes": fills}
+			{
+				"variety": ln.item_code,
+				"length": ln.custom_length or "",
+				"stems": s,
+				"boxes": fills,
+				"part": part,
+				"_pos": pos,
+				"_idx": ln.idx,
+				"_per": per,
+				"_bunch": flt(ln.conversion_factor) or 1,
+				"_slot": sb.get("spec_slot") or ln.name,
+				"_bid": sb.get("spec_bunch"),
+				"_type": sb.get("spec_bunch_type")
+				or ("Mixed Bunch" if cint(ln.custom_mixed_bunch) else "Mono Bunch"),
+			}
 		)
 	out = []
 	for g in sorted(groups.values(), key=lambda x: x["idx"]):
+		_bunch_parts(g)
 		fills = g.pop("_fills")
 		g.pop("idx")
 		# every variety of a mix shares the same boxes
@@ -1168,6 +1304,37 @@ def _release_groups(order, boxes=None):
 		g["team"] = teams.pop() if len(teams) == 1 else ""
 		out.append(g)
 	return out
+
+
+def _bunch_parts(g):
+	"""Order a mix's released lines bunch by bunch, as the box is packed, and give each bunch its heading
+	(`parts`: {part: "Bunch 1 · mixed · 12 stems a bunch · 9 bunches a box"}) when the box has more than one."""
+	lines = sorted(g["lines"], key=lambda ln: (ln["_pos"], ln["part"], ln["_idx"]))
+	order = list(dict.fromkeys(ln["part"] for ln in lines))
+	heads = {}
+	if g["kind"] != "line" and (len(order) > 1 or any(ln["_bid"] for ln in lines)):
+		for p in order:
+			members = [ln for ln in lines if ln["part"] == p]
+			slots = {}
+			for ln in members:
+				x = slots.setdefault(ln["_slot"], [0.0, ln["_bunch"]])
+				x[0] += ln["_per"]
+			bunches = max((round(st / b, 2) for st, b in slots.values()), default=0)
+			stems = sum(ln["_per"] for ln in members) / bunches if bunches else 0
+			shape = _("{0} stems a bunch · {1} bunches a box").format(_num(round(stems, 2)), _num(bunches))
+			first = members[0]
+			if first["_bid"]:
+				kind = _("mono") if first["_type"] == "Mono Bunch" else _("mixed")
+				heads[p] = "{0} · {1} · {2}".format(_("Bunch {0}").format(first["_bid"]), kind, shape)
+			elif p == "m":
+				heads[p] = _("Mono bunches")
+			else:
+				heads[p] = "{0} · {1}".format(_("Mixed bunch {0}").format(p.rsplit("::", 1)[-1]), shape)
+	for ln in lines:
+		for k in ("_pos", "_idx", "_per", "_bunch", "_slot", "_bid", "_type"):
+			ln.pop(k, None)
+	g["lines"] = lines
+	g["parts"] = heads
 
 
 def _fill_teams(order, location=None):
@@ -2667,11 +2834,15 @@ def _plan_orders(location, farms, progress, skip, orders, bypass, prior, taken, 
 					continue
 			group_boxes, group_taken, group_picks, group_teams = 0, dict(mine), [], {}
 			picked = defaultdict(float)
+			# a variety and the one added beside it fill the same bunches: they end on whole bunches together
+			slot_of = {it["sales_order_item"]: id(u) for u in _units(members) if len(u) > 1 for it in u}
 			for item in members:
 				add = adds.get(item["sales_order_item"], 0)
 				if add <= 0:
 					continue
-				picks, _short = _fifo_pick(item, add, group_taken)
+				picks, _short = _fifo_pick(
+					item, add, group_taken, whole_bunches=item["sales_order_item"] not in slot_of
+				)
 				if picks:
 					group_picks += picks
 					picked[item["sales_order_item"]] += sum(flt(p["qty"]) for p in picks)
@@ -2685,6 +2856,12 @@ def _plan_orders(location, farms, progress, skip, orders, bypass, prior, taken, 
 					)
 					if team:
 						group_teams[item["sales_order_item"]] = team
+			if slot_of and group_picks:
+				group_picks, off = _trim_to_bunches(group_picks, slot_of)
+				for r, cut in off:
+					key = (r["bucket_id"], r["item_code"], r.get("stem_length") or "")
+					group_taken[key] = group_taken.get(key, 0) - cut
+					picked[r["sales_order_item"]] -= cut
 			if not group_picks:
 				continue
 			group_boxes = _new_boxes(members, picked)
@@ -4081,8 +4258,8 @@ def get_shortage_substitutes(sales_order_item: str, location: str):
 		and gap > 1e-9
 		and not sa._placed_stems(sales_order_item)
 	):
-		# whole bunches: spread over the boxes as evenly as they go (box_groups keeps each box whole)
-		share_step = flt(ln.conversion_factor) or 1
+		# a variety of the same slot packs beside it stem for stem: no whole bunches a box needed
+		share_step = 1
 	share_room = (
 		math.floor(max(0, flt(ln.stock_qty) - held) / share_step + 1e-9) * share_step if share_step else 0
 	)
@@ -4276,7 +4453,7 @@ def _add_stems(sales_order_item, ln, allocated, own_free):
 def add_variety(sales_order_item: str, location: str, variety: str):
 	"""Fill what a short line cannot fill itself with another variety. A straight line: the variety takes the
 	line's remaining boxes as a line of its own. A line in a mix: the variety takes what the line's own variety
-	cannot fill, beside it in the same boxes, whole bunches or not; the mix is never split."""
+	cannot fill, beside it in the same boxes and bunches, stem for stem; the mix is never split."""
 	sub = get_shortage_substitutes(sales_order_item, location)
 	opt = next((o for o in sub["options"] + sub.get("color_options", []) if o["variety"] == variety), None)
 	if not opt:
@@ -4298,25 +4475,47 @@ def add_variety(sales_order_item: str, location: str, variety: str):
 
 
 def _add_remainder(sales_order_item, location, variety, sub, opt):
-	"""A line of a mix: its own variety keeps what it holds and what is free for it, `variety` takes the rest
-	as a line of the same mix and boxes (A + B = the line's stems), and both are held at once."""
+	"""A line of a mix: its own variety keeps all it holds and has free, `variety` (the same slot's) takes the rest
+	-- as much of it as `variety` has free -- as a line of the same mix and boxes, packed in the same bunches stem
+	for stem (A + B = the line's stems), and both are held at once. What neither has stays short on the line."""
 	stems = flt(sub["needed"])
-	keep = min(stems, flt(sub["held"]) + flt(sub["own_free"]))
-	give = stems - keep
-	if give <= 1e-9:
-		frappe.throw(_("{0} can fill this line itself.").format(sub["variety"]))
-	if flt(opt["free"]) < give - 1e-9:
-		frappe.throw(
-			_("{0} has {1} stems free, less than the {2} it needs.").format(
-				variety, int(flt(opt["free"])), int(math.ceil(give - 1e-9))
-			)
-		)
 	so = frappe.db.get_value("Sales Order Item", sales_order_item, "parent")
-	was, frappe.flags.sa2_one_commit = frappe.flags.get("sa2_one_commit"), True
-	try:
+	keep = min(stems, flt(sub["held"]) + flt(sub["own_free"]))
+	gap = stems - keep
+	if gap <= 1e-9:
+		frappe.throw(_("{0} can fill this line itself.").format(sub["variety"]))
+	# every stem the added variety has free goes in, up to the gap
+	give = min(gap, math.floor(flt(opt["free"]) + 1e-9))
+	if give <= 0:
+		frappe.throw(_("{0} has no stems free.").format(variety))
+	short = gap - give
+	if short > 1e-9:
+		summary = _(
+			"Added {0} {1} stems to {2}, which required {3}: {2} fills {4}, {0} adds all {1} it has free; "
+			"{5} stems are still short."
+		).format(variety, _num(give), sub["variety"], _num(stems), _num(keep), _num(short))
+	else:
 		summary = _(
 			"Added {0} {1} stems to {2}, which required {3}: {2} fills {4}, {0} fills the remaining {1}."
-		).format(variety, _num(give), sub["variety"], _num(stems), _num(stems - give))
+		).format(variety, _num(give), sub["variety"], _num(stems), _num(keep))
+	if give >= stems - 1e-9:
+		# nothing of the line's own variety: the variety takes the whole line (onto its own line in the mix if it
+		# has one there)
+		res = sa.substitute_variety(so, sales_order_item, variety)
+		if not res.get("success"):
+			frappe.throw(res.get("message") or _("Could not substitute."))
+		line = res.get("sales_order_item") or sales_order_item
+		proposed = _hold_lines(location, so, [line])
+		frappe.db.commit()  # nosemgrep
+		return {
+			"kept": 0,
+			"parts": [{"variety": variety, "stems": stems, "sales_order_item": line}],
+			"proposed": proposed,
+			"adds": give,
+			"summary": summary,
+		}
+	was, frappe.flags.sa2_one_commit = frappe.flags.get("sa2_one_commit"), True
+	try:
 		out = _share_split(sales_order_item, variety, give, message=summary)
 		new = out["parts"][0]["sales_order_item"]
 		out["proposed"] = _hold_lines(location, so, [sales_order_item, new])
@@ -4446,6 +4645,10 @@ def _share_split(sales_order_item, variety, give, message=None):
 		)
 	share = give / stems
 	cols = set(frappe.db.get_table_columns("Sales Order Item"))
+	# the variety already has a line in this part of the mix: the stems go onto it, never a second line of it
+	target = _same_variety_line(row, variety)
+	if target:
+		return _give_to_line(row, target, give, share, boxes, cols, message)
 	item = frappe.db.get_value("Item", variety, ["item_name", "description"], as_dict=True)
 	new = dict(row)
 	for f in SPLIT_SCALED:
@@ -4504,6 +4707,123 @@ def _share_split(sales_order_item, variety, give, message=None):
 	return {
 		"kept": stems - give,
 		"parts": [{"variety": variety, "stems": give, "sales_order_item": new["name"]}],
+	}
+
+
+def _same_variety_line(row, variety):
+	"""The order's line of `variety` in the same part of the same mix as `row` (its mixed bunch, or its mixed box),
+	at the same length, unit, price and boxes -- the one a share given to `variety` goes onto. None when there is
+	none: a new line is made."""
+	if cint(row.custom_mixed_bunch) and row.custom_bunch_group:
+		part = "IFNULL(custom_mixed_bunch, 0) = 1 AND custom_bunch_group = %(g)s"
+		group = row.custom_bunch_group
+	elif cint(row.custom_mixed_box) and row.custom_mix_group:
+		part = "IFNULL(custom_mixed_box, 0) = 1 AND IFNULL(custom_mixed_bunch, 0) = 0 AND custom_mix_group = %(g)s"
+		group = row.custom_mix_group
+	else:
+		return None
+	found = frappe.db.sql(  # nosemgrep: frappe-sql-format-injection -- `part` is one of the two fixed clauses above
+		"""SELECT * FROM `tabSales Order Item`
+		   WHERE parent = %(so)s AND name != %(me)s AND item_code = %(v)s AND IFNULL(custom_length, '') = %(len)s
+		     AND uom = %(uom)s AND conversion_factor = %(cf)s AND rate = %(rate)s
+		     AND IFNULL(custom_number_of_boxes, 0) = %(boxes)s AND IFNULL(delivered_qty, 0) = 0 AND """
+		+ part
+		+ " ORDER BY idx LIMIT 1",
+		{
+			"so": row.parent,
+			"me": row.name,
+			"v": variety,
+			"len": row.custom_length or "",
+			"uom": row.uom,
+			"cf": row.conversion_factor,
+			"rate": row.rate,
+			"boxes": cint(row.custom_number_of_boxes),
+			"g": group,
+		},
+		as_dict=True,
+	)
+	return found[0] if found else None
+
+
+def _give_to_line(row, target, give, share, boxes, cols, message=None):
+	"""`row` gives `give` stems of its share of every box to `target`, the line its new variety already has in the
+	same part of the mix: one line of the variety, the box holding what it was ordered to. The plan follows: the
+	source's confirmations keep their share, `target`'s grows by what was given (an expected-harvest confirmation
+	of its own when it had none)."""
+	moved = {f: flt(flt(row[f]) * share, 6) for f in SPLIT_SCALED if f in cols and row.get(f) is not None}
+	adds = {f: flt(flt(target.get(f)) + v, 6) for f, v in moved.items()}
+	adds["custom_packrate_mixed_box"] = flt(target.custom_packrate_mixed_box) + give / boxes
+	if target.get("custom_packrate"):
+		adds["custom_packrate"] = str(int(adds["custom_packrate_mixed_box"]))
+	keeps = {f: flt(flt(row[f]) - v, 6) for f, v in moved.items()}
+	keeps["custom_packrate_mixed_box"] = (flt(row.stock_qty) - give) / boxes
+	if row.get("custom_packrate"):
+		keeps["custom_packrate"] = str(int((flt(row.stock_qty) - give) / boxes))
+	for name, sets in ((target.name, adds), (row.name, keeps)):
+		frappe.db.sql(  # nosemgrep: frappe-sql-format-injection -- the columns are the table's own, values are bound
+			"UPDATE `tabSales Order Item` SET {0}, modified = NOW() WHERE name = %(name)s".format(  # nosemgrep
+				", ".join(f"`{k}` = %({k})s" for k in sets)
+			),
+			{**sets, "name": name},
+		)
+	frappe.db.sql("UPDATE `tabSales Order` SET modified = NOW() WHERE name = %s", row.parent)
+
+	# the plan: the source keeps its share, the variety's line takes what was given
+	src = allocation_plan.live_confirmations(soi=row.name)
+	planned = sum(flt(c.stems) for c in src)
+	main = max(src, key=lambda c: flt(c.stems)) if src else None
+	# whole stems, taken off the expected harvest first: what is already held from the shelf stays held
+	to_plan = float(round(planned * share))
+	take = to_plan
+	for c in sorted(src, key=lambda c: (c.source == "Real", -flt(c.stems))):
+		cut = min(flt(c.stems), take)
+		if cut <= 1e-6:
+			continue
+		take -= cut
+		if flt(c.stems) - cut <= 1e-6:
+			allocation_plan.release_confirmation(c.name, "Manual", keep_open=True)
+		else:
+			frappe.db.set_value("Allocation Confirmation", c.name, "stems", flt(c.stems) - cut)
+	if main and to_plan > 1e-6:
+		have = allocation_plan.live_confirmations(soi=target.name)
+		grow = max(have, key=lambda c: flt(c.stems)) if have else None
+		if grow:
+			frappe.db.set_value("Allocation Confirmation", grow.name, "stems", flt(grow.stems) + to_plan)
+		else:
+			from upande_packhouse.api.v2 import allocation_guards as guards
+
+			allocation_plan._confirmation(
+				frappe.get_doc("Allocation Plan", main.plan),
+				{
+					"sales_order": target.parent,
+					"sales_order_item": target.name,
+					"customer": main.customer,
+					"ordered_variety": target.item_code,
+					"ordered_length": target.custom_length,
+					"mix_key": guards._mix_key(target),
+				},
+				"Virtual",
+				to_plan,
+				main.farm,
+				target.item_code,
+				target.custom_length,
+				forecast_basis=main.forecast_basis,
+				team=main.team,
+			)
+	if main:
+		allocation_plan.refresh_mirror(row.parent, row.name, main.farm)
+		allocation_plan.refresh_mirror(row.parent, target.name, main.farm)
+	_split_commit()
+	what = message or "{0} gives {1} stems of each box's share to {2} ({3} boxes)".format(
+		row.item_code, int(give), target.item_code, boxes
+	)
+	frappe.log_error(title="Variety split", message="{0} {1}: {2}".format(row.parent, row.name, what))
+	from upande_packhouse.allocation_log import log
+
+	log("Variety added", what, sales_order_item=row.name)
+	return {
+		"kept": flt(row.stock_qty) - give,
+		"parts": [{"variety": target.item_code, "stems": give, "sales_order_item": target.name}],
 	}
 
 

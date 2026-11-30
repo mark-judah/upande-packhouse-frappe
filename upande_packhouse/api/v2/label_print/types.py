@@ -34,6 +34,8 @@ TYPES = {
 		"label": "Bunch",
 		"kind": "sequence",
 		"legacy": "Bunch QR Code",
+		# stem length only when the batch prints one (Label Print > Stem length on bunch labels); otherwise it is
+		# assigned when the bunch is graded
 		"fields": ["code", "number", "variety", "bunch_size", "stem_length", "farm", "farm_code"],
 		"sample": {
 			"code": "BUNCH-127038",

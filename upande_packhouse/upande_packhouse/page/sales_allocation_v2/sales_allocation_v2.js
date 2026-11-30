@@ -380,7 +380,7 @@ frappe.pages["sales-allocation-v2"].add_styles = function () {
             background: var(--surface);
             display: flex; align-items: center; gap: 8px 18px; flex-wrap: wrap;
         }
-        .ufd-sa2 .sa-detail-body { min-height: 0; display: grid; grid-template-columns: 226px minmax(0,1fr); }
+        .ufd-sa2 .sa-detail-body { min-height: 0; display: grid; grid-template-columns: 290px minmax(0,1fr); }
         .ufd-sa2 .sa-lines {
             min-height: 0; overflow-y: auto; padding: 12px;
             border-right: 1px solid var(--hairline); background: var(--surface);
@@ -413,6 +413,8 @@ frappe.pages["sales-allocation-v2"].add_styles = function () {
         .ufd-sa2 .lc-mix-head { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; margin-bottom: 4px; }
         .ufd-sa2 .lc-mix-name { font: 600 11px var(--sans); color: var(--ink-3); margin-left: 2px; }
         .ufd-sa2 .lc-mix-boxes { display: flex; justify-content: space-between; font-size: 11px; color: var(--ink-mute); margin: 2px 2px 6px; }
+        .ufd-sa2 .lc-mix-alt { font-size: 10.5px; color: var(--ink-mute); margin: -1px 0 2px; }
+        .ufd-sa2 .lc-mix-part { font: 600 10.5px var(--sans); color: var(--ink-3); text-transform: uppercase; letter-spacing: .03em; margin: 8px 2px 4px; }
         .ufd-sa2 .lc-mix-boxes b { color: var(--ink); }
         .ufd-sa2 .line-card.lc-mix-row { padding: 6px 8px; margin-bottom: 4px; }
         .ufd-sa2 .lc-mix-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -893,6 +895,8 @@ frappe.pages["sales-allocation-v2"].add_styles = function () {
         .ufd-sa2 .mv-to tr.ca-group td { white-space: normal; }
         .ufd-sa2 tr.ca-group.ca-var td { padding-top:4px; padding-bottom:4px; border-top:0; color:var(--ink-mute); }
         .ufd-sa2 tr.ca-group.ca-var td:nth-child(2) { padding-left:72px; }
+        .ufd-sa2 tr.ca-group.ca-part td { font:600 10.5px var(--sans); color:var(--ink-3); text-transform:uppercase; letter-spacing:.03em; padding-top:8px; }
+        .ufd-sa2 tr.ca-group.ca-part td:nth-child(2) { padding-left:58px; }
         .ufd-sa2 .ds-none { padding:9px 14px; font-size:12px; color:var(--ink-mute); }
 
         /* ─── Narrow screens ─── */
@@ -3030,9 +3034,75 @@ frappe.pages["sales-allocation-v2"]._render_lines_rail = function (items) {
 	// the variety that holds it back. Each variety opens its own line, as a straight line's card does.
 	const fmt = (v) => Math.round(v || 0).toLocaleString();
 	const esc = (v) => frappe.utils.escape_html(String(v == null ? "" : v));
-	const mix_tile = (lines) => {
+	const mix_tile = (box_lines) => {
+		let lines = box_lines;
+		// the box as it is packed: one part per bunch of the spec, in the spec's order (a mono bunch is a part
+		// of its own); lines the spec does not place: each mixed bunch, then the mono bunches
+		const part_of = (it) =>
+			it.spec_bunch
+				? `s:${it.spec_bunch}`
+				: it.custom_mixed_bunch
+				? `b:${it.custom_bunch_group || ""}`
+				: "m";
+		const part_pos = (p) => {
+			const at = lines
+				.filter((it) => part_of(it) === p && it.spec_bunch_pos != null)
+				.map((it) => it.spec_bunch_pos);
+			return at.length ? Math.min(...at) : p === "m" ? 1e9 : 1e8;
+		};
+		const parts = [...new Set(lines.map(part_of))].sort(
+			(a, b) => part_pos(a) - part_pos(b) || a.localeCompare(b, undefined, { numeric: true })
+		);
+		lines = [...lines].sort((a, b) => parts.indexOf(part_of(a)) - parts.indexOf(part_of(b)));
+		const part_head = (p) => {
+			const members = lines.filter((it) => part_of(it) === p);
+			if (p === "m")
+				return `${__("Mono bunches")} · ${__("{0} varieties", [members.length])}`;
+			// bunches in a box: the most any variety fills (a variety added beside another shares its bunches);
+			// a bunch's stems: the part's stems a box over those bunches
+			const slot_stems = {};
+			members.forEach((it) => {
+				const k = P._slot_of(it);
+				slot_stems[k] = slot_stems[k] || {
+					stems: 0,
+					bunch: parseFloat(it.conversion_factor) || 1,
+				};
+				slot_stems[k].stems += P._per_box(it);
+			});
+			const bunches = Math.max(
+				...Object.values(slot_stems).map(
+					(x) => Math.round((x.stems / x.bunch) * 100) / 100
+				)
+			);
+			const stems =
+				bunches > 0 ? members.reduce((t, it) => t + P._per_box(it), 0) / bunches : 0;
+			const shape = `${__("{0} stems a bunch", [fmt(stems)])} · ${__("{0} bunches a box", [
+				fmt(bunches),
+			])}`;
+			const first_of = members[0];
+			if (first_of.spec_bunch)
+				return `${__("Bunch {0}", [first_of.spec_bunch])} · ${
+					first_of.spec_bunch_type === "Mono Bunch" ? __("mono") : __("mixed")
+				} · ${shape}`;
+			const n = parts.filter((x) => x.startsWith("b:")).indexOf(p) + 1;
+			return `${__("Mixed bunch {0}", [n])} · ${shape}`;
+		};
+		// the slot's other approved varieties: what the spec takes in this variety's place
+		const alt_line = (it) => {
+			const bits = [];
+			if (it.spec_primary && it.spec_primary !== it.item_code)
+				bits.push(__("in place of {0}", [it.spec_primary]));
+			const others = (it.spec_alts || []).filter(
+				(v) => v !== it.item_code && v !== it.spec_primary
+			);
+			if (others.length) bits.push(__("or {0}", [others.join(", ")]));
+			return bits.length ? `<div class="lc-mix-alt">${esc(bits.join(" · "))}</div>` : "";
+		};
+		let prev_part = null;
 		const first = lines[0];
-		const kind = first.custom_mixed_bunch ? __("Mixed bunch") : __("Mixed box");
+		const kind = lines.some((it) => !it.custom_mixed_bunch)
+			? __("Mixed box")
+			: __("Mixed bunch");
 		const name = first.custom_mix_name || "";
 		const total_boxes = Math.max(
 			...lines.map((it) => parseInt(it.custom_number_of_boxes, 10) || 0)
@@ -3046,6 +3116,7 @@ frappe.pages["sales-allocation-v2"]._render_lines_rail = function (items) {
 		let mix_have = 0;
 		let mix_need = 0;
 		const blockers = [];
+		const slot_units = {};
 		const rows = lines
 			.map((it) => {
 				const required = it.pending_stock_qty || 0;
@@ -3056,7 +3127,13 @@ frappe.pages["sales-allocation-v2"]._render_lines_rail = function (items) {
 				const per_box = P._per_box(it);
 				mix_have += Math.min(have, required);
 				mix_need += required;
-				if (per_box > 0) done = Math.min(done, Math.floor(have / per_box + 1e-9));
+				// a variety and the one added beside it fill the same bunches: counted together
+				const unit = (slot_units[P._slot_of(it)] = slot_units[P._slot_of(it)] || {
+					per: 0,
+					have: 0,
+					free: 0,
+					dg: 0,
+				});
 				// a mixed bunch's line counts mixed bunches: its bunch size is this variety's stems in one bunch
 				const per_bunch = parseFloat(it.conversion_factor) || 1;
 				// what Allocate takes by itself, and the longer stems it leaves for a downgrade reason
@@ -3071,11 +3148,10 @@ frappe.pages["sales-allocation-v2"]._render_lines_rail = function (items) {
 					0
 				);
 				if (per_box > 0) {
-					reach = Math.min(reach, Math.floor((have + free_stems) / per_box + 1e-9));
-					reach_dg = Math.min(
-						reach_dg,
-						Math.floor((have + free_stems + dg_stems) / per_box + 1e-9)
-					);
+					unit.per += per_box;
+					unit.have += have;
+					unit.free += free_stems;
+					unit.dg += dg_stems;
 				}
 				const bunches_box = per_box > 0 ? per_box / per_bunch : 0;
 				const ratio = it.custom_mixed_bunch
@@ -3098,13 +3174,18 @@ frappe.pages["sales-allocation-v2"]._render_lines_rail = function (items) {
 					);
 				}
 				const active = it.sales_order_item === P.selected_item ? "active" : "";
-				return `<div class="line-card lc-mix-row ${active}" data-so-item="${esc(
+				const head =
+					(parts.length > 1 || it.spec_bunch) && part_of(it) !== prev_part
+						? `<div class="lc-mix-part">${esc(part_head(part_of(it)))}</div>`
+						: "";
+				prev_part = part_of(it);
+				return `${head}<div class="line-card lc-mix-row ${active}" data-so-item="${esc(
 					it.sales_order_item
 				)}">
 					<div class="lc-mix-top"><span class="lc-name">${esc(it.item_name || it.item_code || "?")}-${esc(
 					it.required_length || ""
 				)}</span><span class="lc-mix-num">${fmt(have)}/${fmt(required)}</span></div>
-					<div class="lc-mix-ratio"><span>${ratio}</span>${
+					${alt_line(it)}<div class="lc-mix-ratio"><span>${ratio}</span>${
 					state ||
 					(left > 0
 						? `<span>${__("free")} ${fmt(free_stems)}${
@@ -3137,6 +3218,13 @@ frappe.pages["sales-allocation-v2"]._render_lines_rail = function (items) {
 				reach = Math.min(reach, Math.floor((have + free_stems) / per_box + 1e-9));
 			});
 		}
+		Object.values(slot_units)
+			.filter((u) => u.per > 0)
+			.forEach((u) => {
+				done = Math.min(done, Math.floor(u.have / u.per + 1e-6));
+				reach = Math.min(reach, Math.floor((u.have + u.free) / u.per + 1e-6));
+				reach_dg = Math.min(reach_dg, Math.floor((u.have + u.free + u.dg) / u.per + 1e-6));
+			});
 		done = Math.max(0, Math.min(done, total_boxes));
 		reach = Math.max(done, Math.min(reach, total_boxes));
 		reach_dg = Math.max(reach, Math.min(reach_dg, total_boxes));
@@ -3172,7 +3260,7 @@ frappe.pages["sales-allocation-v2"]._render_lines_rail = function (items) {
 	const cards = items
 		.map((item) => {
 			if (!(item.custom_mixed_bunch || item.custom_mixed_box)) return card(item);
-			const lines = P._box_lines(item).filter((it) => items.includes(it));
+			const lines = P._card_lines(item).filter((it) => items.includes(it));
 			const key = lines
 				.map((it) => it.sales_order_item)
 				.sort()
@@ -3419,8 +3507,9 @@ frappe.pages["sales-allocation-v2"]._render_item_block = function (item) {
                         '${uom}',${remaining},'${esc_length}','${esc_stem}'
                     )">Allocate</button>`;
 			}
-			// Released stems on a submitted pick list cannot be taken back here; this session's picks still can.
-			const locked = item.opl_submitted ? allocated_here : 0;
+			// Released stems on a pick list (draft or submitted) cannot be taken back here; this session's picks
+			// still can.
+			const locked = item.opl_name || item.opl_submitted ? allocated_here : 0;
 			const can_undo = allocated_here + session_alloc - locked;
 			if (can_undo > 0) {
 				actions_html += `
@@ -3430,7 +3519,7 @@ frappe.pages["sales-allocation-v2"]._render_item_block = function (item) {
 			} else if (locked > 0) {
 				actions_html += `
                     <button class="btn btn-xs btn-default" disabled style="opacity:.45;cursor:not-allowed;" title="${__(
-						"Pick list {0} is submitted",
+						"On pick list {0}",
 						[item.opl_name || ""]
 					)}">Unallocate (${locked})</button>`;
 			}
@@ -4017,7 +4106,10 @@ frappe.pages["sales-allocation-v2"].unallocate_from_bucket = function (
 		.filter(mine)
 		.reduce((t, a) => t + (parseFloat(a.qty) || 0), 0);
 	// released stems on a submitted pick list stay; only this session's pick is undone then
-	const released = item && item.opl_submitted ? 0 : (batch && batch.allocated_to_this_item) || 0;
+	const released =
+		item && (item.opl_name || item.opl_submitted)
+			? 0
+			: (batch && batch.allocated_to_this_item) || 0;
 	frappe.confirm(`Unallocate ${allocated_qty} stems from bucket ${bucket_id}?`, () => {
 		// Only this length's pick -- the same bucket can hold this variety at another length.
 		P.allocations = (P.allocations || []).filter((a) => !mine(a));
@@ -4161,19 +4253,48 @@ frappe.pages["sales-allocation-v2"].auto_allocate_fifo = function (so_item) {
 // or just the line itself for a straight box.
 frappe.pages["sales-allocation-v2"]._box_lines = function (item) {
 	const P = frappe.pages["sales-allocation-v2"];
-	const key = item.custom_mixed_bunch
-		? ["bunch", item.custom_bunch_group]
-		: item.custom_mixed_box
-		? ["box", item.custom_mix_group]
-		: null;
-	if (!key || !key[1]) return [item];
-	return (P.order_items || []).filter((it) =>
-		key[0] === "bunch"
-			? it.custom_mixed_bunch && String(it.custom_bunch_group) === String(key[1])
-			: it.custom_mixed_box &&
-			  !it.custom_mixed_bunch &&
-			  String(it.custom_mix_group) === String(key[1])
-	);
+	const all = P.order_items || [];
+	const key = P._box_key(item, all);
+	if (!key) return [item];
+	return all.filter((it) => P._box_key(it, all) === key);
+};
+// One box of the order, as box_groups.box_keys packs it: a spec's mixed bunches join its mixed box
+// (same spec, length and boxes); a spec of mixed bunches only is one box; a straight line is its own.
+frappe.pages["sales-allocation-v2"]._box_key = function (it, all) {
+	// the server's box (box_groups.box_keys, the spec's Box Assortment): a Mono Box spec's mixed bunches each
+	// fill boxes of their own
+	if (it.box_key) return it.box_key.startsWith("line|") ? null : it.box_key;
+	const order = (l) => l.parent || l.sales_order || "";
+	const spec = (l) => {
+		let name = String(l.custom_line || l.specification || l.custom_mix_name || "").trim();
+		if (!name && l.custom_bunch_group)
+			name = String(l.custom_bunch_group).split("::")[0].trim();
+		return name ? `${name}@${l.custom_length || l.required_length || ""}` : "";
+	};
+	const boxes = (l) => parseInt(l.custom_number_of_boxes, 10) || 0;
+	const mono = (l) => l.custom_mixed_box && !l.custom_mixed_bunch && l.custom_mix_group;
+	if (it.custom_mixed_bunch && (it.custom_bunch_group || spec(it))) {
+		const s = spec(it);
+		if (!s) return `bunch:${it.custom_bunch_group}`;
+		const box = all.find(
+			(l) => mono(l) && order(l) === order(it) && spec(l) === s && boxes(l) === boxes(it)
+		);
+		return box
+			? `box:${order(it)}:${box.custom_mix_group}`
+			: `bunch:${order(it)}:${s}|${boxes(it)}`;
+	}
+	if (mono(it)) return `box:${order(it)}:${it.custom_mix_group}`;
+	return null;
+};
+// The lines listed on one card: the line's box, or (Show Mixes per Bunch) its mixed bunch / mono bunches.
+frappe.pages["sales-allocation-v2"]._card_lines = function (item) {
+	const P = frappe.pages["sales-allocation-v2"];
+	if (!item.card_key || item.card_key === item.box_key) return P._box_lines(item);
+	return (P.order_items || []).filter((it) => it.card_key === item.card_key);
+};
+// The slot a mix line fills: a variety and the one added beside it (the same spec slot) share one.
+frappe.pages["sales-allocation-v2"]._slot_of = function (it) {
+	return it.slot_key || (it.spec_slot ? `${it.box_key}|${it.spec_slot}` : it.sales_order_item);
 };
 // Stems of a line in one box: its pack rate (the mix's per-box share for a mixed box or bunch),
 // the same rule the allocator fills boxes by; else its stems over its boxes.
@@ -4184,6 +4305,15 @@ frappe.pages["sales-allocation-v2"]._per_box = function (it) {
 			? it.custom_packrate_mixed_box
 			: it.custom_packrate
 	);
+	const stems = parseFloat(it.original_stock_qty) || 0;
+	// a variety added beside it left stems that do not divide by the boxes: the pack rate is their rounded share
+	if (
+		rate > 0 &&
+		(it.custom_mixed_box || it.custom_mixed_bunch) &&
+		stems > 0 &&
+		Math.abs(rate * n - stems) < n
+	)
+		return stems / n;
 	return rate > 0 ? rate : (it.original_ordered_qty || it.original_stock_qty || 0) / n;
 };
 // Whole boxes filled by what is allocated (with_available: plus what is still available): a
@@ -4203,22 +4333,27 @@ frappe.pages["sales-allocation-v2"]._boxes_possible = function (item, allocated_
 	const lines = P._box_lines(item);
 	const total = parseInt(item.custom_number_of_boxes, 10) || 0;
 	if (!total) return null;
+	// a variety and the one added beside it fill the same bunches: counted together
+	const units = {};
+	lines.forEach((it) => {
+		const per_box = P._per_box(it);
+		if (!per_box) return;
+		const u = (units[P._slot_of(it)] = units[P._slot_of(it)] || {
+			per: 0,
+			have: 0,
+			n: parseInt(it.custom_number_of_boxes, 10) || total,
+		});
+		u.per += per_box;
+		u.have +=
+			(it.total_allocated_qty || 0) +
+			P._session_qty(it.sales_order_item) +
+			(allocated_only
+				? 0
+				: (it.batches || []).reduce((s, b) => s + Math.max(0, b.available_qty || 0), 0));
+	});
 	const can = Math.min(
-		...lines.map((it) => {
-			const n = parseInt(it.custom_number_of_boxes, 10) || total;
-			const per_box = P._per_box(it);
-			if (!per_box) return n;
-			const have =
-				(it.total_allocated_qty || 0) +
-				P._session_qty(it.sales_order_item) +
-				(allocated_only
-					? 0
-					: (it.batches || []).reduce(
-							(s, b) => s + Math.max(0, b.available_qty || 0),
-							0
-					  ));
-			return Math.min(n, Math.floor(have / per_box + 1e-9));
-		})
+		total,
+		...Object.values(units).map((u) => Math.min(u.n, Math.floor(u.have / u.per + 1e-6)))
 	);
 	return { can: Math.min(can, total), total };
 };
@@ -6149,9 +6284,16 @@ frappe.pages["sales-allocation-v2"]._open_confirm_dialog = function () {
 					? ""
 					: g.lines
 							.map(
-								(
-									l
-								) => `<tr class="ca-group ca-var" data-of="${i}" data-mix="${i}:${gi}" hidden>
+								(l, li) => `${
+									g.parts &&
+									g.parts[l.part] &&
+									(li === 0 || g.lines[li - 1].part !== l.part)
+										? `<tr class="ca-group ca-var ca-part" data-of="${i}" data-mix="${i}:${gi}" hidden>
+				<td></td>
+				<td colspan="7">${esc(g.parts[l.part])}</td>
+			</tr>`
+										: ""
+								}<tr class="ca-group ca-var" data-of="${i}" data-mix="${i}:${gi}" hidden>
 				<td></td>
 				<td colspan="3">${esc(l.variety)} ${esc(l.length)}</td>
 				<td></td><td></td><td></td><td></td>

@@ -112,11 +112,16 @@ def _bunch_items(spec):
 				"These farms have no Farm Code on their Farm record: {0}. Set it there first - nothing was reserved."
 			).format(", ".join(frappe.bold(m) for m in missing))
 		)
-	for dt, key in (("Item", "variety"), ("UOM", "bunch_size"), ("Stem Length", "stem_length")):
+	for dt, key in (("Item", "variety"), ("UOM", "bunch_size")):
 		wanted = {r.get(key) for r in rows}
 		bad = sorted(w for w in wanted if not w) + sorted(w for w in wanted - existing_names(dt, wanted) if w)
 		if bad:
 			frappe.throw(_("{0} not found: {1}").format(_(dt), ", ".join(bad)))
+	# a stem length only when the batch prints one; otherwise it is assigned when the bunch is graded
+	lengths = {r.get("stem_length") for r in rows if r.get("stem_length")}
+	bad = sorted(lengths - existing_names("Stem Length", lengths))
+	if bad:
+		frappe.throw(_("{0} not found: {1}").format(_("Stem Length"), ", ".join(bad)))
 
 	nums = take_bunch_numbers(total)
 	items, i = [], 0
@@ -124,7 +129,7 @@ def _bunch_items(spec):
 		meta = {
 			"variety": r["variety"],
 			"bunch_size": r["bunch_size"],
-			"stem_length": r["stem_length"],
+			"stem_length": r.get("stem_length") or "",
 			"farm": r["farm"],
 			"farm_code": codes[r["farm"]],
 		}
@@ -338,7 +343,7 @@ def _persist_legacy(label_type, legacy, items, std):
 				i["code"],
 				i["meta"]["variety"],
 				i["meta"]["bunch_size"],
-				i["meta"]["stem_length"],
+				i["meta"].get("stem_length") or None,
 				i["meta"]["farm"],
 				i["meta"]["farm_code"],
 				*std.values(),

@@ -14,9 +14,11 @@ is complete (a bucket can fill the end of one box and the start of the next): al
 the part for the other box waits there. Only complete boxes are packed.
 """
 
+from collections import defaultdict
+
 import frappe
 from frappe import _
-from frappe.utils import cint
+from frappe.utils import cint, flt
 
 ROW_FIELDS = (
 	"name",
@@ -93,11 +95,28 @@ def readiness(opl_name, rows=None):
 
 def _short(opl_name):
 	"""Whether a draft pick list's lines still lack stems: its boxes are not all on it yet, so a box whose rows
-	are shelved can still be short. Progressive issuing waits only for transfers, never for allocation."""
+	are shelved can still be short. Not once its allocated stems make complete boxes: those are issued as they are
+	shelved, the rest of the line follows on a later pick list."""
 	from upande_packhouse.upande_packhouse.page.sales_allocation.sales_allocation import opl_short_lines
+	from upande_packhouse.upande_packhouse.page.sales_allocation_v2 import sales_allocation_v2 as sa
 
 	opl = frappe.get_doc("Order Pick List", opl_name)
-	return not opl.get("short_accepted") and bool(opl_short_lines(opl))
+	if opl.get("short_accepted"):
+		return False
+	# the complete boxes allocated are issued box by box once shelved; the rest of the line comes on a later
+	# pick list -- not short
+	grouped = bool(opl.get("mix_group") or opl.get("bunch_group"))
+	lines = sa._box_lines_of(opl) if grouped else None
+	if not lines:
+		lines = {r.sales_order_item for r in opl.get("table_ytkc") or [] if r.sales_order_item}
+	# counted on this pick list's own stems: complete boxes of an earlier one do not clear a short one
+	own = defaultdict(float)
+	for r in opl.get("table_ytkc") or []:
+		if r.sales_order_item:
+			own[r.sales_order_item] += flt(r.stock_qty)
+	if lines and sa.complete_boxes(lines, grouped=grouped, stems=own)[0]:
+		return False
+	return bool(opl_short_lines(opl))
 
 
 def readiness_many(opl_names):

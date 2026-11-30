@@ -86,6 +86,9 @@ def _planning_switches():
 		"sequence": not cint(ps.get("hide_allocation_planning_sequence"))
 		and frappe.db.has_column("Sales Order", "custom_allocation_sequence"),
 		"team": not cint(ps.get("hide_allocation_planning_team")),
+		# Show Mixes per Bunch: the order lines list a mix as a card per mixed bunch (and one for its mono
+		# bunches) instead of a card per box; boxes are still allocated and released whole
+		"per_bunch": cint(ps.get("show_mixes_per_bunch")),
 		"unplanned": {
 			r.sales_farm
 			for r in ps.get("unplanned_orders_by_sales_farm") or []
@@ -447,6 +450,26 @@ def _kept_confirmation(r):
 	return r.status in (*allocation_plan.LIVE, "Fulfilled") or (
 		r.status == "Released" and r.release_reason == "Allocated"
 	)
+
+
+def _confirmed_lines_only(items):
+	"""The order's lines Allocation Planning confirmed (a confirmation still held, or released once allocated),
+	or that have stems allocated already -- a straight line on its own, a mixed bunch or mixed box as one: any
+	of its lines confirmed lists every line of it."""
+	sois = [i["sales_order_item"] for i in items]
+	kept = {soi for soi, rows in _ac_rows(sois).items() if any(_kept_confirmation(r) for r in rows)}
+	kept |= set(
+		frappe.db.sql_list(
+			"""SELECT DISTINCT sales_order_item FROM `tabBucket Allocations`
+			   WHERE sales_order_item IN %(s)s AND IFNULL(cancelled, 0) = 0""",
+			{"s": tuple(sois)},
+		)
+	)
+	keys = box_keys(items)
+	kept_boxes = {keys.get(soi) for soi in kept} - {None}
+	return [
+		i for i in items if i["sales_order_item"] in kept or keys.get(i["sales_order_item"]) in kept_boxes
+	]
 
 
 def _planned_teams(sois):
@@ -1244,6 +1267,7 @@ def _read_order_items(sales_orders):
         SELECT
             soi.parent AS _parent,
             soi.name AS sales_order_item,
+            soi.idx,
             soi.item_code,
             soi.item_name,
             soi.qty,
@@ -1509,6 +1533,8 @@ def get_sales_order_items_with_buckets(
 		total_all_confirmed = all_confirmed.get(so_item_name, 0)
 		others_confirmed = total_all_confirmed - my_confirmed
 		ordered_qty = item["original_ordered_qty"] or item["original_stock_qty"] or 0
+		if flt(item["original_stock_qty"]) <= 0:
+			continue  # emptied: its variety was substituted onto the variety's own line in the mix
 		if here_farm and line_farm.get(so_item_name) and line_farm[so_item_name] != here_farm:
 			continue  # processed at another sales farm: its team's
 		if my_confirmed <= 0 and total_all_confirmed > 0 and not here_farm:
@@ -1532,6 +1558,13 @@ def get_sales_order_items_with_buckets(
 
 	if not items:
 		return []
+
+	# Allocation Planning decides what is allocated: a line (a mix, all its lines) Allocation Planning has not
+	# confirmed is not listed, nor planned by Allocate all -- unless the sales farm lists unplanned orders.
+	if location not in _planning_switches()["unplanned"]:
+		items = _confirmed_lines_only(items)
+		if not items:
+			return []
 
 	# The team Allocation Planning confirmed each line for, for lines not on a pick list yet.
 	if _planning_switches()["team"]:
@@ -1818,9 +1851,231 @@ def get_sales_order_items_with_buckets(
 	# the box each line is packed in: a spec's mixed bunches and its mixed box are one box (box_groups), so the
 	# page counts a mix's boxes over all of them, not per card
 	keys = box_keys(items)
+	per_bunch = _planning_switches()["per_bunch"]
 	for item in items:
 		item["box_key"] = "|".join(str(k) for k in keys.get(item["sales_order_item"], ()))
+		# the card the line is listed on: its box, or with Show Mixes per Bunch its mixed bunch / mono bunches
+		if per_bunch and cint(item.get("custom_mixed_bunch")) and item.get("custom_bunch_group"):
+			item["card_key"] = "bunch|{0}".format(item["custom_bunch_group"])
+		elif per_bunch and cint(item.get("custom_mixed_box")) and item.get("custom_mix_group"):
+			item["card_key"] = "mono|{0}".format(item["custom_mix_group"])
+		else:
+			item["card_key"] = item["box_key"]
+	_spec_bunches(items)
+	# the slot a line fills, by the rule the release and the packing guide pack by: shared with the variety added
+	# beside it (a spec slot, or with no spec the same colour), so the page and Allocate all count them as one
+	slots = order_slots(sales_order) if sales_order else {}
+	for item in items:
+		item["slot_key"] = slots.get(item["sales_order_item"]) or ""
 	return items
+
+
+def order_slots(sales_order):
+	"""{line: slot} for the lines of this order that share a slot with another line (_slot_keys); {} when none
+	does. The slot as one string, the same on the page and in the planner."""
+	lines = frappe.get_all(
+		"Sales Order Item",
+		filters={"parent": sales_order},
+		fields=[
+			"name",
+			"parent",
+			"idx",
+			"item_code",
+			"stock_qty",
+			"conversion_factor",
+			"custom_line",
+			"custom_length",
+			"custom_number_of_boxes",
+			"custom_mixed_box",
+			"custom_mixed_bunch",
+			"custom_bunch_group",
+			"custom_mix_group",
+			"custom_mix_name",
+		],
+	)
+	if not any(cint(ln.custom_mixed_box) or cint(ln.custom_mixed_bunch) for ln in lines):
+		return {}
+	keys = _slot_keys(lines)
+	count = defaultdict(int)
+	for k in keys.values():
+		count[k] += 1
+	return {n: "|".join(str(x) for x in k) for n, k in keys.items() if count[k] > 1}
+
+
+def _slot_keys(lines):
+	"""{line name: slot} for one order's lines: the lines of a box packed in the same bunches stem for stem -- a
+	variety and the one added beside it (Add variety) -- share a slot: the same spec slot, or with no spec the same
+	part of the box, colour, crop and stems a bunch. A box counts a slot's stems together. Any other line (a
+	straight line, a variety of no colour) is a slot of its own."""
+	from upande_packhouse.spec_autofill import _crop_of
+
+	def name(ln):
+		return ln.get("sales_order_item") or ln.get("name")
+
+	rows = [
+		{
+			"sales_order_item": name(ln),
+			"idx": ln.get("idx"),
+			"item_code": ln.get("item_code"),
+			"specification": ln.get("custom_line") or ln.get("specification"),
+			"custom_mixed_box": cint(ln.get("custom_mixed_box")),
+			"custom_mixed_bunch": cint(ln.get("custom_mixed_bunch")),
+			"custom_bunch_group": ln.get("custom_bunch_group"),
+			"custom_mix_group": ln.get("custom_mix_group"),
+		}
+		for ln in lines
+	]
+	_spec_bunches(rows)
+	keys = box_keys(lines)
+	codes = list({r["item_code"] for r in rows if r["item_code"]})
+	colour = (
+		{
+			r.name: r.custom_color
+			for r in frappe.get_all("Item", filters={"name": ("in", codes)}, fields=["name", "custom_color"])
+		}
+		if codes
+		else {}
+	)
+
+	def whole_bunches(ln):
+		boxes = cint(ln.get("custom_number_of_boxes")) or 1
+		bunch = flt(ln.get("conversion_factor")) or 1
+		share = flt(ln.get("stock_qty")) / boxes / bunch
+		return abs(share - round(share)) < 1e-6
+
+	out, guess = {}, defaultdict(list)
+	for ln, r in zip(lines, rows, strict=True):
+		n = r["sales_order_item"]
+		box = keys.get(n)
+		hue = colour.get(r["item_code"])
+		out[n] = ("line", n)
+		if not box or box[0] == "line":
+			continue
+		if r.get("spec_slot"):
+			out[n] = (box, "spec", r["spec_slot"])
+		elif hue:
+			part = r["custom_bunch_group"] if r["custom_mixed_bunch"] else "mono"
+			guess[(box, part, hue, _crop_of(r["item_code"]), flt(ln.get("conversion_factor")))].append(ln)
+	# no spec: varieties of one colour are separate orders of them (Madam Bombastic 100 + Bombastic 100 a box)
+	# unless they share bunches -- a variety added beside another, its stems not whole bunches a box
+	for key, members in guess.items():
+		if len(members) > 1 and not all(whole_bunches(ln) for ln in members):
+			for ln in members:
+				out[name(ln)] = key
+	return out
+
+
+def _spec_bunches(items):
+	"""Each mixed line's bunch on its specification, the way the box is packed: `spec_bunch` (the spec's bunch
+	id), `spec_bunch_pos` (where the spec lists it), `spec_bunch_type`, and its slot's `spec_primary` and
+	`spec_alts` (the slot: the varieties of the bunch of one colour and crop), and `spec_slot`."""
+	from upande_packhouse.spec_autofill import _crop_of
+
+	mixed = [
+		i
+		for i in items
+		if i.get("specification") and (i.get("custom_mixed_box") or i.get("custom_mixed_bunch"))
+	]
+	specs = list({i["specification"] for i in mixed})
+	if not specs:
+		return
+	box = frappe.get_all(
+		"Spec Box Item",
+		filters={"parent": ("in", specs), "parenttype": "Specifications"},
+		fields=["parent", "idx", "bunch_id", "bunch_type", "length"],
+		order_by="parent, idx",
+	)
+	var = frappe.get_all(
+		"Spec Approved Variety",
+		filters={"parent": ("in", specs), "parenttype": "Specifications"},
+		fields=["parent", "idx", "bunch_id", "variety", "colour", "is_primary"],
+		order_by="parent, idx",
+	)
+	kind, pos = {}, {}
+	for b in box:
+		if b.bunch_id:
+			key = (b.parent, str(b.bunch_id))
+			kind.setdefault(key, b.bunch_type)
+			pos.setdefault(key, b.idx)
+	colour = {
+		r.name: r.custom_color
+		for r in frappe.get_all(
+			"Item",
+			filters={"name": ("in", list({i["item_code"] for i in mixed} | {v.variety for v in var}))},
+			fields=["name", "custom_color"],
+		)
+	}
+
+	def slot(spec, bid, variety):
+		rows = [v for v in var if v.parent == spec and str(v.bunch_id or "") == bid]
+		mine = next((v for v in rows if v.variety == variety), None)
+		hue = (mine.colour if mine else None) or colour.get(variety)
+		crop = _crop_of(variety)
+		same = [v for v in rows if (v.colour or colour.get(v.variety)) == hue and _crop_of(v.variety) == crop]
+		if not same and kind.get((spec, bid)) == "Mono Bunch":
+			same = rows
+		return same
+
+	def put(item, bid):
+		spec = item["specification"]
+		item["spec_bunch"] = bid
+		item["spec_bunch_pos"] = pos.get((spec, bid))
+		item["spec_bunch_type"] = kind.get((spec, bid))
+		same = slot(spec, bid, item["item_code"])
+		item["spec_primary"] = next((v.variety for v in same if v.is_primary), None)
+		item["spec_alts"] = [v.variety for v in same if v.variety != item["item_code"]]
+		# the slot: varieties of it are packed in the same bunches, stem for stem
+		item["spec_slot"] = "{0}:{1}".format(bid, same[0].variety if same else item["item_code"])
+
+	monos = []
+	for item in sorted(mixed, key=lambda i: i.get("idx") or 0):
+		spec = item["specification"]
+		if item.get("custom_mixed_bunch"):
+			group = str(item.get("custom_bunch_group") or "")
+			bid = group.rsplit("::", 1)[-1] if "::" in group else ""
+			if (spec, bid) in kind:
+				put(item, bid)
+			continue
+		monos.append(item)
+	# a mono bunch: the spec's mono bunch approving its variety; a variety the spec does not list sits in the bunch
+	# of the line it was added beside (the line before it), else in the mono bunch no line claims
+	claimed, unmatched = set(), []
+	for item in monos:
+		spec = item["specification"]
+		bid = next(
+			(
+				str(v.bunch_id)
+				for v in var
+				if v.parent == spec
+				and v.variety == item["item_code"]
+				and kind.get((spec, str(v.bunch_id or ""))) == "Mono Bunch"
+				and (spec, str(v.bunch_id)) not in claimed
+			),
+			None,
+		)
+		if bid:
+			claimed.add((spec, bid))
+			put(item, bid)
+		else:
+			unmatched.append(item)
+	by_idx = {(i.get("custom_mix_group"), i.get("idx")): i for i in monos}
+	for item in unmatched:
+		spec = item["specification"]
+		before = by_idx.get((item.get("custom_mix_group"), (item.get("idx") or 0) - 1))
+		if before and before.get("spec_bunch"):
+			put(item, before["spec_bunch"])
+			continue
+		free = next(
+			(
+				b
+				for (s, b), t in sorted(kind.items(), key=lambda kv: pos.get(kv[0]) or 0)
+				if s == spec and t == "Mono Bunch" and (s, b) not in claimed
+			),
+			None,
+		)
+		if free:
+			claimed.add((spec, free))
+			put(item, free)
 
 
 AVAILABLE_RULES = [
@@ -3055,6 +3310,12 @@ def _line_capacity(so_item):
 	if not rate and per_box and frappe.db.exists("Packrate", per_box):
 		rate = flt(frappe.db.get_value("Packrate", per_box, "stems_per_box"))
 	if rate:
+		stems = flt(so_item.get("stock_qty"))
+		mixed = so_item.get("custom_mixed_box") == 1 or so_item.get("custom_mixed_bunch")
+		# a variety added beside it left stems that do not divide by the boxes: the pack rate is their rounded
+		# share, the line's boxes hold its stems
+		if mixed and stems > 0 and abs(rate * boxes - stems) < boxes:
+			return stems
 		return rate * boxes
 	# no pack rate: the line's boxes hold what was ordered -- the rule the planner splits boxes by
 	# (_per_box: its stems over its boxes), never a made-up 10 stems a box
@@ -3091,7 +3352,7 @@ def _box_pieces(so_item, line_rows, allocs, opl_name=None):
 	# the line's boxes on its other pick lists are taken too: a part allocation carries on after them
 	line_rows = list(line_rows) + rows_on_other_pick_lists(so_item.name, opl_name)
 
-	per_box = int(_line_capacity(so_item) / int(so_item.get("custom_number_of_boxes") or 1))
+	per_box = math.ceil(_line_capacity(so_item) / int(so_item.get("custom_number_of_boxes") or 1) - 1e-9)
 	offset = line_box_offset(so_item, line_rows)
 	slots = open_box_slots(
 		placed_stems_by_box(line_rows, offset), per_box, int(so_item.get("custom_number_of_boxes") or 1)
@@ -3221,6 +3482,8 @@ def _whole_mix_boxes(so_doc, allocations):
 	for it in so_doc.items:
 		if keys[it.name][0] != "line":
 			groups[keys[it.name]].append(it)
+	# a variety and the one added beside it fill the same bunches: a box counts their stems together
+	slot_of = _slot_keys(so_doc.items) if groups else {}
 	keep, notes = {}, []
 	for (_kind, group), lines in groups.items():
 		if not any(asked.get(ln.name) for ln in lines):
@@ -3230,21 +3493,38 @@ def _whole_mix_boxes(so_doc, allocations):
 			n = cint(ln.get("custom_number_of_boxes")) or 1
 			per[ln.name] = _line_capacity(ln) / n
 			placed[ln.name] = _placed_stems(ln.name)
+		# a line with nothing in the box (its stems all moved to a substitute) neither fills nor limits it
+		counted = [ln for ln in lines if per[ln.name] > 0]
+		if not counted:
+			continue
+		units = defaultdict(list)
+		for ln in counted:
+			units[slot_of.get(ln.name, ln.name)].append(ln)
+		units = list(units.values())
+
+		def u_per(u):
+			return sum(per[ln.name] for ln in u)
+
+		def u_have(u):
+			return sum(placed[ln.name] + asked.get(ln.name, 0) for ln in u)
+
 		boxes = min(
-			min(
-				cint(ln.get("custom_number_of_boxes")) or 1,
-				int((placed[ln.name] + asked.get(ln.name, 0)) / per[ln.name] + 1e-9) if per[ln.name] else 0,
-			)
-			for ln in lines
+			min(cint(u[0].get("custom_number_of_boxes")) or 1, int(u_have(u) / u_per(u) + 1e-6))
+			for u in units
 		)
-		scarce = min(
-			lines,
-			key=lambda ln: (placed[ln.name] + asked.get(ln.name, 0)) / per[ln.name] if per[ln.name] else 0,
-		)
+		scarce_unit = min(units, key=lambda u: u_have(u) / u_per(u))
+		scarce = frappe._dict(item_code=" + ".join(dict.fromkeys(ln.item_code for ln in scarce_unit)))
+		for u in units:
+			# the slot's stems for those boxes, its own variety (the earlier line) first
+			budget = boxes * u_per(u) - sum(placed[ln.name] for ln in u)
+			for ln in sorted(u, key=lambda ln: cint(ln.get("idx"))):
+				if asked.get(ln.name):
+					keep[ln.name] = max(0.0, min(asked[ln.name], math.floor(budget + 1e-6)))
+					budget -= keep[ln.name]
 		for ln in lines:
-			if asked.get(ln.name):
+			if asked.get(ln.name) and ln.name not in keep:
 				keep[ln.name] = max(0.0, boxes * per[ln.name] - placed[ln.name])
-		done = min(int(placed[ln.name] / per[ln.name] + 1e-9) if per[ln.name] else 0 for ln in lines)
+		done = min(int(sum(placed[ln.name] for ln in u) / u_per(u) + 1e-6) for u in units)
 		if any(keep.get(ln.name, 0) < asked.get(ln.name, 0) - 0.5 for ln in lines):
 			notes.append(
 				_(
@@ -4520,10 +4800,11 @@ def partial_packing_on():
 	return bool(cint(frappe.get_cached_doc("Production Settings").get("allow_partial_packing")))
 
 
-def complete_boxes(so_items, grouped=False):
-	"""(boxes, stems) that can be packed whole from what is allocated to these order lines. A line's box
-	holds its pack rate (the allocator's own box size, _line_capacity). A mixed box or bunch (`grouped`) needs every line, so it
-	packs as many boxes as its scarcest line fills; straight lines each pack their own."""
+def complete_boxes(so_items, grouped=False, stems=None):
+	"""(boxes, stems) that can be packed whole from what is allocated to these order lines (`stems`: {line:
+	stems} to count instead, e.g. one pick list's own). A line's box holds its pack rate (the allocator's own box
+	size, _line_capacity). A mixed box or bunch (`grouped`) needs every line, so it packs as many boxes as its
+	scarcest line fills; straight lines each pack their own."""
 	rows = frappe.get_all(
 		"Sales Order Item",
 		filters={"name": ("in", list(so_items or []))},
@@ -4545,10 +4826,15 @@ def complete_boxes(so_items, grouped=False):
 			if cint(r.custom_mixed_box) or cint(r.custom_mixed_bunch)
 			else r.custom_packrate
 		)
+		mixed = cint(r.custom_mixed_box) or cint(r.custom_mixed_bunch)
+		# a variety added beside another: its pack rate is its rounded share, the box holds its actual stems
+		if mixed and rate and flt(r.stock_qty) > 0 and abs(rate * n - flt(r.stock_qty)) < n:
+			rate = flt(r.stock_qty) / n
 		per_box = rate or flt(r.stock_qty) / n
 		if per_box <= 0:
 			continue
-		boxes = min(n, int(_cumulative_allocated_stems(r.name) / per_box + 1e-9))
+		have = flt(stems.get(r.name, 0)) if stems is not None else _cumulative_allocated_stems(r.name)
+		boxes = min(n, int(have / per_box + 1e-6))
 		per_line.append((boxes, per_box))
 	if not per_line:
 		return 0, 0.0
@@ -4733,6 +5019,26 @@ def unallocate_bucket_from_opl(sales_order_item: str, bucket_id: str, stem_lengt
 				).format(bucket_id)
 			)
 
+		# ── Once on a pick list, the page cannot take it back ───────────────
+		# Released stems are the team's to pack: from Sales Allocation they stay allocated once the pick list
+		# exists, draft or submitted. Cancelling the pick list, a substitution and the stale release still free
+		# them (they call this from the server, not as the page's own request).
+		if (frappe.form_dict.get("cmd") or "").endswith(".unallocate_bucket_from_opl"):
+			on_opl = frappe.db.sql(
+				"""SELECT opl.name FROM `tabPick List Item` pli
+				   JOIN `tabOrder Pick List` opl ON opl.name = pli.parent
+				   WHERE pli.parenttype = 'Order Pick List' AND opl.docstatus < 2
+				     AND pli.sales_order_item = %(soi)s AND pli.bucket = %(bucket)s
+				   LIMIT 1""",
+				{"soi": sales_order_item, "bucket": bucket_id},
+			)
+			if on_opl:
+				frappe.throw(
+					_("Bucket {0} is on pick list {1}: it stays allocated to this line.").format(
+						bucket_id, on_opl[0][0]
+					)
+				)
+
 		# ── Put the stems back on the shelf ledger-wise: cancel the transfers
 		#    that moved them into the Sold warehouse for this line. ──
 		reversed_entries = stock_movement.reverse_allocation_movement(
@@ -4807,6 +5113,8 @@ def unallocate_bucket_from_opl(sales_order_item: str, bucket_id: str, stem_lengt
 				bas.flags.ignore_permissions = True
 				bas.save(ignore_permissions=True)
 				bas_updated = True
+				# the line's confirmations get these stems back: still "Fulfilled", they held it as planned
+				allocation_plan.resync_fulfilment(sales_order_item)
 
 		opls = frappe.get_all("Order Pick List", filters={"sales_order": sales_order}, pluck="name")
 		removed_from_opls = []
@@ -6248,6 +6556,39 @@ def substitute_variety(sales_order: str | None, sales_order_item: str | None, ne
 	new_item = frappe.db.get_value(
 		"Item", new_item_code, ["name", "item_name", "item_group", "stock_uom", "description"], as_dict=True
 	)
+
+	# the new variety already has a line in this part of the mix: the stems go onto it, never a second line of it
+	from upande_packhouse.upande_packhouse.page.sales_allocation_v2 import day_allocation as da
+
+	row = frappe.db.sql(
+		"SELECT * FROM `tabSales Order Item` WHERE name = %s", sales_order_item, as_dict=True
+	)[0]
+	if new_item and flt(row.stock_qty) > 0 and da._same_variety_line(row, new_item_code):
+		try:
+			was, frappe.flags.sa2_one_commit = frappe.flags.get("sa2_one_commit"), True
+			try:
+				out = da._share_split(
+					sales_order_item,
+					new_item_code,
+					flt(row.stock_qty),
+					message="{0} replaced by {1} on the whole line".format(old_item_name, new_item.item_name),
+				)
+			finally:
+				frappe.flags.sa2_one_commit = was
+			frappe.db.commit()
+		except Exception as e:
+			frappe.db.rollback()
+			frappe.log_error("Variety Substitution Failed", frappe.get_traceback())
+			return {"success": False, "message": f"Substitution failed: {e!s}"}
+		return {
+			"success": True,
+			"message": f"Substituted {old_item_name} with {new_item.item_name}",
+			"old_item_code": old_item_code,
+			"new_item_code": new_item_code,
+			"new_item_name": new_item.item_name,
+			"released_buckets": released,
+			"sales_order_item": out["parts"][0]["sales_order_item"],
+		}
 
 	if not new_item:
 		frappe.db.rollback()  # the buckets released above stay with the line

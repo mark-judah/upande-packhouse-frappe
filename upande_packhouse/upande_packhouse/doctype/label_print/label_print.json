@@ -9,6 +9,8 @@
  "engine": "InnoDB",
  "field_order": [
   "action",
+  "column_break_sibh",
+  "stem_length_on_labels",
   "section_break_iqgu",
   "item_code",
   "number_of_labels",
@@ -46,6 +48,13 @@
    "fieldtype": "Select",
    "label": "Action",
    "options": "\nHarvesting Label\nBunch Label\nGrader Label\nShelf Label\nBunch Label Table"
+  },
+  {
+   "default": "0",
+   "depends_on": "eval: in_list([\"Bunch Label\", \"Bunch Label Table\"], doc.action)",
+   "fieldname": "stem_length_on_labels",
+   "fieldtype": "Check",
+   "label": "Stem length on bunch labels"
   },
   {
    "depends_on": "eval: doc.action === \"Harvesting Label\"",
@@ -98,11 +107,12 @@
    "fieldtype": "Column Break"
   },
   {
+   "depends_on": "eval: doc.action == \"Bunch Label\" && doc.stem_length_on_labels",
    "fieldname": "stem_length",
    "fieldtype": "Link",
    "label": "Stem Length",
    "link_filters": "[[\"Stem Length\",\"docstatus\",\"=\",\"1\"]]",
-   "mandatory_depends_on": "eval: doc.action == \"Bunch Label\" ",
+   "mandatory_depends_on": "eval: doc.action == \"Bunch Label\" && doc.stem_length_on_labels",
    "options": "Stem Length"
   },
   {
@@ -143,7 +153,6 @@
   },
   {
    "default": "0",
-   "description": null,
    "fieldname": "labels_generated",
    "fieldtype": "Check",
    "label": "Labels Generated",
@@ -222,7 +231,6 @@
   },
   {
    "depends_on": "eval: doc.action == \"Shelf Label\"",
-   "description": null,
    "fieldname": "row_id",
    "fieldtype": "Data",
    "label": "Row ID",
@@ -239,6 +247,10 @@
    "fieldname": "to_position",
    "fieldtype": "Int",
    "label": "To Position"
+  },
+  {
+   "fieldname": "column_break_sibh",
+   "fieldtype": "Column Break"
   }
  ],
  "grid_page_length": 50,
@@ -257,8 +269,8 @@
    "link_fieldname": "label_print_doc"
   }
  ],
- "modified": "2026-09-10 21:17:57.346165",
- "modified_by": "judah@upande.com",
+ "modified": "2026-11-30 20:52:45.277065",
+ "modified_by": "Administrator",
  "module": "Upande Packhouse",
  "name": "Label Print",
  "naming_rule": "Expression (old style)",

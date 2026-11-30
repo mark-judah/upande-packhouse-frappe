@@ -36,7 +36,8 @@ from upande_packhouse.api.v2.core import region as region_core
 
 EARLY = timedelta(minutes=30)
 WINDOW = timedelta(days=3)
-ROW_LIMIT = 3000
+# rows a list sends: the waiting and missing lists hold every bucket their tiles count
+ROW_LIMIT = 50000
 CALLED = ("Issued to Sales Order", "Offline Issuing", "Transferred (Trolley/Truck)")
 COLD_STORE = " Receiving Cold Store"
 
@@ -84,9 +85,11 @@ def _receipts(a, farms):
 
 
 def _harvested(a, farms):
-	"""{farm: buckets harvested} in the dates picked: each bucket once a day, its farm the greenhouse's."""
+	"""{farm: buckets harvested} in the dates picked: each bucket once a day, its farm the harvest's own (the
+	Stock Entry's farm), else the greenhouse's -- a greenhouse named past its farm ("Kapkolia Wetland GH Block 06")
+	still counts at Kapkolia, the farm the page and its filters know."""
 	rows = frappe.db.sql(
-		"""SELECT TRIM(SUBSTRING_INDEX(se.custom_greenhouse, ' GH', 1)) AS gh_farm,
+		"""SELECT COALESCE(NULLIF(se.farm, ''), TRIM(SUBSTRING_INDEX(se.custom_greenhouse, ' GH', 1))) AS gh_farm,
 		          COUNT(DISTINCT CONCAT(UPPER(se.custom_bucket_id), '|', se.posting_date)) AS n
 		FROM `tabStock Entry` se
 		WHERE se.docstatus = 1 AND se.stock_entry_type = 'Harvesting'
@@ -95,7 +98,6 @@ def _harvested(a, farms):
 		{"f": a["from_date"], "t": a["to_date"]},
 		as_dict=True,
 	)
-	# (Stock Entry has a farm column of its own: the greenhouse's farm goes under another name)
 	return {r.gh_farm: cint(r.n) for r in rows if r.gh_farm and (farms is None or r.gh_farm in farms)}
 
 
@@ -218,7 +220,10 @@ def get_shelving_performance(**kw):
 		miss_by_farm[m.farm] += 1
 	rooms = []
 	# a receipt or bucket with no farm sorts last (None cannot be compared with a farm name)
-	for farm in sorted(set(by_room) | set(miss_by_farm) | set(called), key=lambda f: (f is None, f or "")):
+	# every farm with something to show: receipts, missing reports, calls, or harvests (a farm that harvested and
+	# received nothing still has a row, so the rooms add up to the totals)
+	shown = set(by_room) | set(miss_by_farm) | set(called) | set(harvested)
+	for farm in sorted(shown, key=lambda f: (f is None, f or "")):
 		rs = by_room.get(farm, [])
 		calls = called.get(farm, 0) + miss_by_farm.get(farm, 0)
 		rooms.append(
@@ -239,22 +244,31 @@ def get_shelving_performance(**kw):
 			}
 		)
 
-	# who shelved what was received: each receipt of the dates picked counts once, for the person who shelved it
-	# (its first shelving in that cold room) -- never more than was received. Moves between shelves, re-shelving
-	# and the extra rows of a bucket carrying several varieties are not shelving what came in.
+	# who shelved: every bucket each person put on a shelf in the dates picked, once per bucket, cold room and day
+	# (the rows of a bucket carrying several varieties are one bucket) -- what they scanned onto shelves, whatever day
+	# the bucket was received. Their time to shelve and on time come from the receipts of the dates they shelved.
 	people = {}
-	for r in receipts:
-		sh = r["shelving"]
-		if not sh:
+	counted, stem_rows = set(), set()
+	for sh in shelvings:
+		day = getdate(sh.shelved_on)
+		if not (a["from_date"] <= day <= a["to_date"]):
 			continue
 		p = people.setdefault(
 			sh.shelved_by or "",
 			{"user": sh.shelved_by or "", "farms": set(), "buckets": 0, "stems": 0.0, "timed": []},
 		)
-		p["farms"].add(r["farm"])
-		p["buckets"] += 1
-		p["stems"] += flt(r["stems"])
-		p["timed"].append(r["minutes"])
+		p["farms"].add(sh.farm)
+		key = (sh.shelved_by or "", sh.bucket_id.upper(), sh.farm, day)
+		if key not in counted:
+			counted.add(key)
+			p["buckets"] += 1
+		if key + (sh.variety or "",) not in stem_rows:
+			stem_rows.add(key + (sh.variety or "",))
+			p["stems"] += flt(sh.stem_qty)
+	for r in receipts:
+		sh = r["shelving"]
+		if sh and (sh.shelved_by or "") in people:
+			people[sh.shelved_by or ""]["timed"].append(r["minutes"])
 	names = _names(
 		{u for u in people} | {r["received_by"] for r in waiting} | {m.reported_by for m in missing}
 	)

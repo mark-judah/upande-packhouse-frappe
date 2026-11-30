@@ -102,9 +102,9 @@ def sample_ctxs(label_type, spec):
 			out = []
 			for r in rows:
 				base = dict(lp_types.TYPES["bunch"]["sample"])
-				base.update(
-					{k: r.get(k) or base[k] for k in ("variety", "bunch_size", "stem_length", "farm")}
-				)
+				base.update({k: r.get(k) or base[k] for k in ("variety", "bunch_size", "farm")})
+				# a length only when the batch prints one
+				base["stem_length"] = r.get("stem_length") or ""
 				out.append(base)
 			return out or [dict(lp_types.TYPES["bunch"]["sample"])]
 		if label_type == "shelf" or label_type == "sf_shelf":

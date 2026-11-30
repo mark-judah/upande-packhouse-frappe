@@ -43,6 +43,7 @@ import frappe
 
 from upande_packhouse.api.v2.core import pipeline, stock
 from upande_packhouse.api.v2.core import region as rg
+from upande_packhouse.api.v2.core import rose as rose_mod
 
 NO_FARM = "No farm"
 UNKNOWN_FARM = "Unknown"
@@ -103,8 +104,10 @@ def get_avails(
 	variety: Any = None,
 	min_age: Any = None,
 	q: Any = None,
+	crop: Any = None,
 ):
-	"""Avails pivot + KPIs for the filters. All roll-ups are computed here."""
+	"""Avails pivot + KPIs for the filters. All roll-ups are computed here. `crop`: all, standard, spray or
+	fillers (every crop that is no rose)."""
 	from_date = from_date or frappe.utils.today()
 	to_date = to_date or from_date
 	if from_date > to_date:
@@ -115,6 +118,15 @@ def get_avails(
 	farms = _farms(region, farm_list)
 	min_age = int(min_age or 0)
 	q = (q or "").strip().lower()
+	crop = rose_mod.normalize_crop(crop)
+	crops = {}
+
+	def in_crop(item):
+		if crop == "all":
+			return True
+		if item not in crops:
+			crops.update(rose_mod.item_crops([item]))
+		return crops.get(item, "fillers") == crop
 
 	cells = {}
 
@@ -130,7 +142,11 @@ def get_avails(
 	stock_rows = []
 	if farms != []:
 		stock_rows = stock.bucket_rows(farms=farms, varieties=varieties or None)
+	if crop != "all":
+		crops.update(rose_mod.item_crops([r.variety for r in stock_rows]))
 	for r in stock_rows:
+		if not in_crop(r.variety):
+			continue
 		ln = _len(r.stem_length)
 		if lengths and ln not in lengths:
 			continue
@@ -157,6 +173,9 @@ def get_avails(
 	)
 	if q:
 		lines = [ln for ln in lines if q in (ln.item_code or "").lower()]
+	if crop != "all":
+		crops.update(rose_mod.item_crops([ln.item_code for ln in lines]))
+		lines = [ln for ln in lines if in_crop(ln.item_code)]
 	if lengths:
 		lines = [ln for ln in lines if _len(ln.custom_length) in lengths]
 	pipeline.attach_pipeline(lines)

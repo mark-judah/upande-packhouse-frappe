@@ -119,10 +119,12 @@ def trolley_last():
 
 
 @frappe.whitelist()
-def bunch_table(farm: str | None = None):
+def bunch_table(farm: str | None = None, with_length: int | str | None = 0):
 	"""The rows of the bunch label table for one farm: every spray-rose variety
-	planted in its greenhouses, once per stem length, with the bunch size from
-	the item and last week's daily average as a guide to how many to print."""
+	planted in its greenhouses, with the bunch size from the item and last week's
+	daily average as a guide to how many to print. `with_length` (Stem length on
+	bunch labels): once per stem length, the length printed on the label; else
+	once per variety, the length assigned when the bunch is graded."""
 	_check()
 	if not farm:
 		frappe.throw(_("Choose a farm."))
@@ -142,25 +144,49 @@ def bunch_table(farm: str | None = None):
 			groups = frappe.db.sql_list("select name from `tabItem Group` where lft>=%s and rgt<=%s", root)
 			filters["item_group"] = ["in", groups]
 		items = frappe.get_all("Item", filters, ["name", "sales_uom"], order_by="name asc")
-	lengths = frappe.get_all("Stem Length", pluck="length", order_by="length asc")
 	avg = _prev_week(farm)
+	if cint(with_length):
+		lengths = frappe.get_all("Stem Length", pluck="length", order_by="length asc")
+		rows = [
+			{
+				"variety": it.name,
+				"bunch_size": it.sales_uom or "",
+				"stem_length": sl,
+				"prev_week_avg": avg.get(f"{it.name}|{sl}", 0),
+				"qty": 0,
+			}
+			for it in items
+			for sl in lengths
+		]
+		return {
+			"farm": farm,
+			"farm_code": farm_code,
+			"rows": rows,
+			"with_length": 1,
+			"varieties": len(items),
+			"lengths": len(lengths),
+			"note": None if items else _("No spray-rose varieties are planted in {0}.").format(farm),
+		}
+	per_variety = {}
+	for key, q in avg.items():
+		v = key.split("|", 1)[0]
+		per_variety[v] = per_variety.get(v, 0) + q
 	rows = [
 		{
 			"variety": it.name,
 			"bunch_size": it.sales_uom or "",
-			"stem_length": sl,
-			"prev_week_avg": avg.get(f"{it.name}|{sl}", 0),
+			"prev_week_avg": per_variety.get(it.name, 0),
 			"qty": 0,
 		}
 		for it in items
-		for sl in lengths
 	]
 	return {
 		"farm": farm,
 		"farm_code": farm_code,
 		"rows": rows,
+		"with_length": 0,
 		"varieties": len(items),
-		"lengths": len(lengths),
+		"lengths": 0,
 		"note": None if items else _("No spray-rose varieties are planted in {0}.").format(farm),
 	}
 

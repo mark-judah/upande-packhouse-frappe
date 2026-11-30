@@ -73,18 +73,24 @@ _WAITING = (
 def transfer_cond():
 	"""The pick rows the page counts: ever flagged for transfer, less the waiting ones the
 	transfer planner drops too (transfer_scheduling._transfer_buckets) -- an order due
-	today or earlier (an ASAP replacement aside), or a bucket harvested again since it
-	was allocated."""
+	today or earlier (an ASAP replacement aside; a Quality B order is kept on its own
+	delivery day), or a bucket harvested again since it was allocated."""
 	today = frappe.db.escape(frappe.utils.today())
+	# a Quality B order is collected on its own delivery day: kept that day, like the farm app lists it
+	qb = "IFNULL(o2.quality_b, 0) = 1" if frappe.db.has_column("Order Pick List", "quality_b") else "0"
 	return (
 		_FLAGGED
 		+ " AND NOT ("
 		+ _WAITING
-		+ " AND ((IFNULL(pli.transfer_priority, '') != 'ASAP' AND (SELECT s.delivery_date"
-		" FROM `tabOrder Pick List` o2 JOIN `tabSales Order` s ON s.name = o2.sales_order"
-		" WHERE o2.name = pli.parent) <= "
+		+ " AND ((IFNULL(pli.transfer_priority, '') != 'ASAP' AND (SELECT IF("
+		+ qb
+		+ ", s.delivery_date < "
 		+ today
-		+ ") OR EXISTS (SELECT 1 FROM `tabStock Entry` se WHERE se.stock_entry_type = 'Harvesting'"
+		+ ", s.delivery_date <= "
+		+ today
+		+ ")"
+		" FROM `tabOrder Pick List` o2 JOIN `tabSales Order` s ON s.name = o2.sales_order"
+		" WHERE o2.name = pli.parent)) OR EXISTS (SELECT 1 FROM `tabStock Entry` se WHERE se.stock_entry_type = 'Harvesting'"
 		" AND se.docstatus = 1 AND se.custom_bucket_id = pli.bucket AND se.posting_date >= DATE(pli.creation)"
 		" AND TIMESTAMP(se.posting_date, se.posting_time) > pli.creation)))"
 	)
