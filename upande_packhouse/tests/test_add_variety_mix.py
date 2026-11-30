@@ -233,3 +233,49 @@ class UnitTestSlotsWithoutSpec(UnitTestCase):
 	def test_a_variety_added_beside_another_shares_its_slot(self):
 		keys = self._slots([self._line("A", "Bombastic", 40, 1), self._line("B", "Madam Bombastic", 380, 2)])
 		self.assertEqual(keys["A"], keys["B"])
+
+
+class UnitTestSlotPackingGuide(UnitTestCase):
+	"""Furiosa 40 + Red Calypso 380 (added beside it) in a mixed bunch of 21 boxes, 5 stems a bunch: the guide
+	spreads them together, 20 stems in each box, Furiosa first."""
+
+	def _rows(self, a, b):
+		from upande_packhouse import packing_guide as pg
+
+		items = [
+			frappe._dict(
+				name=n,
+				idx=i,
+				item_code=v,
+				uom="Bunch (5)",
+				stock_qty=s,
+				custom_number_of_boxes=21,
+				custom_mixed_bunch=1,
+				custom_mixed_box=1,
+				custom_length="42cm",
+				custom_box_type="XPOL BOX",
+			)
+			for i, (n, v, s) in enumerate([("F", "Furiosa", a), ("RC", "Red Calypso", b)], 1)
+		]
+		with (
+			patch.object(pg, "_uom_factor", return_value=5),
+			patch.object(pg.frappe.db, "get_value", return_value="Red"),
+		):
+			return pg._slot_rows(items, 21)
+
+	def test_every_box_gets_the_slots_stems(self):
+		rows = self._rows(40, 380)
+		self.assertEqual(sorted(rows), list(range(1, 22)))
+		self.assertTrue(all(sum(r["stems"] for r in box) == 20 for box in rows.values()))
+		self.assertEqual(
+			sum(r["stems"] for box in rows.values() for r in box if r["variety"] == "Furiosa"), 40
+		)
+		self.assertEqual([r["variety"] for r in rows[1]], ["Furiosa"])
+
+	def test_a_part_bunch_goes_to_the_added_variety(self):
+		rows = self._rows(37, 383)
+		self.assertTrue(all(sum(r["stems"] for r in box) == 20 for box in rows.values()))
+		self.assertEqual(
+			sum(r["stems"] for box in rows.values() for r in box if r["variety"] == "Furiosa"), 35
+		)
+		self.assertEqual({r["variety"]: r["stems"] for r in rows[2]}, {"Furiosa": 15, "Red Calypso": 5})

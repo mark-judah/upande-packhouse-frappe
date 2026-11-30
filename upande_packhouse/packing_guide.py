@@ -113,6 +113,79 @@ def _rows_per_item(it):
 	}, num_boxes
 
 
+def _slot_rows(items, num_boxes):
+	"""Packing Guide rows for lines that fill the same bunches stem for stem -- a variety and the one added beside
+	it (Add variety, sa._slot_keys) -- as one: the slot's bunches spread over the boxes (the first boxes one more
+	when they do not divide), each box filled from the line's own variety first, then the added one. Every box
+	holds exactly the slot's share; each line keeps its own bunches (a part bunch goes to the next variety).
+	{box number: [row]}."""
+	items = sorted(items, key=lambda it: int(it.get("idx") or 0))
+	first = items[0]
+	stems_per_bunch = _uom_factor(first.uom) or 0
+	total = sum(int(round(float(it.get("stock_qty") or 0))) for it in items)
+	if not stems_per_bunch or total % stems_per_bunch:
+		frappe.throw(
+			frappe._(
+				"{0} together hold {1} stems, not a whole number of {2}-stem bunches -- the box math doesn't "
+				"divide evenly. Fix the lines' stems before packing can be planned."
+			).format(", ".join(frappe.bold(it.item_code) for it in items), total, stems_per_bunch),
+			title=frappe._("Packrate / Bunch Size Mismatch"),
+		)
+	bunches = total // stems_per_bunch
+	whole, extra = divmod(bunches, num_boxes)
+	# each line's own bunches, whole; the last line takes what is left so the slot comes to its bunches
+	left = []
+	for it in items[:-1]:
+		left.append(int(float(it.get("stock_qty") or 0) // stems_per_bunch))
+	left.append(bunches - sum(left))
+	out = {}
+	i = 0
+	for box in range(1, num_boxes + 1):
+		need = whole + (1 if box <= extra else 0)
+		while need > 0 and i < len(items):
+			take = min(need, left[i])
+			if take > 0:
+				it = items[i]
+				out.setdefault(box, []).append(
+					{
+						"box_kind": _box_kind(it),
+						"sales_order_item": it.name,
+						"colour": frappe.db.get_value("Item", it.item_code, "custom_color"),
+						"variety": it.item_code,
+						"stems_per_bunch": stems_per_bunch,
+						"bunches": take,
+						"stems": take * stems_per_bunch,
+						"length": it.get("custom_length"),
+						# packing reads a guide row's pack_rate as the box's capacity for it
+						"pack_rate": take * stems_per_bunch,
+						"box_type": it.get("custom_box_type"),
+						"box_number": box,
+					}
+				)
+				left[i] -= take
+				need -= take
+			if left[i] <= 0:
+				i += 1
+	return out
+
+
+def _units_of(items):
+	"""The group's lines by slot: a variety and the one added beside it together, every other line alone."""
+	from upande_packhouse.upande_packhouse.page.sales_allocation_v2.sales_allocation_v2 import _slot_keys
+
+	try:
+		slot_of = _slot_keys(items)
+	except Exception:
+		slot_of = {}
+	units = {}
+	for it in items:
+		key = slot_of.get(it.get("name")) or ("line", it.get("name"))
+		if key[0] == "line":
+			key = ("line", it.get("name"))
+		units.setdefault(key, []).append(it)
+	return list(units.values())
+
+
 def _carried_boxes(order_pick_list, items, num_boxes):
 	"""The group's box numbers (1..num_boxes) this pick list's rows fill, or None when it has no rows yet.
 
@@ -175,10 +248,14 @@ def sync_packing_guide(order_pick_list, so_items):
 
 	rows = []
 	for key, items in groups.items():
-		box_counts = set()
+		box_counts = {int(it.get("custom_number_of_boxes") or 0) for it in items}
+		units = _units_of(items) if len(items) > 1 else [items]
+		pooled = [u for u in units if len(u) > 1]
 		per_item_rows = []
-		for it in items:
-			row, num_boxes = _rows_per_item(it)
+		for u in units:
+			if len(u) > 1:
+				continue
+			row, num_boxes = _rows_per_item(u[0])
 			per_item_rows.append(row)
 			box_counts.add(num_boxes)
 
@@ -200,6 +277,11 @@ def sync_packing_guide(order_pick_list, so_items):
 
 		num_boxes = box_counts.pop()
 		carried = _carried_boxes(order_pick_list, items, num_boxes)
+		# a variety and the one added beside it: spread over the boxes together
+		for u in pooled:
+			for box_number, box_rows in sorted(_slot_rows(u, num_boxes).items()):
+				if carried is None or box_number in carried:
+					rows.extend(box_rows)
 		for row in per_item_rows:
 			per_box = row.pop("_per_box", None)
 			for box_number in range(1, num_boxes + 1):
