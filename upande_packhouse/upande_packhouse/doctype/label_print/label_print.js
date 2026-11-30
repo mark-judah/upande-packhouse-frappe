@@ -55,7 +55,8 @@ frappe.ui.form.on("Label Print", {
 			frappe.show_alert({
 				message: changed
 					? __(
-							`Set ${changed} untouched row(s) to ${qty} (rows you'd already filled in were left alone)`
+							"Set {0} untouched row(s) to {1} (rows you'd already filled in were left alone)",
+							[changed, qty]
 					  )
 					: __("Every row already has a quantity set -- nothing to fill in"),
 				indicator: "blue",
@@ -96,16 +97,14 @@ frappe.ui.form.on("Label Print", {
 				if (frm.doc.generation_in_progress) {
 					frappe.confirm(
 						__(
-							"A generation job is still running for this document. Starting another " +
-								"one now could conflict with it or produce a corrupted attachment. Proceed anyway?"
+							"A generation job is still running for this document. Starting another one now could conflict with it or produce a corrupted attachment. Proceed anyway?"
 						),
 						run
 					);
 				} else if (frm.doc.labels_generated) {
 					frappe.confirm(
 						__(
-							"This will regenerate the attachment from this document's current bunches " +
-								"and delete the existing attachment(s). Continue?"
+							"This will regenerate the attachment from this document's current bunches and delete the existing attachment(s). Continue?"
 						),
 						run
 					);
@@ -137,9 +136,7 @@ frappe.ui.form.on("Label Print", {
 					title: __("Already Generated"),
 					indicator: "orange",
 					message: __(
-						"Labels have already been generated for this document. If the PDF never " +
-							'showed up, use the "Generate Attachment" button instead of saving again. ' +
-							"For a new batch, create a new Label Print document."
+						'Labels have already been generated for this document. If the PDF never showed up, use the "Generate Attachment" button instead of saving again. For a new batch, create a new Label Print document.'
 					),
 				});
 				return;
@@ -284,7 +281,7 @@ async function populate_label_table(frm) {
 		});
 
 		if (!warehouses.length) {
-			frappe.msgprint(__("No Warehouses found for farm: ") + frm.doc.farm_name);
+			frappe.msgprint(__("No Warehouses found for farm: {0}", [frm.doc.farm_name]));
 			return;
 		}
 
@@ -387,8 +384,7 @@ async function populate_label_table(frm) {
 		if (!items.length) {
 			frappe.msgprint(
 				__(
-					"No spray-rose varieties are planted in {0}’s greenhouses. " +
-						"The bunch label table is for spray roses only.",
+					"No spray-rose varieties are planted in {0}’s greenhouses. The bunch label table is for spray roses only.",
 					[frm.doc.farm_name]
 				)
 			);
@@ -449,7 +445,7 @@ async function populate_label_table(frm) {
 		});
 	} catch (err) {
 		console.error(err);
-		frappe.msgprint(__("Error: ") + err.message);
+		frappe.msgprint(__("Error: {0}", [err.message]));
 	} finally {
 		frappe.dom.unfreeze();
 	}

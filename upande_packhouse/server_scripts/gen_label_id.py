@@ -359,7 +359,7 @@ def generate_batch_table_labels(docname: str | None):
 # ============================================================
 # SALVAGE - "Generate Attachment" button
 # ============================================================
-@frappe.whitelist()
+@frappe.whitelist(methods=["POST"])
 def regenerate_batch_table_attachment(docname: str | None):
 	"""The Bunch QR Code DB insert (step 5 of run_label_generation_job) and
 	the PDF-attach step (step 6) are two separate operations -- a worker
