@@ -6862,14 +6862,21 @@ def shelveBucket():
 			_fail("duplicate_entry", "The bucket is already shelved on this shelf ({0}).".format(shelf_id))
 			return
 
-	# on ANOTHER shelf: the bucket has physically come here (its trolley / truck scan was skipped, or it is
-	# reshelved), so it moves -- taken off the old shelf once shelved here, never refused
+	# on ANOTHER shelf: at this farm it is already shelved here, refused; at another farm it has physically come
+	# here from there (its trolley / truck scan was skipped), so it moves -- taken off the old shelf once shelved
 	other_shelves = frappe.db.sql(
 		"""SELECT name, parent FROM `tabShelf Item` WHERE bucket_id = %s AND parent != %s FOR UPDATE""",
 		(bucket_id, shelf_id),
 		as_dict=True,
 	)
 	if other_shelves:
+		here = shelf_doc.get("farm") or farm
+		same_farm = [
+			r.parent for r in other_shelves if here and frappe.db.get_value("Shelf", r.parent, "farm") == here
+		]
+		if same_farm:
+			_fail("duplicate_entry", "The bucket is already shelved on {0}.".format(same_farm[0]))
+			return
 		result["stale_transfer_shelves"] = other_shelves
 
 	# capacity — count DISTINCT buckets on the shelf, not rows (a bucket spans
