@@ -71,7 +71,7 @@
   <select class="ph-select" id="f-farm" aria-label="Farm"><option value="">All farms</option></select>
   <div class="ph-filters__spacer"></div>
   <div class="ph-pills" id="f-preset">
-    <button data-value="all">All dates</button><button data-value="today">Today</button><button data-value="7d">7 days</button><button data-value="30d">30 days</button>
+    <button data-value="today">Today</button><button data-value="7d">7 days</button><button data-value="30d">30 days</button>
   </div>
   <label class="ph-daterange" title="Stock on shelf: harvest date (else shelving date). Received, discarded and allocated figures: the day they happened.">
     <input type="date" id="f-from" aria-label="From"><span class="ph-daterange__sep">→</span><input type="date" id="f-to" aria-label="To">
@@ -133,10 +133,9 @@
   const SENSOR_API = "upande_sensors.api.sensor_charts.get_sensor_chart_data";
   const API = "upande_packhouse.api.v2.cold_room.";
   const CAP_API = "upande_packhouse.api.v2.cold_room_capacity.";
-  // opens on today; "All dates" is kept as its own flag (an empty date is not kept in the URL)
+  // opens on today; there is always a date range
   const today = PH.date.today();
-  const st = PH.state({ region: "", crop: "all", farm: "", from: today, to: today, alld: false });
-  if (st.get("alld")) st.set({ from: "", to: "" }, { silent: true });
+  const st = PH.state({ region: "", crop: "all", farm: "", from: today, to: today });
   let dash = null, buckets = null, bucketsReq = null;
   let temp = null, hum = null;
   let seq = 0, bseq = 0, lastDrill = null;
@@ -147,22 +146,12 @@
   PH.pills("#f-crop", st, "crop");
   PH.bindSelect("#f-farm", st, "farm");
   PH.dateRange({ pills: "#f-preset", from: "#f-from", to: "#f-to", state: st });
-  // "All dates" clears the range (PH.dateRange handles the other presets)
-  const allBtn = PH.$('#f-preset [data-value="all"]');
-  allBtn.addEventListener("click", () => st.set({ alld: true, from: "", to: "" }));
-  // a preset or a picked date leaves "All dates"
-  st.on((s, changed) => {
-    if (s.alld && (changed.includes("from") || changed.includes("to")) && (s.from || s.to)) st.set({ alld: false });
-  });
-  const paintAll = () => allBtn.classList.toggle("is-on", !!st.get("alld") || (!st.get("from") && !st.get("to")));
-  st.on(paintAll); paintAll();
 
-  const allDates = () => !!st.get("alld");
-  const scopeKey = () => ["region", "crop", "farm", "from", "to", "alld"].map((k) => st.get(k)).join("|");
-  const scopeArgs = () => ({ region: st.get("region") || "", crop: st.get("crop") || "all", farm: st.get("farm") || "", from_date: allDates() ? "" : st.get("from") || "", to_date: allDates() ? "" : st.get("to") || "" });
+  const scopeKey = () => ["region", "crop", "farm", "from", "to"].map((k) => st.get(k)).join("|");
+  const scopeArgs = () => ({ region: st.get("region") || "", crop: st.get("crop") || "all", farm: st.get("farm") || "", from_date: st.get("from") || today, to_date: st.get("to") || st.get("from") || today });
 
   st.on((s, changed) => {
-    if (changed.some((k) => ["region", "crop", "farm", "from", "to", "alld"].includes(k))) {
+    if (changed.some((k) => ["region", "crop", "farm", "from", "to"].includes(k))) {
       if (changed.includes("region") && s.farm && s.region && !(PH.regionFarms(s.region) || []).includes(s.farm)) st.set({ farm: "" }, { silent: true });
       buckets = null; bucketsReq = null;
       load();
@@ -249,7 +238,7 @@
   /* KPI and chart drilldowns: read-only lists whose totals equal the figure clicked. Each opens from the right with
      the page's filters on top (site, crop, farm, dates): they are the page's own, so the page follows them, and the
      list is built again by `fill` for the new filters. */
-  const SCOPE_KEYS = ["region", "crop", "farm", "from", "to", "alld"];
+  const SCOPE_KEYS = ["region", "crop", "farm", "from", "to"];
   function drill(title, sub, size, fill) {
     let alive = true;
     const body = document.createElement("div");
@@ -267,7 +256,7 @@
     bar.innerHTML = '<div class="ph-pills" data-f="region"></div>'
       + '<div class="ph-pills" data-f="crop"><button data-value="all">All crops</button><button data-value="standard">Standards</button><button data-value="spray">Sprays</button><button data-value="fillers">Fillers</button></div>'
       + '<select class="ph-select" data-f="farm" aria-label="Farm"><option value="">All farms</option></select>'
-      + '<div class="ph-pills" data-f="preset"><button data-value="all">All dates</button><button data-value="today">Today</button><button data-value="7d">7 days</button><button data-value="30d">30 days</button></div>'
+      + '<div class="ph-pills" data-f="preset"><button data-value="today">Today</button><button data-value="7d">7 days</button><button data-value="30d">30 days</button></div>'
       + '<label class="ph-daterange"><input type="date" data-f="from" aria-label="From"><span class="ph-daterange__sep">→</span><input type="date" data-f="to" aria-label="To"></label>';
     const host = document.createElement("div");
     body.append(bar, host);
@@ -276,10 +265,7 @@
     PH.pills(q("crop"), rst, "crop");
     PH.bindSelect(q("farm"), rst, "farm");
     PH.dateRange({ pills: q("preset"), from: q("from"), to: q("to"), state: rst });
-    const allBtn = q("preset").querySelector('[data-value="all"]');
-    allBtn.addEventListener("click", () => st.set({ alld: true, from: "", to: "" }));
     const paint = () => {
-      allBtn.classList.toggle("is-on", !!st.get("alld") || (!st.get("from") && !st.get("to")));
       const rf = PH.regionFarms(st.get("region"));
       PH.options(q("farm"), ((dash && dash.farm_options) || []).filter((f) => !rf || rf.includes(f)), st.get("farm"));
     };
