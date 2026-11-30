@@ -66,6 +66,9 @@
 
 <div class="ph-filters">
   <div class="ph-pills" id="f-region"></div>
+  <div class="ph-pills" id="f-crop">
+    <button data-value="all">All crops</button><button data-value="standard">Standards</button><button data-value="spray">Sprays</button><button data-value="fillers">Fillers</button>
+  </div>
   <select class="ph-select" id="f-farm" aria-label="Farm"><option value="">All farms</option></select>
   <div class="ph-filters__spacer"></div>
   <div class="ph-pills" id="f-preset">
@@ -132,13 +135,14 @@
   const SENSOR_API = "upande_sensors.api.sensor_charts.get_sensor_chart_data";
   const API = "upande_packhouse.api.v2.cold_room.";
   const CAP_API = "upande_packhouse.api.v2.cold_room_capacity.";
-  const st = PH.state({ region: "", farm: "", from: "", to: "" });
+  const st = PH.state({ region: "", crop: "all", farm: "", from: "", to: "" });
   let dash = null, buckets = null, bucketsReq = null;
   let temp = null, hum = null;
   let seq = 0, bseq = 0, lastDrill = null;
 
   /* ── Filters ── */
   PH.regionPills("#f-region", st, "region");
+  PH.pills("#f-crop", st, "crop");
   PH.bindSelect("#f-farm", st, "farm");
   PH.dateRange({ pills: "#f-preset", from: "#f-from", to: "#f-to", state: st });
   // "All dates" clears the range (PH.dateRange handles the other presets)
@@ -147,11 +151,11 @@
   const paintAll = () => allBtn.classList.toggle("is-on", !st.get("from") && !st.get("to"));
   st.on(paintAll); paintAll();
 
-  const scopeKey = () => ["region", "farm", "from", "to"].map((k) => st.get(k)).join("|");
-  const scopeArgs = () => ({ region: st.get("region") || "", farm: st.get("farm") || "", from_date: st.get("from") || "", to_date: st.get("to") || "" });
+  const scopeKey = () => ["region", "crop", "farm", "from", "to"].map((k) => st.get(k)).join("|");
+  const scopeArgs = () => ({ region: st.get("region") || "", crop: st.get("crop") || "all", farm: st.get("farm") || "", from_date: st.get("from") || "", to_date: st.get("to") || "" });
 
   st.on((s, changed) => {
-    if (changed.some((k) => ["region", "farm", "from", "to"].includes(k))) {
+    if (changed.some((k) => ["region", "crop", "farm", "from", "to"].includes(k))) {
       if (changed.includes("region") && s.farm && s.region && !(PH.regionFarms(s.region) || []).includes(s.farm)) st.set({ farm: "" }, { silent: true });
       buckets = null; bucketsReq = null;
       load();

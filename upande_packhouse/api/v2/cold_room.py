@@ -37,6 +37,7 @@ from frappe.utils import add_days, getdate
 from upande_packhouse.api.v2 import cold_room_capacity as capacity_mod
 from upande_packhouse.api.v2.core import bucket_cycle, stock
 from upande_packhouse.api.v2.core import region as region_mod
+from upande_packhouse.api.v2.core import rose as rose_mod
 
 RECEIPT_TYPES = ("Receiving", "Late Receipt")
 # Stock Entry types that move a bucket on after receipt (it left the cold room
@@ -57,7 +58,7 @@ FLOW_DAYS = 5  # "received, not shelved" window when the page has no date range 
 # ── argument handling ──────────────────────────────────────────────────
 
 
-def _scope(region=None, farm=None, from_date=None, to_date=None):
+def _scope(region=None, farm=None, from_date=None, to_date=None, crop=None):
 	farms = region_mod.farms_for(region=region, farm=farm)
 	f = getdate(from_date) if from_date else None
 	t = getdate(to_date) if to_date else None
@@ -69,7 +70,16 @@ def _scope(region=None, farm=None, from_date=None, to_date=None):
 		to_date=t,
 		region=region_mod.normalize(region),
 		farm=(farm or "").strip() or None,
+		crop=rose_mod.normalize_crop(crop),
 	)
+
+
+def _of_crop(rows, sc):
+	"""The rows of the scope's crop (standards, sprays or fillers: every crop that is no rose)."""
+	if sc.get("crop", "all") == "all":
+		return rows
+	crops = rose_mod.item_crops([r.variety for r in rows])
+	return [r for r in rows if crops.get(r.variety, "fillers") == sc.crop]
 
 
 def _farm_cond(col, sc, params, key="farms"):
@@ -115,7 +125,7 @@ def _stock(sc):
 	"""(rows in range, rows of the same farm scope outside the range)."""
 	if sc.farms == []:
 		return [], []
-	rows = stock.bucket_rows(farms=sc.farms)
+	rows = _of_crop(stock.bucket_rows(farms=sc.farms), sc)
 	inside, outside = [], []
 	for r in rows:
 		(inside if _in_range(r.age_anchor, sc) else outside).append(r)
@@ -191,7 +201,7 @@ def _not_shelved(sc):
 		hd = bucket_cycle.harvest_date(cycles, r.bucket_id)
 		r.harvest_date = hd if hd and r.received_on and getdate(hd) <= getdate(r.received_on) else None
 		r.pop("received_at", None)
-	return rows
+	return _of_crop(rows, sc)
 
 
 def _capacity(sc):
@@ -253,11 +263,28 @@ def _clean(d):
 # ── endpoints ──────────────────────────────────────────────────────────
 
 
+def _all_crop_capacity(sc, rows, outside, ns_farm):
+	"""Shelf capacity in use: every crop's buckets, whatever crop the page shows."""
+	if sc.get("crop", "all") != "all":
+		every = frappe._dict(sc, crop="all")
+		rows, outside = _stock(every)
+		ns_farm = defaultdict(lambda: {"buckets": set()})
+		for r in _not_shelved(_flow_scope(every)):
+			ns_farm[r.farm or "Unknown"]["buckets"].add(r.bucket_id)
+	return capacity_mod.build(
+		rows + outside,
+		sc.farms,
+		incoming={f: len(v["buckets"]) for f, v in ns_farm.items()},
+	)
+
+
 @frappe.whitelist()
-def get_cold_room(region: Any = None, farm: Any = None, from_date: Any = None, to_date: Any = None):
-	"""Dashboard + shelf-contents data. Every number honours every filter."""
+def get_cold_room(
+	region: Any = None, farm: Any = None, from_date: Any = None, to_date: Any = None, crop: Any = None
+):
+	"""Dashboard + shelf-contents data. Every number honours every filter (shelf capacity is every crop's)."""
 	try:
-		sc = _scope(region, farm, from_date, to_date)
+		sc = _scope(region, farm, from_date, to_date, crop)
 		rows, outside = _stock(sc)
 		t = stock.totals(rows)
 		fs = _flow_scope(sc)
@@ -270,7 +297,8 @@ def get_cold_room(region: Any = None, farm: Any = None, from_date: Any = None, t
 			ns_farm[r.farm or "Unknown"]["stems"] += r.stems
 			ns_farm[r.farm or "Unknown"]["buckets"].add(r.bucket_id)
 		farms_out = []
-		for f in sorted(set(by_farm) | set(ns_farm)):
+		# a shelf with no farm set sorts last instead of stopping the page
+		for f in sorted(set(by_farm) | set(ns_farm), key=lambda f: (f is None, f or "")):
 			g = by_farm.get(f) or {}
 			n = ns_farm.get(f) or {"stems": 0.0, "buckets": set()}
 			farms_out.append(
@@ -377,12 +405,8 @@ def get_cold_room(region: Any = None, farm: Any = None, from_date: Any = None, t
 			"age_bands": stock.age_bands(rows, edges=AGE_EDGES),
 			"shelf_rows": shelf_rows,
 			"capacity": _capacity(sc),
-			# live bucket capacity: all stock in the farm scope, not date-limited
-			"bucket_capacity": capacity_mod.build(
-				rows + outside,
-				sc.farms,
-				incoming={f: len(v["buckets"]) for f, v in ns_farm.items()},
-			),
+			# live bucket capacity: all stock in the farm scope, not date-limited, every crop (a shelf holds them all)
+			"bucket_capacity": _all_crop_capacity(sc, rows, outside, ns_farm),
 			"sensors_available": _sensors_available(),
 			"farm_options": _farm_options(),
 		}
@@ -392,12 +416,14 @@ def get_cold_room(region: Any = None, farm: Any = None, from_date: Any = None, t
 
 
 @frappe.whitelist()
-def get_cold_room_buckets(region: Any = None, farm: Any = None, from_date: Any = None, to_date: Any = None):
+def get_cold_room_buckets(
+	region: Any = None, farm: Any = None, from_date: Any = None, to_date: Any = None, crop: Any = None
+):
 	"""Bucket-level rows behind the page's drilldowns, same filters as get_cold_room.
 	`age` holds one row per (bucket, variety, length) on the shelf; its stems
 	add up to the dashboard's "Stems on shelf"."""
 	try:
-		sc = _scope(region, farm, from_date, to_date)
+		sc = _scope(region, farm, from_date, to_date, crop)
 		rows, _ = _stock(sc)
 		names = _shelf_names(sc)
 		age = []
