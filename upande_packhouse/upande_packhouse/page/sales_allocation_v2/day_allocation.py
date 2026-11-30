@@ -4083,8 +4083,8 @@ def get_shortage_substitutes(sales_order_item: str, location: str):
 		and gap > 1e-9
 		and not sa._placed_stems(sales_order_item)
 	):
-		# whole bunches in every box: one bunch of the variety in each of the line's boxes
-		share_step = (flt(ln.conversion_factor) or 1) * (cint(ln.custom_number_of_boxes) or 1)
+		# a variety of the same slot packs beside it stem for stem: no whole bunches a box needed
+		share_step = 1
 	share_room = (
 		math.floor(max(0, flt(ln.stock_qty) - held) / share_step + 1e-9) * share_step if share_step else 0
 	)
@@ -4278,8 +4278,7 @@ def _add_stems(sales_order_item, ln, allocated, own_free):
 def add_variety(sales_order_item: str, location: str, variety: str):
 	"""Fill what a short line cannot fill itself with another variety. A straight line: the variety takes the
 	line's remaining boxes as a line of its own. A line in a mix: the variety takes what the line's own variety
-	cannot fill, beside it in the same boxes, whole bunches in every box (each box packs the same); the mix is
-	never split."""
+	cannot fill, beside it in the same boxes and bunches, stem for stem; the mix is never split."""
 	sub = get_shortage_substitutes(sales_order_item, location)
 	opt = next((o for o in sub["options"] + sub.get("color_options", []) if o["variety"] == variety), None)
 	if not opt:
@@ -4301,40 +4300,36 @@ def add_variety(sales_order_item: str, location: str, variety: str):
 
 
 def _add_remainder(sales_order_item, location, variety, sub, opt):
-	"""A line of a mix: its own variety keeps what it holds and what is free for it, `variety` takes the rest
-	as a line of the same mix and boxes (A + B = the line's stems), and both are held at once."""
+	"""A line of a mix: its own variety keeps all it holds and has free, `variety` (the same slot's) takes the rest
+	-- as much of it as `variety` has free -- as a line of the same mix and boxes, packed in the same bunches stem
+	for stem (A + B = the line's stems), and both are held at once. What neither has stays short on the line."""
 	stems = flt(sub["needed"])
-	row = frappe.db.get_value(
-		"Sales Order Item",
-		sales_order_item,
-		["parent", "custom_number_of_boxes", "conversion_factor"],
-		as_dict=True,
-	)
-	# every box keeps whole bunches of each variety: the line's own keeps whole bunches in each box (never less
-	# than it already holds), the added variety the rest -- also whole bunches in each box
-	unit = (flt(row.conversion_factor) or 1) * (cint(row.custom_number_of_boxes) or 1)
+	so = frappe.db.get_value("Sales Order Item", sales_order_item, "parent")
 	keep = min(stems, flt(sub["held"]) + flt(sub["own_free"]))
-	keep = math.floor(keep / unit + 1e-9) * unit
-	keep = min(stems, max(keep, math.ceil(flt(sub["held"]) / unit - 1e-9) * unit))
-	give = stems - keep
-	if give <= 1e-9:
+	gap = stems - keep
+	if gap <= 1e-9:
 		frappe.throw(_("{0} can fill this line itself.").format(sub["variety"]))
-	if flt(opt["free"]) < give - 1e-9:
-		frappe.throw(
-			_("{0} has {1} stems free, less than the {2} it needs.").format(
-				variety, int(flt(opt["free"])), int(math.ceil(give - 1e-9))
-			)
-		)
-	so = row.parent
-	if keep <= 1e-9:
-		# not one bunch a box left for the line's own variety: the variety takes the whole line
+	# every stem the added variety has free goes in, up to the gap
+	give = min(gap, math.floor(flt(opt["free"]) + 1e-9))
+	if give <= 0:
+		frappe.throw(_("{0} has no stems free.").format(variety))
+	short = gap - give
+	if short > 1e-9:
+		summary = _(
+			"Added {0} {1} stems to {2}, which required {3}: {2} fills {4}, {0} adds all {1} it has free; "
+			"{5} stems are still short."
+		).format(variety, _num(give), sub["variety"], _num(stems), _num(keep), _num(short))
+	else:
+		summary = _(
+			"Added {0} {1} stems to {2}, which required {3}: {2} fills {4}, {0} fills the remaining {1}."
+		).format(variety, _num(give), sub["variety"], _num(stems), _num(keep))
+	if give >= stems - 1e-9:
+		# nothing of the line's own variety: the variety takes the whole line (onto its own line in the mix if it
+		# has one there)
 		res = sa.substitute_variety(so, sales_order_item, variety)
 		if not res.get("success"):
 			frappe.throw(res.get("message") or _("Could not substitute."))
 		line = res.get("sales_order_item") or sales_order_item
-		summary = _("{0} has no whole bunch for each box: {1} takes the whole line, {2} stems.").format(
-			sub["variety"], variety, _num(stems)
-		)
 		proposed = _hold_lines(location, so, [line])
 		frappe.db.commit()  # nosemgrep
 		return {
@@ -4346,9 +4341,6 @@ def _add_remainder(sales_order_item, location, variety, sub, opt):
 		}
 	was, frappe.flags.sa2_one_commit = frappe.flags.get("sa2_one_commit"), True
 	try:
-		summary = _(
-			"Added {0} {1} stems to {2}, which required {3}: {2} fills {4}, {0} fills the remaining {1}."
-		).format(variety, _num(give), sub["variety"], _num(stems), _num(stems - give))
 		out = _share_split(sales_order_item, variety, give, message=summary)
 		new = out["parts"][0]["sales_order_item"]
 		out["proposed"] = _hold_lines(location, so, [sales_order_item, new])

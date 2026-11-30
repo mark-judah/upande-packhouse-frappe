@@ -1857,7 +1857,7 @@ def get_sales_order_items_with_buckets(
 def _spec_bunches(items):
 	"""Each mixed line's bunch on its specification, the way the box is packed: `spec_bunch` (the spec's bunch
 	id), `spec_bunch_pos` (where the spec lists it), `spec_bunch_type`, and its slot's `spec_primary` and
-	`spec_alts` (the slot: the varieties of the bunch of one colour and crop)."""
+	`spec_alts` (the slot: the varieties of the bunch of one colour and crop), and `spec_slot`."""
 	from upande_packhouse.spec_autofill import _crop_of
 
 	mixed = [
@@ -1913,6 +1913,8 @@ def _spec_bunches(items):
 		same = slot(spec, bid, item["item_code"])
 		item["spec_primary"] = next((v.variety for v in same if v.is_primary), None)
 		item["spec_alts"] = [v.variety for v in same if v.variety != item["item_code"]]
+		# the slot: varieties of it are packed in the same bunches, stem for stem
+		item["spec_slot"] = "{0}:{1}".format(bid, same[0].variety if same else item["item_code"])
 
 	monos = []
 	for item in sorted(mixed, key=lambda i: i.get("idx") or 0):
@@ -3197,6 +3199,12 @@ def _line_capacity(so_item):
 	if not rate and per_box and frappe.db.exists("Packrate", per_box):
 		rate = flt(frappe.db.get_value("Packrate", per_box, "stems_per_box"))
 	if rate:
+		stems = flt(so_item.get("stock_qty"))
+		mixed = so_item.get("custom_mixed_box") == 1 or so_item.get("custom_mixed_bunch")
+		# a variety added beside it left stems that do not divide by the boxes: the pack rate is their rounded
+		# share, the line's boxes hold its stems
+		if mixed and stems > 0 and abs(rate * boxes - stems) < boxes:
+			return stems
 		return rate * boxes
 	# no pack rate: the line's boxes hold what was ordered -- the rule the planner splits boxes by
 	# (_per_box: its stems over its boxes), never a made-up 10 stems a box
@@ -3233,7 +3241,7 @@ def _box_pieces(so_item, line_rows, allocs, opl_name=None):
 	# the line's boxes on its other pick lists are taken too: a part allocation carries on after them
 	line_rows = list(line_rows) + rows_on_other_pick_lists(so_item.name, opl_name)
 
-	per_box = int(_line_capacity(so_item) / int(so_item.get("custom_number_of_boxes") or 1))
+	per_box = math.ceil(_line_capacity(so_item) / int(so_item.get("custom_number_of_boxes") or 1) - 1e-9)
 	offset = line_box_offset(so_item, line_rows)
 	slots = open_box_slots(
 		placed_stems_by_box(line_rows, offset), per_box, int(so_item.get("custom_number_of_boxes") or 1)

@@ -27,6 +27,7 @@ from upande_packhouse.server_scripts.create_mixed_box_picklist import (
 	_get_shelf_farm_for_location,
 	_lookup_shelf,
 	line_box_offset,
+	mix_stems_per_box,
 	open_box_slots,
 	placed_stems_by_box,
 	rows_on_other_pick_lists,
@@ -345,7 +346,7 @@ def _generate_bunch_locations(
 			}
 		]
 
-	stems_per_box = int(so_item.get("custom_packrate_mixed_box") or 10)
+	stems_per_box = mix_stems_per_box(so_item)
 	num_boxes = int(so_item.get("custom_number_of_boxes") or 1)
 
 	conversion_factor = so_item.conversion_factor or 1

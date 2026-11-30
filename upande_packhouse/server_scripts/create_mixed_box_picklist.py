@@ -2,7 +2,7 @@ from collections import defaultdict
 
 import frappe
 from frappe import _
-from frappe.utils import cint, nowdate
+from frappe.utils import cint, flt, nowdate
 
 from upande_packhouse.packing_guide import sync_packing_guide
 
@@ -517,6 +517,18 @@ def shift_boxes(locs, offset):
 	return locs
 
 
+def mix_stems_per_box(so_item):
+	"""Stems a box of a mixed box or bunch line holds: its pack rate -- or, when a variety added beside it left
+	stems that do not divide by its boxes (the pack rate is their whole-stem share), the share rounded up, so
+	every stem fits; the two varieties are packed in the same bunches."""
+	rate = int(so_item.get("custom_packrate_mixed_box") or 10)
+	stems = flt(so_item.get("stock_qty"))
+	boxes = int(so_item.get("custom_number_of_boxes") or 1)
+	if stems > rate * boxes and stems - rate * boxes < boxes:
+		return -(-int(stems + 0.5) // boxes)
+	return rate
+
+
 def open_box_slots(placed_by_box, stems_per_box, num_boxes, start_box_num=1):
 	"""[(box_num, free_stems)] for every box of the line that still has room.
 
@@ -588,7 +600,7 @@ def _generate_box_locations(
 		]
 
 	if so_item.get("custom_mixed_box") == 1:
-		stems_per_box = int(so_item.get("custom_packrate_mixed_box") or 10)
+		stems_per_box = mix_stems_per_box(so_item)
 		num_boxes = int(so_item.get("custom_number_of_boxes") or 1)
 	else:
 		stems_per_box = int(so_item.get("custom_packrate") or 10)

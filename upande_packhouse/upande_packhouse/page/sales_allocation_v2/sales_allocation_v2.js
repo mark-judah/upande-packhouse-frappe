@@ -3058,8 +3058,19 @@ frappe.pages["sales-allocation-v2"]._render_lines_rail = function (items) {
 				return `${__("Mono bunches")} · ${__("{0} varieties", [members.length])}`;
 			// bunches in a box: the most any variety fills (a variety added beside another shares its bunches);
 			// a bunch's stems: the part's stems a box over those bunches
+			const slot_stems = {};
+			members.forEach((it) => {
+				const k = it.spec_slot || it.sales_order_item;
+				slot_stems[k] = slot_stems[k] || {
+					stems: 0,
+					bunch: parseFloat(it.conversion_factor) || 1,
+				};
+				slot_stems[k].stems += P._per_box(it);
+			});
 			const bunches = Math.max(
-				...members.map((it) => P._per_box(it) / (parseFloat(it.conversion_factor) || 1))
+				...Object.values(slot_stems).map(
+					(x) => Math.round((x.stems / x.bunch) * 100) / 100
+				)
 			);
 			const stems =
 				bunches > 0 ? members.reduce((t, it) => t + P._per_box(it), 0) / bunches : 0;
@@ -4262,6 +4273,15 @@ frappe.pages["sales-allocation-v2"]._per_box = function (it) {
 			? it.custom_packrate_mixed_box
 			: it.custom_packrate
 	);
+	const stems = parseFloat(it.original_stock_qty) || 0;
+	// a variety added beside it left stems that do not divide by the boxes: the pack rate is their rounded share
+	if (
+		rate > 0 &&
+		(it.custom_mixed_box || it.custom_mixed_bunch) &&
+		stems > 0 &&
+		Math.abs(rate * n - stems) < n
+	)
+		return stems / n;
 	return rate > 0 ? rate : (it.original_ordered_qty || it.original_stock_qty || 0) / n;
 };
 // Whole boxes filled by what is allocated (with_available: plus what is still available): a
