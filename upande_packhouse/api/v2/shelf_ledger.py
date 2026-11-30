@@ -387,7 +387,13 @@ def _date_open_lots(lots, end, age, live_keys):
 		]
 		if (l["bucket_id"], l["variety"], l["len"]) not in live_keys:
 			# only a lot the live shelf no longer holds can have aged out; one still on the shelf has not left
-			cand.append((t0 + age, "Aged out", f"still open {int(age.total_seconds() // 86400)} days after shelving, past the discard age"))
+			cand.append(
+				(
+					t0 + age,
+					"Aged out",
+					f"still open {int(age.total_seconds() // 86400)} days after shelving, past the discard age",
+				)
+			)
 		if not cand:
 			l["exit_at"] = None  # nothing shows it left: still on the shelf
 			continue
