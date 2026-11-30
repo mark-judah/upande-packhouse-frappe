@@ -529,6 +529,14 @@ def mix_stems_per_box(so_item):
 	return rate
 
 
+def mix_packrate(so_item):
+	"""The Packrate a mix line's pick rows link to: its stems a box (custom_packrate_mixed_box), provisioned when
+	no Packrate of that number exists yet -- a variety added beside another takes a share (18, 2) no spec made."""
+	from upande_packhouse.spec import _ensure_packrate
+
+	return _ensure_packrate(so_item.get("custom_packrate_mixed_box"))
+
+
 def open_box_slots(placed_by_box, stems_per_box, num_boxes, start_box_num=1):
 	"""[(box_num, free_stems)] for every box of the line that still has room.
 
@@ -695,7 +703,7 @@ def _generate_flat_locations(
 			"custom_box_label": so_item.get("custom_box_label"),
 			"custom_box_id": box_counter,
 			"packrate": (
-				so_item.get("custom_packrate_mixed_box")
+				mix_packrate(so_item)
 				if so_item.get("custom_mixed_box") == 1
 				else so_item.get("custom_packrate")
 			),
@@ -791,7 +799,7 @@ def _generate_box_locations_with_splitting(
 				"custom_box_label": so_item.get("custom_box_label"),
 				"custom_box_id": box_num,
 				"packrate": (
-					so_item.get("custom_packrate_mixed_box")
+					mix_packrate(so_item)
 					if so_item.get("custom_mixed_box") == 1
 					else so_item.get("custom_packrate")
 				),
