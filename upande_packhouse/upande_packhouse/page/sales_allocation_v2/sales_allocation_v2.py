@@ -86,6 +86,9 @@ def _planning_switches():
 		"sequence": not cint(ps.get("hide_allocation_planning_sequence"))
 		and frappe.db.has_column("Sales Order", "custom_allocation_sequence"),
 		"team": not cint(ps.get("hide_allocation_planning_team")),
+		# Show Mixes per Bunch: the order lines list a mix as a card per mixed bunch (and one for its mono
+		# bunches) instead of a card per box; boxes are still allocated and released whole
+		"per_bunch": cint(ps.get("show_mixes_per_bunch")),
 		"unplanned": {
 			r.sales_farm
 			for r in ps.get("unplanned_orders_by_sales_farm") or []
@@ -1848,8 +1851,16 @@ def get_sales_order_items_with_buckets(
 	# the box each line is packed in: a spec's mixed bunches and its mixed box are one box (box_groups), so the
 	# page counts a mix's boxes over all of them, not per card
 	keys = box_keys(items)
+	per_bunch = _planning_switches()["per_bunch"]
 	for item in items:
 		item["box_key"] = "|".join(str(k) for k in keys.get(item["sales_order_item"], ()))
+		# the card the line is listed on: its box, or with Show Mixes per Bunch its mixed bunch / mono bunches
+		if per_bunch and cint(item.get("custom_mixed_bunch")) and item.get("custom_bunch_group"):
+			item["card_key"] = "bunch|{0}".format(item["custom_bunch_group"])
+		elif per_bunch and cint(item.get("custom_mixed_box")) and item.get("custom_mix_group"):
+			item["card_key"] = "mono|{0}".format(item["custom_mix_group"])
+		else:
+			item["card_key"] = item["box_key"]
 	_spec_bunches(items)
 	return items
 

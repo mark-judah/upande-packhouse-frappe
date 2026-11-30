@@ -3260,7 +3260,7 @@ frappe.pages["sales-allocation-v2"]._render_lines_rail = function (items) {
 	const cards = items
 		.map((item) => {
 			if (!(item.custom_mixed_bunch || item.custom_mixed_box)) return card(item);
-			const lines = P._box_lines(item).filter((it) => items.includes(it));
+			const lines = P._card_lines(item).filter((it) => items.includes(it));
 			const key = lines
 				.map((it) => it.sales_order_item)
 				.sort()
@@ -4285,6 +4285,12 @@ frappe.pages["sales-allocation-v2"]._box_key = function (it, all) {
 	}
 	if (mono(it)) return `box:${order(it)}:${it.custom_mix_group}`;
 	return null;
+};
+// The lines listed on one card: the line's box, or (Show Mixes per Bunch) its mixed bunch / mono bunches.
+frappe.pages["sales-allocation-v2"]._card_lines = function (item) {
+	const P = frappe.pages["sales-allocation-v2"];
+	if (!item.card_key || item.card_key === item.box_key) return P._box_lines(item);
+	return (P.order_items || []).filter((it) => it.card_key === item.card_key);
 };
 // The slot a mix line fills: a variety and the one added beside it (the same spec slot) share one.
 frappe.pages["sales-allocation-v2"]._slot_of = function (it) {
