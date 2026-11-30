@@ -47,7 +47,7 @@
     <div id="l-in"></div>
   </section>
   <section class="ph-card">
-    <div class="ph-card__head"><h2 class="ph-card__title">Stems out</h2><span class="ph-card__meta">~ is worked out from other records, not logged</span></div>
+    <div class="ph-card__head"><h2 class="ph-card__title">Stems out</h2><span class="ph-card__meta">~ not recorded when it happened; dated from other records</span></div>
     <div id="l-out"></div>
   </section>
 </div>
@@ -69,7 +69,7 @@
   const JOURNEY = "/packhouse-dashboard-v2/bucket-journey-v2?mode=bucket&q=";
   const ALLOCATION = "/packhouse-dashboard-v2/sales-allocation-v2?sales_order=";
   const IN_ORDER = ["Shelved from receiving", "Reshelved after a clear", "Arrived from another shelf", "Arrived from another farm (trolley or truck)", "Returned from trolley or truck"];
-  const OUT_ORDER = ["Issued to an order", "Issued to an order (offline)", "Issued to an order (no pick row)", "Removed offline (farm app)", "Used as a replacement bucket", "Shelf cleared", "Moved to another shelf", "Taken for transfer (trolley or truck)", "Issued from the cold store", "Discarded", "Clean-up (stale allocation)", "Aged out"];
+  const OUT_ORDER = ["Issued to an order", "Issued to an order (offline)", "Issued to an order (no pick row)", "Removed via app", "Used as a replacement bucket", "Shelf cleared", "Moved to another shelf", "Taken for transfer (trolley or truck)", "Issued from the cold store", "Discarded", "Clean-up (stale allocation)", "Aged out"];
   const esc = PH.esc, N = PH.fmt.num;
   const st = PH.state({ farm: "", day: "", q: "", variety: "", len: "", types: "" });
   let data = null, seq = 0, table = null, view = [];
@@ -135,46 +135,64 @@
       : '<div class="ph-muted">None</div>';
   }
 
-  function paintNotes(all) {
+  let whyOpen = false;
+  /** Sales see one plain line about how far the movements explain the shelf; the causes are for the roles in `can_see_why`. */
+  function paintNotes(all, filtered) {
     const out = [];
-    if (data.left_out.stems > 0) out.push(`<div class="ph-notice sm-note">${N(data.left_out.stems)} stems issued from buckets the log has no lot for (${N(data.left_out.issues)} ${data.left_out.issues === 1 ? "issue" : "issues"}) are not on this ledger.</div>`);
-    if (data.phantom.lots > 0) out.push(`<div class="ph-notice sm-note">${N(data.phantom.lots)} exits (${N(data.phantom.stems)} stems) were logged for stems whose shelving was never logged, so they are not on this ledger.</div>`);
-    if (isToday() && data.live) {
-      const diff = all.close - data.live.stems;
-      const g = data.gap || {};
-      const parts = [
-        [g.no_log, "on the shelf with no shelving ever logged for the bucket"],
-        [g.old, "on the shelf, last shelved more than " + N(data.discard_days) + " days ago, so the ledger treats them as aged out"],
-        [g.ended, "on the shelf, but the ledger ended the lot early (a logged exit, a re-shelving or a harvest of the bucket)"],
-        [g.partial, "on the shelf above what the log recorded for the bucket"],
-        [-g.ghost, "on the ledger but not on the shelf (their exit was never logged)"],
-      ].filter((x) => Math.abs(x[0] || 0) >= 1);
-      out.push(Math.abs(diff) < 1
-        ? `<div class="ph-notice ph-notice--good sm-note">The closing stock matches the live shelf (${N(data.live.stems)} stems).</div>`
-        : `<div class="ph-notice ph-notice--warn sm-note"><div>The ledger closes at ${N(all.close)} stems and the live shelf holds ${N(data.live.stems)} (${N(Math.abs(diff))} ${diff > 0 ? "more on the shelf" : "more on the ledger"}).${parts.length ? "<ul>" + parts.map((x) => `<li>${N(Math.abs(x[0]))} ${esc(x[1])}</li>`).join("") + "</ul>" : ""}</div></div>`);
+    if (isToday() && data.live && !filtered) {
+      const live = data.live.stems, diff = all.close - live;
+      if (Math.abs(diff) < 1) {
+        out.push(`<div class="ph-notice ph-notice--good sm-note">The closing stock matches the shelf (${N(live)} stems).</div>`);
+      } else {
+        const pct = live > 0 ? Math.min(99, Math.floor((100 * Math.min(all.close, live)) / Math.max(all.close, live))) : 0;
+        const msg = diff < 0
+          ? `${N(-diff)} stems on the shelf have no movement recorded today`
+          : `${N(diff)} stems recorded as movements are not on the shelf`;
+        out.push(`<div class="ph-notice sm-note"><div>The movements below explain ${pct}% of the stock on the shelf now: ${msg}.${data.can_see_why ? ` <button type="button" class="ph-btn ph-btn--ghost ph-btn--sm" id="why-toggle">${whyOpen ? "Hide why" : "Why?"}</button>` : ""}${data.can_see_why && whyOpen ? whyDetail(all, diff) : ""}</div></div>`);
+      }
     }
     PH.$("#notes").innerHTML = out.join("");
+  }
+
+  function whyDetail(all, diff) {
+    const g = data.gap || {}, items = [];
+    if (data.left_out.stems > 0) items.push(`${N(data.left_out.stems)} stems issued from buckets the log has no lot for (${N(data.left_out.issues)} ${data.left_out.issues === 1 ? "issue" : "issues"}) are not on this ledger`);
+    if (data.phantom.lots > 0) items.push(`${N(data.phantom.lots)} exits (${N(data.phantom.stems)} stems) were logged for stems whose shelving was never logged`);
+    [
+      [g.no_log, "on the shelf with no shelving ever logged for the bucket"],
+      [g.old, "on the shelf, last shelved more than " + N(data.discard_days) + " days ago, that the ledger does not hold"],
+      [g.ended, "on the shelf, but the ledger ended the lot early (a logged exit, a re-shelving or a harvest of the bucket)"],
+      [g.partial, "on the shelf, but the ledger took more off the bucket than the shelf lost (an issue or exit it placed on the bucket)"],
+      [-g.ghost, "on the ledger but not on the shelf (their exit was never logged)"],
+    ].filter((x) => Math.abs(x[0] || 0) >= 1).forEach((x) => items.push(`${N(Math.abs(x[0]))} ${x[1]}`));
+    return `<ul>${items.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>`;
   }
 
   function paint() {
     if (!data) return;
     const c = compute(false), all = compute(true), on = picked();
     const edge = isToday() ? "now" : "24:00";
+    const fl = st.get(), filtered = !!(fl.q || fl.variety || fl.len);
+    const useLive = isToday() && !!data.live && !filtered;
     PH.kpis("#kpis", [
       { label: "Opening stock", value: N(c.open), unit: "stems at 00:00" },
       { label: "Stems in", value: N(c.tin), unit: "stems" },
-      { label: "Stems out", value: N(c.tout), unit: "stems", trend: c.tout ? { dir: "flat", text: Math.round((100 * c.tinf) / c.tout) + "% worked out (~)" } : null },
-      { label: "Closing stock", value: N(c.close), unit: "stems at " + edge, dark: true },
+      { label: "Stems out", value: N(c.tout), unit: "stems", trend: c.tout ? { dir: "flat", text: Math.round((100 * c.tinf) / c.tout) + "% not recorded at the time (~)" } : null },
+      { label: "Closing stock", value: N(useLive ? data.live.stems : c.close), unit: useLive ? "stems on the shelf now" : "stems at " + edge, dark: true },
     ]);
     PH.$("#l-in").innerHTML = breakdown(c.moves, "i", IN_ORDER);
     PH.$("#l-out").innerHTML = breakdown(c.moves, "x", OUT_ORDER);
-    paintNotes(all);
+    paintNotes(all, filtered);
 
     const shown = on.size ? c.moves.filter((r) => on.has(r.m)) : c.moves;
     const day = PH.fmt.date(data.day);
     const rows = [{ _edge: 1, time: "", shelf: "", bucket: "", variety: "", len: "", mv: "Opening stock, " + day + " 00:00", ref: "", in: null, out: null, bal: c.open }]
       .concat(shown.map((r) => ({ time: r.t.slice(0, 5), farm: r.f, shelf: r.s, bucket: r.b, variety: r.v, len: r.l, mv: r.m, why: r.w, inf: r.inf, ref: r.ref, so: r.so, in: r.k === "i" ? r.q : null, out: r.k === "x" ? r.q : null, bal: r.bal })))
-      .concat([{ _edge: 1, time: "", shelf: "", bucket: "", variety: "", len: "", mv: "Closing stock, " + day + " " + edge, ref: "", in: null, out: null, bal: c.close }]);
+      .concat([{ _edge: 1, time: "", shelf: "", bucket: "", variety: "", len: "", mv: "Closing stock, " + day + " " + edge, ref: "", in: null, out: null, bal: c.close }])
+      .concat(useLive && Math.abs(data.live.stems - c.close) >= 1 ? [
+        { _edge: 1, time: "", shelf: "", bucket: "", variety: "", len: "", mv: "Not recorded as a movement today", ref: "", in: null, out: null, bal: data.live.stems - c.close },
+        { _edge: 1, time: "", shelf: "", bucket: "", variety: "", len: "", mv: "On the shelf now", ref: "", in: null, out: null, bal: data.live.stems },
+      ] : []);
     view = rows;
     PH.$("#ledger-meta").textContent = N(shown.length) + " of " + N(c.moves.length) + " movements" + (on.size ? " · balance is for the whole selection" : "");
     const numCell = (v) => (v == null ? "" : N(v));
@@ -240,10 +258,11 @@
     on.has(t) ? on.delete(t) : on.add(t);
     st.set({ types: [...on].join("|") });
   });
+  PH.$("#notes").addEventListener("click", (e) => { if (e.target.closest("#why-toggle")) { whyOpen = !whyOpen; paint(); } });
   PH.$("#f-clear").addEventListener("click", () => { PH.$("#f-q").value = ""; st.set({ q: "", variety: "", len: "", types: "" }); });
   PH.$("#export").addEventListener("click", () => {
     if (!data) return;
-    PH.csv(`shelf-ledger-${(data.farm || "all-farms").replace(/,/g, "+")}-${data.day}.csv`, view.map((r) => ({ time: r.time, farm: r.farm, shelf: r.shelf, bucket: r.bucket, variety: r.variety, len: r.len, movement: r.mv + (r.inf ? " (worked out from other records)" : ""), reference: r.ref, in: r.in, out: r.out, balance: r.bal })),
+    PH.csv(`shelf-ledger-${(data.farm || "all-farms").replace(/,/g, "+")}-${data.day}.csv`, view.map((r) => ({ time: r.time, farm: r.farm, shelf: r.shelf, bucket: r.bucket, variety: r.variety, len: r.len, movement: r.mv + (r.inf ? " (not recorded at the time)" : ""), reference: r.ref, in: r.in, out: r.out, balance: r.bal })),
       [["time", "Time"], ["farm", "Farm"], ["shelf", "Shelf"], ["bucket", "Bucket"], ["variety", "Variety"], ["len", "Length"], ["movement", "Movement"], ["reference", "Reference"], ["in", "In"], ["out", "Out"], ["balance", "Balance"]].map((c) => ({ key: c[0], label: c[1] })));
   });
 
