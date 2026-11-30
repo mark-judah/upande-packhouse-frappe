@@ -159,6 +159,7 @@ def _slots_of_rows(rows):
 				"parent",
 				"idx",
 				"item_code",
+				"stock_qty",
 				"conversion_factor",
 				"custom_line",
 				"custom_length",

@@ -1888,20 +1888,32 @@ def _slot_keys(lines):
 		if codes
 		else {}
 	)
-	out = {}
+
+	def whole_bunches(ln):
+		boxes = cint(ln.get("custom_number_of_boxes")) or 1
+		bunch = flt(ln.get("conversion_factor")) or 1
+		share = flt(ln.get("stock_qty")) / boxes / bunch
+		return abs(share - round(share)) < 1e-6
+
+	out, guess = {}, defaultdict(list)
 	for ln, r in zip(lines, rows, strict=True):
 		n = r["sales_order_item"]
 		box = keys.get(n)
 		hue = colour.get(r["item_code"])
+		out[n] = ("line", n)
 		if not box or box[0] == "line":
-			out[n] = ("line", n)
-		elif r.get("spec_slot"):
+			continue
+		if r.get("spec_slot"):
 			out[n] = (box, "spec", r["spec_slot"])
 		elif hue:
 			part = r["custom_bunch_group"] if r["custom_mixed_bunch"] else "mono"
-			out[n] = (box, part, hue, _crop_of(r["item_code"]), flt(ln.get("conversion_factor")))
-		else:
-			out[n] = ("line", n)
+			guess[(box, part, hue, _crop_of(r["item_code"]), flt(ln.get("conversion_factor")))].append(ln)
+	# no spec: varieties of one colour are separate orders of them (Madam Bombastic 100 + Bombastic 100 a box)
+	# unless they share bunches -- a variety added beside another, its stems not whole bunches a box
+	for key, members in guess.items():
+		if len(members) > 1 and not all(whole_bunches(ln) for ln in members):
+			for ln in members:
+				out[name(ln)] = key
 	return out
 
 

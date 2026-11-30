@@ -3219,7 +3219,7 @@ frappe.pages["sales-allocation-v2"]._render_lines_rail = function (items) {
 				}
 				const active = it.sales_order_item === P.selected_item ? "active" : "";
 				const head =
-					parts.length > 1 && part_of(it) !== prev_part
+					(parts.length > 1 || it.spec_bunch) && part_of(it) !== prev_part
 						? `<div class="lc-mix-part">${esc(part_head(part_of(it)))}</div>`
 						: "";
 				prev_part = part_of(it);
@@ -4272,6 +4272,9 @@ frappe.pages["sales-allocation-v2"]._box_lines = function (item) {
 // One box of the order, as box_groups.box_keys packs it: a spec's mixed bunches join its mixed box
 // (same spec, length and boxes); a spec of mixed bunches only is one box; a straight line is its own.
 frappe.pages["sales-allocation-v2"]._box_key = function (it, all) {
+	// the server's box (box_groups.box_keys, the spec's Box Assortment): a Mono Box spec's mixed bunches each
+	// fill boxes of their own
+	if (it.box_key) return it.box_key.startsWith("line|") ? null : it.box_key;
 	const order = (l) => l.parent || l.sales_order || "";
 	const spec = (l) => {
 		let name = String(l.custom_line || l.specification || l.custom_mix_name || "").trim();

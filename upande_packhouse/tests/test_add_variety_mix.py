@@ -194,3 +194,42 @@ class UnitTestSlotAllocation(UnitTestCase):
 		self.assertEqual(off, [])
 		kept, off = da._trim_to_bunches(rows, {})
 		self.assertEqual([r["qty"] for r in kept], [35, 380])
+
+
+class UnitTestSlotsWithoutSpec(UnitTestCase):
+	"""A spray mix with no spec: two varieties of one colour are two orders of them, not one slot -- unless a
+	variety was added beside the other (its stems not whole bunches a box)."""
+
+	def _line(self, name, item, stems, idx):
+		return frappe._dict(
+			name=name,
+			parent="SO-T",
+			idx=idx,
+			item_code=item,
+			stock_qty=stems,
+			conversion_factor=10,
+			custom_number_of_boxes=1 if stems in (100, 200) else 21,
+			custom_mixed_box=1,
+			custom_mixed_bunch=0,
+			custom_mix_group="1",
+		)
+
+	def _slots(self, lines):
+		def get_all(doctype, filters=None, fields=None, **kw):
+			if doctype == "Item":
+				return [frappe._dict(name=ln.item_code, custom_color="Pink") for ln in lines]
+			return []
+
+		with (
+			patch.object(da.sa.frappe, "get_all", side_effect=get_all),
+			patch("upande_packhouse.spec_autofill._crop_of", return_value="spray"),
+		):
+			return da.sa._slot_keys(lines)
+
+	def test_two_ordered_varieties_of_one_colour_stay_apart(self):
+		keys = self._slots([self._line("A", "Madam Bombastic", 100, 1), self._line("B", "Bombastic", 100, 2)])
+		self.assertNotEqual(keys["A"], keys["B"])
+
+	def test_a_variety_added_beside_another_shares_its_slot(self):
+		keys = self._slots([self._line("A", "Bombastic", 40, 1), self._line("B", "Madam Bombastic", 380, 2)])
+		self.assertEqual(keys["A"], keys["B"])
