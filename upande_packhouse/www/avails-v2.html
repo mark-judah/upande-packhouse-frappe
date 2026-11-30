@@ -17,6 +17,9 @@
 
 <div class="ph-filters">
   <div class="ph-pills" id="f-region"></div>
+  <div class="ph-pills" id="f-crop">
+    <button data-value="all">All crops</button><button data-value="standard">Standards</button><button data-value="spray">Sprays</button><button data-value="fillers">Fillers</button>
+  </div>
   <button type="button" class="ph-select av-ms" id="f-farm" aria-haspopup="true">Farm: All</button>
   <button type="button" class="ph-select av-ms" id="f-len" aria-haspopup="true">Length: All</button>
   <button type="button" class="ph-select av-ms" id="f-variety" aria-haspopup="true">Variety: All</button>
@@ -110,7 +113,7 @@
   // applies every filter and computes every roll-up; this script only formats.
   const SEP = "|";
   const today = PH.date.today();
-  const st = PH.state({ from: today, to: today, region: "", farm: "", len: "", variety: "", age: "", q: "" });
+  const st = PH.state({ from: today, to: today, region: "", crop: "all", farm: "", len: "", variety: "", age: "", q: "" });
   let data = null;      // last get_avails response
   let rows = [];        // variety rows (server-rolled), each with per-farm rows
   let lengths = [];     // length columns, sorted by the server
@@ -124,6 +127,7 @@
 
   /* ── Filters ── */
   PH.regionPills("#f-region", st, "region");
+  PH.pills("#f-crop", st, "crop");
   PH.bindSelect("#f-age", st, "age");
   PH.bindSearch("#f-q", st, "q");
   PH.dateRange({ pills: "#f-preset", from: "#f-from", to: "#f-to", state: st });
@@ -215,10 +219,10 @@
 
   const FILTER_KEYS = ["region", "farm", "len", "variety", "age", "q"];
   const clearBtn = document.getElementById("f-clear");
-  clearBtn.addEventListener("click", () => st.set({ region: "", farm: "", len: "", variety: "", age: "", q: "" }));
+  clearBtn.addEventListener("click", () => st.set({ region: "", crop: "all", farm: "", len: "", variety: "", age: "", q: "" }));
   function paintClear() {
     const s = st.get();
-    clearBtn.hidden = !FILTER_KEYS.some((k) => s[k]);
+    clearBtn.hidden = !FILTER_KEYS.some((k) => s[k]) && (s.crop || "all") === "all";
     const q = document.getElementById("f-q");
     if (q.value.trim() !== (s.q || "")) q.value = s.q || "";
   }
@@ -235,7 +239,7 @@
   PH.kpiSkeleton("#kpis", KPI_LABELS);
   function args() {
     const s = st.get();
-    return { from_date: s.from, to_date: s.to, region: s.region, farm: s.farm, length: s.len, variety: s.variety, min_age: s.age, q: s.q };
+    return { from_date: s.from, to_date: s.to, region: s.region, crop: s.crop, farm: s.farm, length: s.len, variety: s.variety, min_age: s.age, q: s.q };
   }
   function load(background) {
     if (!background) {

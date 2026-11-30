@@ -43,6 +43,31 @@ def rose_type(item_group):
 	return None
 
 
+def crop(item_group):
+	"""'standard' | 'spray' | 'fillers' for an Item Group name: fillers are every crop that is no rose
+	(Gypsophilla, Lepidium, the Fillers groups ...)."""
+	return rose_type(item_group) or "fillers"
+
+
+def item_crops(items):
+	"""{item_code: crop} for these items, from their Item Group."""
+	items = [i for i in set(items or ()) if i]
+	if not items:
+		return {}
+	return {
+		r.name: crop(r.item_group)
+		for r in frappe.get_all("Item", filters={"name": ("in", items)}, fields=["name", "item_group"])
+	}
+
+
+def normalize_crop(value):
+	"""'all' | 'standard' | 'spray' | 'fillers' from what a page sends."""
+	r = (value or "all").strip().lower()
+	if r.startswith("filler"):
+		return "fillers"
+	return normalize(r)
+
+
 def normalize(rose):
 	"""Accept the values pages send ('all', 'spray', 'standard', 'Spray Roses' ...)."""
 	r = (rose or "all").strip().lower()
