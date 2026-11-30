@@ -388,7 +388,7 @@ frappe.pages["sales-allocation-v2"].add_styles = function () {
             background: var(--surface);
             display: flex; align-items: center; gap: 8px 18px; flex-wrap: wrap;
         }
-        .ufd-sa2 .sa-detail-body { min-height: 0; display: grid; grid-template-columns: 226px minmax(0,1fr); }
+        .ufd-sa2 .sa-detail-body { min-height: 0; display: grid; grid-template-columns: 290px minmax(0,1fr); }
         .ufd-sa2 .sa-lines {
             min-height: 0; overflow-y: auto; padding: 12px;
             border-right: 1px solid var(--hairline); background: var(--surface);
