@@ -133,3 +133,64 @@ class UnitTestMixLineCapacity(UnitTestCase):
 		self.assertEqual(mix_stems_per_box(self._line(380, 18)), 19)
 		self.assertEqual(mix_stems_per_box(self._line(40, 2)), 2)
 		self.assertEqual(mix_stems_per_box(self._line(420, 20)), 20)
+
+
+def _member(soi, item, stems, rate, free, idx, slot="7:Furiosa"):
+	return {
+		"sales_order_item": soi,
+		"sales_order": "SO-T",
+		"item_code": item,
+		"idx": idx,
+		"box_key": "box|M1",
+		"spec_slot": slot,
+		"custom_mixed_box": 1,
+		"custom_mixed_bunch": 1,
+		"custom_number_of_boxes": 21,
+		"custom_packrate_mixed_box": rate,
+		"original_stock_qty": stems,
+		"pending_stock_qty": stems,
+		"total_allocated_qty": 0,
+		"conversion_factor": 5,
+		"batches": [
+			{"bucket_id": f"B-{item}", "available_qty": free, "stem_length": "42cm", "is_sales_shelf": 1}
+		]
+		if free
+		else [],
+	}
+
+
+class UnitTestSlotAllocation(UnitTestCase):
+	"""Furiosa 40 + Red Calypso 380 (added beside it) over 21 boxes of 20 a slot: allocated as one slot."""
+
+	def _plan(self, rc_free, other_free=9000):
+		members = [
+			_member("F", "Furiosa", 40, 2, 40, 1),
+			_member("RC", "Red Calypso", 380, 18, rc_free, 2),
+			_member("TA", "Tropical Amazon", 420, 20, other_free, 3, slot="7:Tropical Amazon"),
+		]
+		with patch.object(da, "_downgrade_reason", return_value=""):
+			adds = da._box_adds(members, {}, lambda it: da._left(it) > 0)
+		return adds, da._new_boxes(members, adds)
+
+	def test_the_slot_fills_complete_boxes_together(self):
+		adds, boxes = self._plan(rc_free=150)
+		# 40 + 150 = 190 stems: 9 boxes of 20, Furiosa first
+		self.assertEqual(boxes, 9)
+		self.assertEqual(adds, {"F": 40, "RC": 140, "TA": 180})
+
+	def test_the_whole_slot_in_stock_fills_every_box(self):
+		adds, boxes = self._plan(rc_free=400)
+		self.assertEqual(boxes, 21)
+		self.assertEqual(adds, {"F": 40, "RC": 380, "TA": 420})
+
+	def test_a_slot_ends_on_whole_bunches_together(self):
+		rows = [
+			{"sales_order_item": "F", "bucket_id": "B1", "qty": 37, "conversion_factor": 5},
+			{"sales_order_item": "RC", "bucket_id": "B2", "qty": 383, "conversion_factor": 5},
+		]
+		kept, off = da._trim_to_bunches(rows, {"F": "slot", "RC": "slot"})
+		# 420 stems together are whole bunches: nothing comes off
+		self.assertEqual([r["qty"] for r in kept], [37, 383])
+		self.assertEqual(off, [])
+		kept, off = da._trim_to_bunches(rows, {})
+		self.assertEqual([r["qty"] for r in kept], [35, 380])

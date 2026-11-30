@@ -3114,6 +3114,7 @@ frappe.pages["sales-allocation-v2"]._render_lines_rail = function (items) {
 		let mix_have = 0;
 		let mix_need = 0;
 		const blockers = [];
+		const slot_units = {};
 		const rows = lines
 			.map((it) => {
 				const required = it.pending_stock_qty || 0;
@@ -3124,7 +3125,13 @@ frappe.pages["sales-allocation-v2"]._render_lines_rail = function (items) {
 				const per_box = P._per_box(it);
 				mix_have += Math.min(have, required);
 				mix_need += required;
-				if (per_box > 0) done = Math.min(done, Math.floor(have / per_box + 1e-9));
+				// a variety and the one added beside it fill the same bunches: counted together
+				const unit = (slot_units[P._slot_of(it)] = slot_units[P._slot_of(it)] || {
+					per: 0,
+					have: 0,
+					free: 0,
+					dg: 0,
+				});
 				// a mixed bunch's line counts mixed bunches: its bunch size is this variety's stems in one bunch
 				const per_bunch = parseFloat(it.conversion_factor) || 1;
 				// what Allocate takes by itself, and the longer stems it leaves for a downgrade reason
@@ -3139,11 +3146,10 @@ frappe.pages["sales-allocation-v2"]._render_lines_rail = function (items) {
 					0
 				);
 				if (per_box > 0) {
-					reach = Math.min(reach, Math.floor((have + free_stems) / per_box + 1e-9));
-					reach_dg = Math.min(
-						reach_dg,
-						Math.floor((have + free_stems + dg_stems) / per_box + 1e-9)
-					);
+					unit.per += per_box;
+					unit.have += have;
+					unit.free += free_stems;
+					unit.dg += dg_stems;
 				}
 				const bunches_box = per_box > 0 ? per_box / per_bunch : 0;
 				const ratio = it.custom_mixed_bunch
@@ -3210,6 +3216,13 @@ frappe.pages["sales-allocation-v2"]._render_lines_rail = function (items) {
 				reach = Math.min(reach, Math.floor((have + free_stems) / per_box + 1e-9));
 			});
 		}
+		Object.values(slot_units)
+			.filter((u) => u.per > 0)
+			.forEach((u) => {
+				done = Math.min(done, Math.floor(u.have / u.per + 1e-6));
+				reach = Math.min(reach, Math.floor((u.have + u.free) / u.per + 1e-6));
+				reach_dg = Math.min(reach_dg, Math.floor((u.have + u.free + u.dg) / u.per + 1e-6));
+			});
 		done = Math.max(0, Math.min(done, total_boxes));
 		reach = Math.max(done, Math.min(reach, total_boxes));
 		reach_dg = Math.max(reach, Math.min(reach_dg, total_boxes));
@@ -4264,6 +4277,10 @@ frappe.pages["sales-allocation-v2"]._box_key = function (it, all) {
 	if (mono(it)) return `box:${order(it)}:${it.custom_mix_group}`;
 	return null;
 };
+// The slot a mix line fills: a variety and the one added beside it (the same spec slot) share one.
+frappe.pages["sales-allocation-v2"]._slot_of = function (it) {
+	return it.spec_slot ? `${it.box_key}|${it.spec_slot}` : it.sales_order_item;
+};
 // Stems of a line in one box: its pack rate (the mix's per-box share for a mixed box or bunch),
 // the same rule the allocator fills boxes by; else its stems over its boxes.
 frappe.pages["sales-allocation-v2"]._per_box = function (it) {
@@ -4301,22 +4318,27 @@ frappe.pages["sales-allocation-v2"]._boxes_possible = function (item, allocated_
 	const lines = P._box_lines(item);
 	const total = parseInt(item.custom_number_of_boxes, 10) || 0;
 	if (!total) return null;
+	// a variety and the one added beside it fill the same bunches: counted together
+	const units = {};
+	lines.forEach((it) => {
+		const per_box = P._per_box(it);
+		if (!per_box) return;
+		const u = (units[P._slot_of(it)] = units[P._slot_of(it)] || {
+			per: 0,
+			have: 0,
+			n: parseInt(it.custom_number_of_boxes, 10) || total,
+		});
+		u.per += per_box;
+		u.have +=
+			(it.total_allocated_qty || 0) +
+			P._session_qty(it.sales_order_item) +
+			(allocated_only
+				? 0
+				: (it.batches || []).reduce((s, b) => s + Math.max(0, b.available_qty || 0), 0));
+	});
 	const can = Math.min(
-		...lines.map((it) => {
-			const n = parseInt(it.custom_number_of_boxes, 10) || total;
-			const per_box = P._per_box(it);
-			if (!per_box) return n;
-			const have =
-				(it.total_allocated_qty || 0) +
-				P._session_qty(it.sales_order_item) +
-				(allocated_only
-					? 0
-					: (it.batches || []).reduce(
-							(s, b) => s + Math.max(0, b.available_qty || 0),
-							0
-					  ));
-			return Math.min(n, Math.floor(have / per_box + 1e-9));
-		})
+		total,
+		...Object.values(units).map((u) => Math.min(u.n, Math.floor(u.have / u.per + 1e-6)))
 	);
 	return { can: Math.min(can, total), total };
 };

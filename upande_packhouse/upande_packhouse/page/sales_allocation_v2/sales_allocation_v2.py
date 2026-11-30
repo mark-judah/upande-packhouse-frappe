@@ -1854,6 +1854,57 @@ def get_sales_order_items_with_buckets(
 	return items
 
 
+def _slot_keys(lines):
+	"""{line name: slot} for one order's lines: the lines of a box packed in the same bunches stem for stem -- a
+	variety and the one added beside it (Add variety) -- share a slot: the same spec slot, or with no spec the same
+	part of the box, colour, crop and stems a bunch. A box counts a slot's stems together. Any other line (a
+	straight line, a variety of no colour) is a slot of its own."""
+	from upande_packhouse.spec_autofill import _crop_of
+
+	def name(ln):
+		return ln.get("sales_order_item") or ln.get("name")
+
+	rows = [
+		{
+			"sales_order_item": name(ln),
+			"idx": ln.get("idx"),
+			"item_code": ln.get("item_code"),
+			"specification": ln.get("custom_line") or ln.get("specification"),
+			"custom_mixed_box": cint(ln.get("custom_mixed_box")),
+			"custom_mixed_bunch": cint(ln.get("custom_mixed_bunch")),
+			"custom_bunch_group": ln.get("custom_bunch_group"),
+			"custom_mix_group": ln.get("custom_mix_group"),
+		}
+		for ln in lines
+	]
+	_spec_bunches(rows)
+	keys = box_keys(lines)
+	codes = list({r["item_code"] for r in rows if r["item_code"]})
+	colour = (
+		{
+			r.name: r.custom_color
+			for r in frappe.get_all("Item", filters={"name": ("in", codes)}, fields=["name", "custom_color"])
+		}
+		if codes
+		else {}
+	)
+	out = {}
+	for ln, r in zip(lines, rows, strict=True):
+		n = r["sales_order_item"]
+		box = keys.get(n)
+		hue = colour.get(r["item_code"])
+		if not box or box[0] == "line":
+			out[n] = ("line", n)
+		elif r.get("spec_slot"):
+			out[n] = (box, "spec", r["spec_slot"])
+		elif hue:
+			part = r["custom_bunch_group"] if r["custom_mixed_bunch"] else "mono"
+			out[n] = (box, part, hue, _crop_of(r["item_code"]), flt(ln.get("conversion_factor")))
+		else:
+			out[n] = ("line", n)
+	return out
+
+
 def _spec_bunches(items):
 	"""Each mixed line's bunch on its specification, the way the box is packed: `spec_bunch` (the spec's bunch
 	id), `spec_bunch_pos` (where the spec lists it), `spec_bunch_type`, and its slot's `spec_primary` and
@@ -3371,6 +3422,8 @@ def _whole_mix_boxes(so_doc, allocations):
 	for it in so_doc.items:
 		if keys[it.name][0] != "line":
 			groups[keys[it.name]].append(it)
+	# a variety and the one added beside it fill the same bunches: a box counts their stems together
+	slot_of = _slot_keys(so_doc.items) if groups else {}
 	keep, notes = {}, []
 	for (_kind, group), lines in groups.items():
 		if not any(asked.get(ln.name) for ln in lines):
@@ -3384,18 +3437,34 @@ def _whole_mix_boxes(so_doc, allocations):
 		counted = [ln for ln in lines if per[ln.name] > 0]
 		if not counted:
 			continue
+		units = defaultdict(list)
+		for ln in counted:
+			units[slot_of.get(ln.name, ln.name)].append(ln)
+		units = list(units.values())
+
+		def u_per(u):
+			return sum(per[ln.name] for ln in u)
+
+		def u_have(u):
+			return sum(placed[ln.name] + asked.get(ln.name, 0) for ln in u)
+
 		boxes = min(
-			min(
-				cint(ln.get("custom_number_of_boxes")) or 1,
-				int((placed[ln.name] + asked.get(ln.name, 0)) / per[ln.name] + 1e-9),
-			)
-			for ln in counted
+			min(cint(u[0].get("custom_number_of_boxes")) or 1, int(u_have(u) / u_per(u) + 1e-6))
+			for u in units
 		)
-		scarce = min(counted, key=lambda ln: (placed[ln.name] + asked.get(ln.name, 0)) / per[ln.name])
+		scarce_unit = min(units, key=lambda u: u_have(u) / u_per(u))
+		scarce = frappe._dict(item_code=" + ".join(dict.fromkeys(ln.item_code for ln in scarce_unit)))
+		for u in units:
+			# the slot's stems for those boxes, its own variety (the earlier line) first
+			budget = boxes * u_per(u) - sum(placed[ln.name] for ln in u)
+			for ln in sorted(u, key=lambda ln: cint(ln.get("idx"))):
+				if asked.get(ln.name):
+					keep[ln.name] = max(0.0, min(asked[ln.name], math.floor(budget + 1e-6)))
+					budget -= keep[ln.name]
 		for ln in lines:
-			if asked.get(ln.name):
+			if asked.get(ln.name) and ln.name not in keep:
 				keep[ln.name] = max(0.0, boxes * per[ln.name] - placed[ln.name])
-		done = min(int(placed[ln.name] / per[ln.name] + 1e-9) for ln in counted)
+		done = min(int(sum(placed[ln.name] for ln in u) / u_per(u) + 1e-6) for u in units)
 		if any(keep.get(ln.name, 0) < asked.get(ln.name, 0) - 0.5 for ln in lines):
 			notes.append(
 				_(
