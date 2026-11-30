@@ -73,9 +73,10 @@ def _units(members):
 	beside it (the same spec slot) are packed in the same bunches stem for stem, so a box counts them as one."""
 	units = {}
 	for it in sorted(members, key=lambda it: cint(it.get("idx"))):
-		slot = it.get("spec_slot")
-		key = (it.get("box_key"), slot) if slot else it["sales_order_item"]
-		units.setdefault(key, []).append(it)
+		slot = it.get("slot_key") or (
+			it.get("spec_slot") and "{0}|{1}".format(it.get("box_key"), it["spec_slot"])
+		)
+		units.setdefault(slot or it["sales_order_item"], []).append(it)
 	return list(units.values())
 
 
@@ -138,7 +139,7 @@ def _trim_to_bunches(rows, slot_of=None):
 
 
 def _slots_of_rows(rows):
-	"""{line: slot} for the mix lines of these rows' orders that share a slot with another line (sa._slot_keys);
+	"""{line: slot} for the mix lines of these rows' orders that share a slot with another line (sa.order_slots);
 	{} when none does."""
 	sois = list({r["sales_order_item"] for r in rows if r.get("sales_order_item")})
 	if not sois:
@@ -151,31 +152,7 @@ def _slots_of_rows(rows):
 	)
 	out = {}
 	for so in orders:
-		lines = frappe.get_all(
-			"Sales Order Item",
-			filters={"parent": so},
-			fields=[
-				"name",
-				"parent",
-				"idx",
-				"item_code",
-				"stock_qty",
-				"conversion_factor",
-				"custom_line",
-				"custom_length",
-				"custom_number_of_boxes",
-				"custom_mixed_box",
-				"custom_mixed_bunch",
-				"custom_bunch_group",
-				"custom_mix_group",
-				"custom_mix_name",
-			],
-		)
-		keys = sa._slot_keys(lines)
-		count = defaultdict(int)
-		for k in keys.values():
-			count[k] += 1
-		out.update({n: k for n, k in keys.items() if count[k] > 1})
+		out.update(sa.order_slots(so))
 	return out
 
 
@@ -2857,11 +2834,15 @@ def _plan_orders(location, farms, progress, skip, orders, bypass, prior, taken, 
 					continue
 			group_boxes, group_taken, group_picks, group_teams = 0, dict(mine), [], {}
 			picked = defaultdict(float)
+			# a variety and the one added beside it fill the same bunches: they end on whole bunches together
+			slot_of = {it["sales_order_item"]: id(u) for u in _units(members) if len(u) > 1 for it in u}
 			for item in members:
 				add = adds.get(item["sales_order_item"], 0)
 				if add <= 0:
 					continue
-				picks, _short = _fifo_pick(item, add, group_taken)
+				picks, _short = _fifo_pick(
+					item, add, group_taken, whole_bunches=item["sales_order_item"] not in slot_of
+				)
 				if picks:
 					group_picks += picks
 					picked[item["sales_order_item"]] += sum(flt(p["qty"]) for p in picks)
@@ -2875,6 +2856,12 @@ def _plan_orders(location, farms, progress, skip, orders, bypass, prior, taken, 
 					)
 					if team:
 						group_teams[item["sales_order_item"]] = team
+			if slot_of and group_picks:
+				group_picks, off = _trim_to_bunches(group_picks, slot_of)
+				for r, cut in off:
+					key = (r["bucket_id"], r["item_code"], r.get("stem_length") or "")
+					group_taken[key] = group_taken.get(key, 0) - cut
+					picked[r["sales_order_item"]] -= cut
 			if not group_picks:
 				continue
 			group_boxes = _new_boxes(members, picked)

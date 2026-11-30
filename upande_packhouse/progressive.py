@@ -14,9 +14,11 @@ is complete (a bucket can fill the end of one box and the start of the next): al
 the part for the other box waits there. Only complete boxes are packed.
 """
 
+from collections import defaultdict
+
 import frappe
 from frappe import _
-from frappe.utils import cint
+from frappe.utils import cint, flt
 
 ROW_FIELDS = (
 	"name",
@@ -107,7 +109,12 @@ def _short(opl_name):
 	lines = sa._box_lines_of(opl) if grouped else None
 	if not lines:
 		lines = {r.sales_order_item for r in opl.get("table_ytkc") or [] if r.sales_order_item}
-	if lines and sa.complete_boxes(lines, grouped=grouped)[0]:
+	# counted on this pick list's own stems: complete boxes of an earlier one do not clear a short one
+	own = defaultdict(float)
+	for r in opl.get("table_ytkc") or []:
+		if r.sales_order_item:
+			own[r.sales_order_item] += flt(r.stock_qty)
+	if lines and sa.complete_boxes(lines, grouped=grouped, stems=own)[0]:
 		return False
 	return bool(opl_short_lines(opl))
 

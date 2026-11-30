@@ -6871,9 +6871,15 @@ def shelveBucket():
 	)
 	if other_shelves:
 		here = shelf_doc.get("farm") or farm
-		same_farm = [
-			r.parent for r in other_shelves if here and frappe.db.get_value("Shelf", r.parent, "farm") == here
-		]
+		farm_of = dict(
+			frappe.get_all(
+				"Shelf",
+				filters={"name": ("in", list({r.parent for r in other_shelves}))},
+				fields=["name", "farm"],
+				as_list=True,
+			)
+		)
+		same_farm = [r.parent for r in other_shelves if here and farm_of.get(r.parent) == here]
 		if same_farm:
 			_fail("duplicate_entry", "The bucket is already shelved on {0}.".format(same_farm[0]))
 			return

@@ -1862,7 +1862,44 @@ def get_sales_order_items_with_buckets(
 		else:
 			item["card_key"] = item["box_key"]
 	_spec_bunches(items)
+	# the slot a line fills, by the rule the release and the packing guide pack by: shared with the variety added
+	# beside it (a spec slot, or with no spec the same colour), so the page and Allocate all count them as one
+	slots = order_slots(sales_order) if sales_order else {}
+	for item in items:
+		item["slot_key"] = slots.get(item["sales_order_item"]) or ""
 	return items
+
+
+def order_slots(sales_order):
+	"""{line: slot} for the lines of this order that share a slot with another line (_slot_keys); {} when none
+	does. The slot as one string, the same on the page and in the planner."""
+	lines = frappe.get_all(
+		"Sales Order Item",
+		filters={"parent": sales_order},
+		fields=[
+			"name",
+			"parent",
+			"idx",
+			"item_code",
+			"stock_qty",
+			"conversion_factor",
+			"custom_line",
+			"custom_length",
+			"custom_number_of_boxes",
+			"custom_mixed_box",
+			"custom_mixed_bunch",
+			"custom_bunch_group",
+			"custom_mix_group",
+			"custom_mix_name",
+		],
+	)
+	if not any(cint(ln.custom_mixed_box) or cint(ln.custom_mixed_bunch) for ln in lines):
+		return {}
+	keys = _slot_keys(lines)
+	count = defaultdict(int)
+	for k in keys.values():
+		count[k] += 1
+	return {n: "|".join(str(x) for x in k) for n, k in keys.items() if count[k] > 1}
 
 
 def _slot_keys(lines):
@@ -4763,10 +4800,11 @@ def partial_packing_on():
 	return bool(cint(frappe.get_cached_doc("Production Settings").get("allow_partial_packing")))
 
 
-def complete_boxes(so_items, grouped=False):
-	"""(boxes, stems) that can be packed whole from what is allocated to these order lines. A line's box
-	holds its pack rate (the allocator's own box size, _line_capacity). A mixed box or bunch (`grouped`) needs every line, so it
-	packs as many boxes as its scarcest line fills; straight lines each pack their own."""
+def complete_boxes(so_items, grouped=False, stems=None):
+	"""(boxes, stems) that can be packed whole from what is allocated to these order lines (`stems`: {line:
+	stems} to count instead, e.g. one pick list's own). A line's box holds its pack rate (the allocator's own box
+	size, _line_capacity). A mixed box or bunch (`grouped`) needs every line, so it packs as many boxes as its
+	scarcest line fills; straight lines each pack their own."""
 	rows = frappe.get_all(
 		"Sales Order Item",
 		filters={"name": ("in", list(so_items or []))},
@@ -4788,10 +4826,15 @@ def complete_boxes(so_items, grouped=False):
 			if cint(r.custom_mixed_box) or cint(r.custom_mixed_bunch)
 			else r.custom_packrate
 		)
+		mixed = cint(r.custom_mixed_box) or cint(r.custom_mixed_bunch)
+		# a variety added beside another: its pack rate is its rounded share, the box holds its actual stems
+		if mixed and rate and flt(r.stock_qty) > 0 and abs(rate * n - flt(r.stock_qty)) < n:
+			rate = flt(r.stock_qty) / n
 		per_box = rate or flt(r.stock_qty) / n
 		if per_box <= 0:
 			continue
-		boxes = min(n, int(_cumulative_allocated_stems(r.name) / per_box + 1e-9))
+		have = flt(stems.get(r.name, 0)) if stems is not None else _cumulative_allocated_stems(r.name)
+		boxes = min(n, int(have / per_box + 1e-6))
 		per_line.append((boxes, per_box))
 	if not per_line:
 		return 0, 0.0

@@ -13,6 +13,7 @@ save time (_line_packrate, _uom_factor) -- one formula, not a second one.
 """
 
 import frappe
+from frappe.utils import flt
 
 from upande_packhouse.sales_order_engine import _line_packrate, _uom_factor
 
@@ -234,6 +235,12 @@ def sync_packing_guide(order_pick_list, so_items):
 	small and cheap to re-derive from, so there's no reason to reconcile
 	diffs by hand.
 	"""
+	# a line whose stems all went to another line of its variety (Substitute) packs nothing
+	so_items = [
+		it
+		for it in (so_items or [])
+		if it.get("stock_qty") is None or flt(it.get("stock_qty")) > 0 or _line_packrate(it)
+	]
 	if not so_items:
 		return
 

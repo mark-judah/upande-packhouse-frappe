@@ -3108,7 +3108,7 @@ frappe.pages["sales-allocation-v2"]._render_lines_rail = function (items) {
 			// a bunch's stems: the part's stems a box over those bunches
 			const slot_stems = {};
 			members.forEach((it) => {
-				const k = it.spec_slot || it.sales_order_item;
+				const k = P._slot_of(it);
 				slot_stems[k] = slot_stems[k] || {
 					stems: 0,
 					bunch: parseFloat(it.conversion_factor) || 1,
@@ -4311,7 +4311,7 @@ frappe.pages["sales-allocation-v2"]._card_lines = function (item) {
 };
 // The slot a mix line fills: a variety and the one added beside it (the same spec slot) share one.
 frappe.pages["sales-allocation-v2"]._slot_of = function (it) {
-	return it.spec_slot ? `${it.box_key}|${it.spec_slot}` : it.sales_order_item;
+	return it.slot_key || (it.spec_slot ? `${it.box_key}|${it.spec_slot}` : it.sales_order_item);
 };
 // Stems of a line in one box: its pack rate (the mix's per-box share for a mixed box or bunch),
 // the same rule the allocator fills boxes by; else its stems over its boxes.
