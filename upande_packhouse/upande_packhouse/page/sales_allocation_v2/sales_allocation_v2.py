@@ -4965,6 +4965,26 @@ def unallocate_bucket_from_opl(sales_order_item: str, bucket_id: str, stem_lengt
 				).format(bucket_id)
 			)
 
+		# ── Once on a pick list, the page cannot take it back ───────────────
+		# Released stems are the team's to pack: from Sales Allocation they stay allocated once the pick list
+		# exists, draft or submitted. Cancelling the pick list, a substitution and the stale release still free
+		# them (they call this from the server, not as the page's own request).
+		if (frappe.form_dict.get("cmd") or "").endswith(".unallocate_bucket_from_opl"):
+			on_opl = frappe.db.sql(
+				"""SELECT opl.name FROM `tabPick List Item` pli
+				   JOIN `tabOrder Pick List` opl ON opl.name = pli.parent
+				   WHERE pli.parenttype = 'Order Pick List' AND opl.docstatus < 2
+				     AND pli.sales_order_item = %(soi)s AND pli.bucket = %(bucket)s
+				   LIMIT 1""",
+				{"soi": sales_order_item, "bucket": bucket_id},
+			)
+			if on_opl:
+				frappe.throw(
+					_("Bucket {0} is on pick list {1}: it stays allocated to this line.").format(
+						bucket_id, on_opl[0][0]
+					)
+				)
+
 		# ── Put the stems back on the shelf ledger-wise: cancel the transfers
 		#    that moved them into the Sold warehouse for this line. ──
 		reversed_entries = stock_movement.reverse_allocation_movement(

@@ -3507,8 +3507,9 @@ frappe.pages["sales-allocation-v2"]._render_item_block = function (item) {
                         '${uom}',${remaining},'${esc_length}','${esc_stem}'
                     )">Allocate</button>`;
 			}
-			// Released stems on a submitted pick list cannot be taken back here; this session's picks still can.
-			const locked = item.opl_submitted ? allocated_here : 0;
+			// Released stems on a pick list (draft or submitted) cannot be taken back here; this session's picks
+			// still can.
+			const locked = item.opl_name || item.opl_submitted ? allocated_here : 0;
 			const can_undo = allocated_here + session_alloc - locked;
 			if (can_undo > 0) {
 				actions_html += `
@@ -3518,7 +3519,7 @@ frappe.pages["sales-allocation-v2"]._render_item_block = function (item) {
 			} else if (locked > 0) {
 				actions_html += `
                     <button class="btn btn-xs btn-default" disabled style="opacity:.45;cursor:not-allowed;" title="${__(
-						"Pick list {0} is submitted",
+						"On pick list {0}",
 						[item.opl_name || ""]
 					)}">Unallocate (${locked})</button>`;
 			}
@@ -4105,7 +4106,10 @@ frappe.pages["sales-allocation-v2"].unallocate_from_bucket = function (
 		.filter(mine)
 		.reduce((t, a) => t + (parseFloat(a.qty) || 0), 0);
 	// released stems on a submitted pick list stay; only this session's pick is undone then
-	const released = item && item.opl_submitted ? 0 : (batch && batch.allocated_to_this_item) || 0;
+	const released =
+		item && (item.opl_name || item.opl_submitted)
+			? 0
+			: (batch && batch.allocated_to_this_item) || 0;
 	frappe.confirm(`Unallocate ${allocated_qty} stems from bucket ${bucket_id}?`, () => {
 		// Only this length's pick -- the same bucket can hold this variety at another length.
 		P.allocations = (P.allocations || []).filter((a) => !mine(a));
