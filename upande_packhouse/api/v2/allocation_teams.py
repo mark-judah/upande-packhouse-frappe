@@ -863,17 +863,33 @@ def _box_of(ln, boxes):
 	mixed box are one box, box_groups) by its name, a straight line on its own."""
 	key = boxes.get(ln.name) or ("line", ln.name)
 	if key[0] == "line":
-		return {"box": "line", "box_name": "", "box_kind": "Straight", "box_part": ""}
+		return {
+			"box": "line",
+			"box_name": "",
+			"box_kind": "Straight",
+			"box_part": "",
+			"bunch": 0,
+			"per_box": 0,
+		}
 	kind = "Mixed box" if cint(ln.custom_mixed_box) and not cint(ln.custom_mixed_bunch) else "Mixed bunch"
 	name = (ln.custom_mix_name or str(ln.custom_bunch_group or "").split("::")[0] or "").strip()
 	# which part of the box the line fills: one variety can sit in a mixed bunch and in the mixed box both
 	bunch = str(ln.custom_bunch_group or "").split("::")[-1].strip() if kind == "Mixed bunch" else ""
+	# the spec's own parts: each mixed bunch by its number, the mono bunches of the box together
 	part = (
 		_("Mixed bunch {0}").format(bunch)
 		if bunch
-		else (_("Mixed bunch") if kind == "Mixed bunch" else _("Mixed box"))
+		else (_("Mixed bunch") if kind == "Mixed bunch" else _("Mono bunches"))
 	)
-	return {"box": "|".join(str(k) for k in key), "box_name": name, "box_kind": kind, "box_part": part}
+	return {
+		"box": "|".join(str(k) for k in key),
+		"box_name": name,
+		"box_kind": kind,
+		"box_part": part,
+		# stems of this variety in one bunch, and in one box
+		"bunch": flt(ln.conversion_factor),
+		"per_box": flt(ln.custom_packrate_mixed_box),
+	}
 
 
 @frappe.whitelist()

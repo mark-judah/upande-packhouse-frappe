@@ -208,6 +208,9 @@
   .pg-subrow td:first-child{padding-left:28px}
   .pg-subrow.pg-sumgroup td{background:#ECEFF3;font-size:13px;padding-top:9px;padding-bottom:9px}
   .pg-subrow.pg-sumgroup td:first-child{padding-left:16px}
+  .pg-subrow.pg-sumpart td{background:#F6F7F9;font-size:12px;padding-top:6px;padding-bottom:6px}
+  .pg-subrow.pg-sumpart td:first-child{padding-left:24px}
+  .pg-sumpart__name{font-weight:600;color:#3D4550}
   .apx-table .pg-subrow.pg-sumgroup td{background:#ECEFF3}
   .apx-table .pg-subrow.pg-sumgroup td:first-child{padding-left:20px}
   .pg-done{background:var(--good-soft);color:var(--good);border:1.5px solid var(--good)}
@@ -1783,14 +1786,31 @@
       groups.forEach((g) => {
         const kinds = [...new Set(g.items.map((x) => x.box_kind || "Straight"))];
         out.push({ __head: true, name: g.key === "line" ? "Straight lines" : g.items[0].box_name || "Mix", kind: g.key === "line" ? "" : kinds.join(" + "), lines: g.items.length, ordered: g.items.reduce((a, x) => a + (x.ordered || 0), 0), confirmed: g.items.reduce((a, x) => a + (x.confirmed || 0), 0) });
-        g.items.slice().sort((a, b) => String(a.box_part || "").localeCompare(String(b.box_part || "")) || String(a.variety).localeCompare(String(b.variety))).forEach((x) => out.push(x));
+        // the spec's parts of the box: each mixed bunch, then the mono bunches, each under its own heading
+        const parts = {};
+        g.items.forEach((x) => (parts[x.box_part || ""] = parts[x.box_part || ""] || []).push(x));
+        Object.keys(parts).sort((a, b) => (a.startsWith("Mono") - b.startsWith("Mono")) || a.localeCompare(b, undefined, { numeric: true })).forEach((name) => {
+          const xs = parts[name].slice().sort((a, b) => String(a.variety).localeCompare(String(b.variety)));
+          if (g.key !== "line" && name) out.push({ __part: true, name, xs });
+          xs.forEach((x) => out.push(x));
+        });
       });
       return out;
+    };
+    // a part of the box: a mixed bunch (its varieties make one bunch) or the mono bunches (one variety a bunch)
+    const sumPart = (o, h) => {
+      const mixed = !h.name.startsWith("Mono");
+      const stems = h.xs.reduce((a, x) => a + (x.bunch || 0), 0);
+      const per = h.xs[0] && h.xs[0].bunch ? Math.round((h.xs[0].per_box || 0) / h.xs[0].bunch) : 0;
+      const how = mixed
+        ? (stems ? n(stems) + " stems a bunch" : "") + (stems && per ? " · " : "") + (per ? per + " bunches a box" : "")
+        : PH.fmt.plural(new Set(h.xs.map((x) => x.variety)).size, "variety", "varieties") + " · one variety a bunch";
+      return '<tr class="pg-subrow pg-sumpart" data-p="' + PH.esc(o.sales_order) + '" data-q="' + low(h.name) + '"' + (S.sumOpen.has(o.sales_order) ? "" : " hidden") + '><td colspan="25"><span class="pg-sumpart__name">' + PH.esc(h.name) + '</span> <small class="ph-muted">' + PH.esc(how) + "</small></td></tr>";
     };
     const sumHead = (o, h) => '<tr class="pg-subrow pg-sumgroup" data-p="' + PH.esc(o.sales_order) + '" data-q="' + low(h.name) + '"' + (S.sumOpen.has(o.sales_order) ? "" : " hidden") + '><td colspan="3"><b>' + PH.esc(h.name) + "</b>" + (h.kind ? ' <span class="pg-chip pg-chip--tint">' + PH.esc(h.kind) + "</span>" : "") + ' <small class="ph-muted">' + PH.fmt.plural(h.lines, "line") + '</small></td><td class="is-num"><b>' + n(h.ordered) + '</b></td>' + (sf ? "<td></td>" : "") + '<td class="is-num"><b>' + n(h.confirmed) + '</b></td><td colspan="20"></td></tr>';
     const rows = d.orders.map((o) => '<tr class="pg-sumorder" data-o="' + PH.esc(o.sales_order) + '" data-q="' + low(o.sales_order, o.order_name, o.customer) + '" aria-expanded="' + S.sumOpen.has(o.sales_order) + '"><td><span class="pg-sumcaret" aria-hidden="true"></span><b>' + PH.esc(o.customer) + "</b><small>" + PH.esc(o.order_name) + "</small></td><td>" + (o.seq ? '<span class="pg-chip pg-chip--ink">#' + o.seq + "</span> " : "") + PH.esc(o.team) + "</td><td>" + PH.fmt.date(o.delivery, true) + '</td><td class="is-num">' + n(o.ordered) + "</td>" + confCells(o.gh, o.confirmed) + rev(o) + (sf ? "" : '<td class="ph-muted">' + o.lines_done + " of " + PH.fmt.plural(o.lines_total, "line") + "</td><td></td>") + '<td><span class="pg-chip pg-chip--' + K[o.kind] + '">' + PH.esc(o.result) + '</span></td><td class="pg-act"><button type="button" class="ph-btn ph-btn--ghost ph-btn--sm" data-revise="' + PH.esc(o.sales_order) + '">Revise</button>' +
       (o.confirmed > 0 ? '<button type="button" class="ph-btn ph-btn--ghost ph-btn--sm pg-unconf" data-unconf-o="' + PH.esc(o.sales_order) + '" data-what="' + PH.esc(o.customer || o.sales_order) + '">Unconfirm</button>' : "") + "</td></tr>" +
-      sumGroups(o).map((x) => x.__head ? sumHead(o, x) : '<tr class="pg-subrow" data-p="' + PH.esc(o.sales_order) + '" data-q="' + low(x.variety, x.mix_name, x.note) + '"' + (S.sumOpen.has(o.sales_order) ? "" : " hidden") + '><td>' + PH.esc(x.variety) + (x.box_part ? ' <span class="pg-chip">' + PH.esc(x.box_part) + "</span>" : "") + (x.note && x.note !== x.mix_name ? "<small>" + PH.esc(x.note) + "</small>" : "") + '</td><td></td><td></td><td class="is-num">' + n(x.ordered) + "</td>" + confCells(x.gh, x.confirmed) + rev(x) + (sf ? "" : "<td>" + bar(x) + "</td><td>" + x.done.map((y) => '<span class="pg-chip pg-chip--warn">' + PH.esc(y) + "</span>").join(" ") + "</td>") + '<td><span class="pg-chip pg-chip--' + K[x.kind] + '">' + PH.esc(x.result) + "</span></td><td class=\"pg-act\">" + (x.not_planned ? '<button type="button" class="ph-btn ph-btn--primary ph-btn--sm" data-plan-v="' + PH.esc(x.pool_variety) + '" data-plan-l="' + PH.esc(x.pool_length) + '">Plan</button>' : '<button type="button" class="ph-btn ph-btn--ghost ph-btn--sm" data-revise="' + PH.esc(o.sales_order) + '" data-soi="' + PH.esc(x.soi) + '" data-what="' + PH.esc(x.variety) + '">Revise</button>') +
+      sumGroups(o).map((x) => x.__head ? sumHead(o, x) : x.__part ? sumPart(o, x) : '<tr class="pg-subrow" data-p="' + PH.esc(o.sales_order) + '" data-q="' + low(x.variety, x.mix_name, x.note) + '"' + (S.sumOpen.has(o.sales_order) ? "" : " hidden") + '><td>' + PH.esc(x.variety) + (x.note && x.note !== x.mix_name ? "<small>" + PH.esc(x.note) + "</small>" : "") + '</td><td></td><td></td><td class="is-num">' + n(x.ordered) + "</td>" + confCells(x.gh, x.confirmed) + rev(x) + (sf ? "" : "<td>" + bar(x) + "</td><td>" + x.done.map((y) => '<span class="pg-chip pg-chip--warn">' + PH.esc(y) + "</span>").join(" ") + "</td>") + '<td><span class="pg-chip pg-chip--' + K[x.kind] + '">' + PH.esc(x.result) + "</span></td><td class=\"pg-act\">" + (x.not_planned ? '<button type="button" class="ph-btn ph-btn--primary ph-btn--sm" data-plan-v="' + PH.esc(x.pool_variety) + '" data-plan-l="' + PH.esc(x.pool_length) + '">Plan</button>' : '<button type="button" class="ph-btn ph-btn--ghost ph-btn--sm" data-revise="' + PH.esc(o.sales_order) + '" data-soi="' + PH.esc(x.soi) + '" data-what="' + PH.esc(x.variety) + '">Revise</button>') +
       (x.confirmed > 0 ? '<button type="button" class="ph-btn ph-btn--ghost ph-btn--sm pg-unconf" data-unconf-l="' + PH.esc(x.soi) + '" data-what="' + PH.esc(x.variety) + '" data-o="' + PH.esc(o.sales_order) + '">Unconfirm</button>' : "") + "</td></tr>").join("")).join("");
     setHead(PH.fmt.plural(t.orders || 0, "order") + " · " + (t.lines || 0) + " of " + PH.fmt.plural(t.all_lines || 0, "line") + " confirmed");
     // the team filter sits with the other filters in the header
