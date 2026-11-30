@@ -82,10 +82,16 @@ def rose_sql(column, rose, params, key="ph2_rose"):
 	"""SQL fragment limiting `column` (an item_group column) to a rose type.
 
 	Adds the bound list to `params`; returns "" for 'all'. An empty subtree
-	yields a condition that matches nothing rather than everything."""
-	kind = normalize(rose)
+	yields a condition that matches nothing rather than everything. 'fillers': every crop that is no rose."""
+	kind = normalize_crop(rose)
 	if kind == "all":
 		return ""
+	if kind == "fillers":
+		roses = rose_groups("spray") + rose_groups("standard")
+		if not roses:
+			return ""
+		params[key] = tuple(roses)
+		return " AND IFNULL({0}, '') NOT IN %({1})s".format(column, key)
 	groups = rose_groups(kind)
 	if not groups:
 		return " AND 1=0"
