@@ -12,6 +12,13 @@ from frappe.utils import get_files_path, now
 from frappe.utils.pdf import get_pdf
 
 
+def _with_length(label_doc_name):
+	"""Whether this Label Print puts the stem length on its bunch labels ("Stem length on bunch labels")."""
+	if not label_doc_name or not frappe.db.has_column("Label Print", "stem_length_on_labels"):
+		return False
+	return bool(frappe.db.get_value("Label Print", label_doc_name, "stem_length_on_labels"))
+
+
 @frappe.whitelist()
 def generate_id(
 	label_doc_name: str | None,
@@ -163,7 +170,8 @@ def generate_id(
 					"qr_code_image": file_doc.file_url,
 					"label_print_doc": label_doc_name,
 					"bunch_size": bunch_size,
-					"stem_length": None,  # assigned when the bunch is graded
+					# on the label only when asked for; otherwise picked when the bunch is graded
+					"stem_length": (stem_length or None) if _with_length(label_doc_name) else None,
 					"farm": farm,
 					"farm_code": farm_code,
 				}
@@ -727,12 +735,14 @@ def run_label_generation_job(docname):
 		qr_docs = []
 		label_data_for_pdf = []
 		current_idx = start_num
+		with_length = _with_length(docname)
 
 		# 4. Process Rows - collect data for both DB and PDF
 		for row in valid_rows:
 			qty = int(row.no_of_labels)
 			row_farm = row.farm or parent_doc.farm_name
 			row_farm_code = _farm_code_for(row_farm)
+			row_length = (row.stem_length or None) if with_length else None
 
 			for i in range(qty):
 				bunch_id = f"BUNCH-{current_idx}"
@@ -742,7 +752,7 @@ def run_label_generation_job(docname):
 					"bunch_id": bunch_id,
 					"variety": row.variety,
 					"bunch_size": row.bunch_size,
-					"stem_length": row.stem_length,
+					"stem_length": row_length,
 					"farm": row_farm,
 					"farm_code": row_farm_code,
 				}
@@ -756,7 +766,7 @@ def run_label_generation_job(docname):
 						"item_code": row.variety,
 						"label_print_doc": docname,
 						"bunch_size": row.bunch_size,
-						"stem_length": row.stem_length,
+						"stem_length": row_length,
 						"farm": row_farm,
 						"farm_code": row_farm_code,
 						"owner": job_owner,
@@ -957,7 +967,9 @@ def _add_label_page(pdf_doc, label_data):
 	font_size = 17  # 6mm
 	line_height = 20
 
-	for i, text in enumerate((variety, bunch_size, stem_length, farm_code), start=1):
+	# a label without a stem length leaves no blank line
+	lines = [t for t in (variety, bunch_size, stem_length, farm_code) if t]
+	for i, text in enumerate(lines, start=1):
 		page.insert_text(
 			(text_x, text_y + line_height * i),
 			text or "",
