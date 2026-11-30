@@ -221,10 +221,12 @@ def _bunch_shape(doc):
 			continue
 		is_mixed = types == {"Mixed Bunch"}
 
+		# a slot is a colour of one crop: varieties of the same colour and crop substitute for each other, but a
+		# white rose never stands in for white gypsophila -- both go in the bunch (CARHY bunch 2: Athena + Xlence)
 		by_colour = {}
 		colour_order = []
 		for av in av_rows:
-			c = av.colour or ""
+			c = (av.colour or "", _crop_of(av.variety))
 			if c not in by_colour:
 				by_colour[c] = []
 				colour_order.append(c)
@@ -245,7 +247,7 @@ def _bunch_shape(doc):
 					len(bi_rows),
 					len(by_colour),
 					", ".join(
-						"{0}: {1}".format(c or "no colour", " / ".join(a.variety for a in by_colour[c]))
+						"{0}: {1}".format(c[0] or "no colour", " / ".join(a.variety for a in by_colour[c]))
 						for c in colour_order
 					),
 					missing,
@@ -278,7 +280,7 @@ def _bunch_shape(doc):
 				default_item = bi_rows[i]
 			slots.append(
 				{
-					"colour": colour,
+					"colour": colour[0],
 					"box_item": default_item,
 					"items_by_variety": items_by_variety,
 					"candidates": candidates,
@@ -293,6 +295,18 @@ def _bunch_shape(doc):
 		order.setdefault(av.bunch_id, len(order))
 	bunches.sort(key=lambda b: order.get(b["bunch_id"], 0))
 	return True, bunches, issues
+
+
+def _crop_of(variety):
+	"""The crop a variety belongs to, for telling substitutes apart: 'standard' or 'spray' for a rose, else its
+	Item Group (gypsophila, other fillers). Two varieties substitute for each other only within one crop."""
+	from upande_packhouse.api.v2.core.rose import rose_type
+
+	memo = frappe.flags.setdefault("spec_crop_of", {})
+	if variety not in memo:
+		group = frappe.db.get_value("Item", variety, "item_group") if variety else None
+		memo[variety] = rose_type(group) or (group or "")
+	return memo[variety]
 
 
 def bunch_shape_issues(doc):
