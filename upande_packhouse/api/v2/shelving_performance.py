@@ -244,22 +244,31 @@ def get_shelving_performance(**kw):
 			}
 		)
 
-	# who shelved what was received: each receipt of the dates picked counts once, for the person who shelved it
-	# (its first shelving in that cold room) -- never more than was received. Moves between shelves, re-shelving
-	# and the extra rows of a bucket carrying several varieties are not shelving what came in.
+	# who shelved: every bucket each person put on a shelf in the dates picked, once per bucket, cold room and day
+	# (the rows of a bucket carrying several varieties are one bucket) -- what they scanned onto shelves, whatever day
+	# the bucket was received. Their time to shelve and on time come from the receipts of the dates they shelved.
 	people = {}
-	for r in receipts:
-		sh = r["shelving"]
-		if not sh:
+	counted, stem_rows = set(), set()
+	for sh in shelvings:
+		day = getdate(sh.shelved_on)
+		if not (a["from_date"] <= day <= a["to_date"]):
 			continue
 		p = people.setdefault(
 			sh.shelved_by or "",
 			{"user": sh.shelved_by or "", "farms": set(), "buckets": 0, "stems": 0.0, "timed": []},
 		)
-		p["farms"].add(r["farm"])
-		p["buckets"] += 1
-		p["stems"] += flt(r["stems"])
-		p["timed"].append(r["minutes"])
+		p["farms"].add(sh.farm)
+		key = (sh.shelved_by or "", sh.bucket_id.upper(), sh.farm, day)
+		if key not in counted:
+			counted.add(key)
+			p["buckets"] += 1
+		if key + (sh.variety or "",) not in stem_rows:
+			stem_rows.add(key + (sh.variety or "",))
+			p["stems"] += flt(sh.stem_qty)
+	for r in receipts:
+		sh = r["shelving"]
+		if sh and (sh.shelved_by or "") in people:
+			people[sh.shelved_by or ""]["timed"].append(r["minutes"])
 	names = _names(
 		{u for u in people} | {r["received_by"] for r in waiting} | {m.reported_by for m in missing}
 	)
