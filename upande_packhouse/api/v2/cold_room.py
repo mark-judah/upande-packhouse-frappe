@@ -426,12 +426,14 @@ def get_cold_room_buckets(
 		sc = _scope(region, farm, from_date, to_date, crop)
 		rows, _ = _stock(sc)
 		names = _shelf_names(sc)
+		crops = rose_mod.item_crops([r.variety for r in rows])
 		age = []
 		for r in rows:
 			shelves = sorted(names.get((r.bucket_id, r.variety, r.stem_length), {r.shelf}))
 			row = {
 				"bucket_id": r.bucket_id,
 				"variety": r.variety,
+				"crop": crops.get(r.variety, "fillers"),
 				"stem_length": r.stem_length,
 				"farm": r.shelf_farm,
 				"shelf": ", ".join(shelves),

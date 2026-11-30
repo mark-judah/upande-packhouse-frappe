@@ -259,7 +259,7 @@
   /* KPI and chart drilldowns: read-only lists whose totals equal the figure clicked */
   function drill(title, sub, size) {
     const body = document.createElement("div");
-    const m = PH.modal({ title, sub, body, size: size || "xl" });
+    const m = PH.modal({ title, sub, body, size: size || "xl", drawer: true });
     lastDrill = null;
     return { body, m };
   }
@@ -320,11 +320,36 @@
     PH.skeleton(d.body, "rows", 6);
     ensureBuckets().then((b) => {
       if (!b) return PH.error(d.body, "Could not load buckets");
-      const rows = (b.age || []).filter(pick).sort((x, y) => (y.age_days || 0) - (x.age_days || 0));
-      const stems = rows.reduce((a, r) => a + (r.stems || 0), 0);
-      PH.text(d.m.el.querySelector(".ph-modal__sub"), sub + " · " + PH.fmt.num(stems) + " stems in " + PH.fmt.plural(new Set(rows.map((r) => r.bucket_id)).size, "bucket"));
-      if (!rows.length) return PH.empty(d.body, "No stems here", "Nothing on the shelves matches.");
-      drillTable(d, name, rows, { columns: BUCKET_COLS });
+      const all = (b.age || []).filter(pick).sort((x, y) => (y.age_days || 0) - (x.age_days || 0));
+      if (!all.length) return PH.empty(d.body, "No stems here", "Nothing on the shelves matches.");
+      // crop and variety within the list
+      const f = { crop: "all", variety: "" };
+      const crops = [["all", "All crops"], ["standard", "Standards"], ["spray", "Sprays"], ["fillers", "Fillers"]];
+      const bar = document.createElement("div");
+      bar.className = "ph-filters";
+      bar.style.marginBottom = "var(--sp-4)";
+      bar.innerHTML = '<div class="ph-pills" data-crop>' + crops.map(([v, l]) => '<button type="button" data-value="' + v + '">' + l + "</button>").join("") + "</div>"
+        + '<select class="ph-select" data-variety aria-label="Variety"></select>';
+      const host = document.createElement("div");
+      PH.set(d.body, "");
+      d.body.append(bar, host);
+      const sel = bar.querySelector("[data-variety]");
+      const show = () => {
+        bar.querySelectorAll("[data-crop] button").forEach((x) => x.classList.toggle("is-on", x.dataset.value === f.crop));
+        const inCrop = all.filter((r) => f.crop === "all" || r.crop === f.crop);
+        const varieties = [...new Set(inCrop.map((r) => r.variety).filter(Boolean))].sort();
+        if (f.variety && !varieties.includes(f.variety)) f.variety = "";
+        sel.innerHTML = '<option value="">All varieties</option>' + varieties.map((v) => '<option value="' + PH.esc(v) + '"' + (v === f.variety ? " selected" : "") + ">" + PH.esc(v) + "</option>").join("");
+        const rows = inCrop.filter((r) => !f.variety || r.variety === f.variety);
+        const stems = rows.reduce((a, r) => a + (r.stems || 0), 0);
+        PH.text(d.m.el.querySelector(".ph-modal__sub"), sub + " · " + PH.fmt.num(stems) + " stems in " + PH.fmt.plural(new Set(rows.map((r) => r.bucket_id)).size, "bucket"));
+        lastDrill = { name: name + (f.crop === "all" ? "" : "-" + f.crop) + (f.variety ? "-" + f.variety : ""), rows, cols: BUCKET_COLS };
+        if (!rows.length) return PH.empty(host, "No stems here", "Nothing on the shelves matches.");
+        PH.table(host, { rows, columns: BUCKET_COLS, pageSize: 100, tall: true });
+      };
+      bar.querySelector("[data-crop]").addEventListener("click", (e) => { const x = e.target.closest("button"); if (!x) return; f.crop = x.dataset.value; show(); });
+      sel.addEventListener("change", () => { f.variety = sel.value; show(); });
+      show();
     }).catch((e) => PH.error(d.body, e.message));
   }
   function openStemsModal() {
@@ -408,7 +433,7 @@
   function openShelf(s) {
     if (!s) return;
     const body = document.createElement("div");
-    PH.modal({ title: "Shelf " + s.shelf, sub: (s.farm || "No farm") + " · " + s.buckets + " of " + s.capacity + " buckets" + (s.over_by ? " (" + s.over_by + " over)" : ""), body, size: "lg" });
+    PH.modal({ title: "Shelf " + s.shelf, sub: (s.farm || "No farm") + " · " + s.buckets + " of " + s.capacity + " buckets" + (s.over_by ? " (" + s.over_by + " over)" : ""), body, size: "lg", drawer: true });
     if (!s.bucket_list.length) return PH.empty(body, "Empty shelf", "Nothing is on this shelf.");
     return PH.table(body, {
       rows: s.bucket_list, pageSize: 50,
@@ -421,7 +446,7 @@
     const g = noFarm ? (bc.stores || []).find((s) => !s.farm_key) : farmKey ? (bc.stores || []).find((s) => s.farm_key === farmKey) : bc.total;
     const body = document.createElement("div");
     lastDrill = null;
-    const m = PH.modal({ title: withEmpty ? "Total shelves available" : (noFarm ? "No farm" : farmKey || allStoresLabel()) + " · shelves", size: "xl", sub: g ? PH.fmt.num(g.occupied) + " of " + PH.fmt.num(g.capacity) + " buckets (" + pctText(g) + ")" : "", body });
+    const m = PH.modal({ title: withEmpty ? "Total shelves available" : (noFarm ? "No farm" : farmKey || allStoresLabel()) + " · shelves", size: "xl", sub: g ? PH.fmt.num(g.occupied) + " of " + PH.fmt.num(g.capacity) + " buckets (" + pctText(g) + ")" : "", body, drawer: true });
     PH.skeleton(body, "rows", 6);
     const args = Object.assign({}, scopeArgs());
     if (noFarm) args.shelf_farm = ""; else if (farmKey) args.shelf_farm = farmKey;
