@@ -197,13 +197,8 @@ def generate_id(
 
 		# the labels to print, on the Label Print itself (the same PDF the Bunch Label Table makes)
 		if labels and label_doc_name:
-			urls = attach_batch_labels_pdf(labels, label_doc_name, "Label Print")
+			attach_batch_labels_pdf(labels, label_doc_name, "Label Print")
 			frappe.db.commit()  # nosemgrep: frappe-manual-commit
-			frappe.publish_realtime(
-				"label_print_ready",
-				{"docname": label_doc_name, "labels": len(labels), "files": urls},
-				user=frappe.session.user,
-			)
 
 	if action == "Grader Label":
 		for i in range(1, no_of_labels_int + 1):

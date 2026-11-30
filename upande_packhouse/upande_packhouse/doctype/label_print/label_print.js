@@ -65,7 +65,6 @@ frappe.ui.form.on("Label Print", {
 
 	refresh(frm) {
 		toggle_stem_length(frm);
-		bind_ready_listener(frm);
 		bind_progress_listener(frm);
 		render_progress(frm);
 
@@ -118,6 +117,14 @@ frappe.ui.form.on("Label Print", {
 	},
 
 	after_save(frm) {
+		if (frm.doc.action === "Bunch Label") {
+			// opened now, while the save still counts as the user's click (a tab opened later is blocked as a
+			// pop-up), and pointed at the labels PDF once it is attached
+			const tab = window.open("", "_blank");
+			if (tab) tab.document.title = __("Labels");
+			open_labels_pdf(frm, tab);
+			return;
+		}
 		if (frm.doc.action === "Bunch Label Table") {
 			// Single-use batch: a resave (deliberate or accidental) must not
 			// silently re-run the whole generation again on top of what's
@@ -199,15 +206,39 @@ function render_progress(frm) {
     `);
 }
 
-// a single Bunch Label's PDF is attached on save: the form shows it as soon as it is there
-function bind_ready_listener(frm) {
-	if (frm.__ready_listener_bound) return;
-	frm.__ready_listener_bound = true;
-	frappe.realtime.on("label_print_ready", (data) => {
-		if (!data || data.docname !== frm.doc.name) return;
-		frappe.show_alert({ message: __("{0} labels ready", [data.labels]), indicator: "green" });
-		frm.reload_doc();
-	});
+// a single Bunch Label's PDF is attached on save: opened in the tab the save opened, as soon as it is there
+function open_labels_pdf(frm, tab, tries = 0) {
+	frappe.db
+		.get_list("File", {
+			filters: {
+				attached_to_doctype: "Label Print",
+				attached_to_name: frm.doc.name,
+				file_name: ["like", "batch_labels_%"],
+			},
+			fields: ["file_url"],
+			order_by: "creation desc",
+			limit: 1,
+		})
+		.then((files) => {
+			const url = files.length && files[0].file_url;
+			if (!url && tries < 60) {
+				setTimeout(() => open_labels_pdf(frm, tab, tries + 1), 1000);
+				return;
+			}
+			if (url && tab && !tab.closed) {
+				tab.location.href = url;
+			} else if (url && !window.open(url, "_blank")) {
+				frappe.msgprint({
+					title: __("Labels ready"),
+					message: `<a href="${encodeURI(url)}" target="_blank">${__(
+						"Open the labels PDF"
+					)}</a>`,
+				});
+			} else if (tab && !tab.closed) {
+				tab.close();
+			}
+			frm.reload_doc();
+		});
 }
 
 function bind_progress_listener(frm) {
