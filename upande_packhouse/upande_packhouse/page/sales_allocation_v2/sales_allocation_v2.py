@@ -1264,6 +1264,7 @@ def _read_order_items(sales_orders):
         SELECT
             soi.parent AS _parent,
             soi.name AS sales_order_item,
+            soi.idx,
             soi.item_code,
             soi.item_name,
             soi.qty,
@@ -1529,6 +1530,8 @@ def get_sales_order_items_with_buckets(
 		total_all_confirmed = all_confirmed.get(so_item_name, 0)
 		others_confirmed = total_all_confirmed - my_confirmed
 		ordered_qty = item["original_ordered_qty"] or item["original_stock_qty"] or 0
+		if flt(item["original_stock_qty"]) <= 0:
+			continue  # emptied: its variety was substituted onto the variety's own line in the mix
 		if here_farm and line_farm.get(so_item_name) and line_farm[so_item_name] != here_farm:
 			continue  # processed at another sales farm: its team's
 		if my_confirmed <= 0 and total_all_confirmed > 0 and not here_farm:
@@ -1847,7 +1850,119 @@ def get_sales_order_items_with_buckets(
 	keys = box_keys(items)
 	for item in items:
 		item["box_key"] = "|".join(str(k) for k in keys.get(item["sales_order_item"], ()))
+	_spec_bunches(items)
 	return items
+
+
+def _spec_bunches(items):
+	"""Each mixed line's bunch on its specification, the way the box is packed: `spec_bunch` (the spec's bunch
+	id), `spec_bunch_pos` (where the spec lists it), `spec_bunch_type`, and its slot's `spec_primary` and
+	`spec_alts` (the slot: the varieties of the bunch of one colour and crop)."""
+	from upande_packhouse.spec_autofill import _crop_of
+
+	mixed = [
+		i
+		for i in items
+		if i.get("specification") and (i.get("custom_mixed_box") or i.get("custom_mixed_bunch"))
+	]
+	specs = list({i["specification"] for i in mixed})
+	if not specs:
+		return
+	box = frappe.get_all(
+		"Spec Box Item",
+		filters={"parent": ("in", specs), "parenttype": "Specifications"},
+		fields=["parent", "idx", "bunch_id", "bunch_type", "length"],
+		order_by="parent, idx",
+	)
+	var = frappe.get_all(
+		"Spec Approved Variety",
+		filters={"parent": ("in", specs), "parenttype": "Specifications"},
+		fields=["parent", "idx", "bunch_id", "variety", "colour", "is_primary"],
+		order_by="parent, idx",
+	)
+	kind, pos = {}, {}
+	for b in box:
+		if b.bunch_id:
+			key = (b.parent, str(b.bunch_id))
+			kind.setdefault(key, b.bunch_type)
+			pos.setdefault(key, b.idx)
+	colour = {
+		r.name: r.custom_color
+		for r in frappe.get_all(
+			"Item",
+			filters={"name": ("in", list({i["item_code"] for i in mixed} | {v.variety for v in var}))},
+			fields=["name", "custom_color"],
+		)
+	}
+
+	def slot(spec, bid, variety):
+		rows = [v for v in var if v.parent == spec and str(v.bunch_id or "") == bid]
+		mine = next((v for v in rows if v.variety == variety), None)
+		hue = (mine.colour if mine else None) or colour.get(variety)
+		crop = _crop_of(variety)
+		same = [v for v in rows if (v.colour or colour.get(v.variety)) == hue and _crop_of(v.variety) == crop]
+		if not same and kind.get((spec, bid)) == "Mono Bunch":
+			same = rows
+		return same
+
+	def put(item, bid):
+		spec = item["specification"]
+		item["spec_bunch"] = bid
+		item["spec_bunch_pos"] = pos.get((spec, bid))
+		item["spec_bunch_type"] = kind.get((spec, bid))
+		same = slot(spec, bid, item["item_code"])
+		item["spec_primary"] = next((v.variety for v in same if v.is_primary), None)
+		item["spec_alts"] = [v.variety for v in same if v.variety != item["item_code"]]
+
+	monos = []
+	for item in sorted(mixed, key=lambda i: i.get("idx") or 0):
+		spec = item["specification"]
+		if item.get("custom_mixed_bunch"):
+			group = str(item.get("custom_bunch_group") or "")
+			bid = group.rsplit("::", 1)[-1] if "::" in group else ""
+			if (spec, bid) in kind:
+				put(item, bid)
+			continue
+		monos.append(item)
+	# a mono bunch: the spec's mono bunch approving its variety; a variety the spec does not list sits in the bunch
+	# of the line it was added beside (the line before it), else in the mono bunch no line claims
+	claimed, unmatched = set(), []
+	for item in monos:
+		spec = item["specification"]
+		bid = next(
+			(
+				str(v.bunch_id)
+				for v in var
+				if v.parent == spec
+				and v.variety == item["item_code"]
+				and kind.get((spec, str(v.bunch_id or ""))) == "Mono Bunch"
+				and (spec, str(v.bunch_id)) not in claimed
+			),
+			None,
+		)
+		if bid:
+			claimed.add((spec, bid))
+			put(item, bid)
+		else:
+			unmatched.append(item)
+	by_idx = {(i.get("custom_mix_group"), i.get("idx")): i for i in monos}
+	for item in unmatched:
+		spec = item["specification"]
+		before = by_idx.get((item.get("custom_mix_group"), (item.get("idx") or 0) - 1))
+		if before and before.get("spec_bunch"):
+			put(item, before["spec_bunch"])
+			continue
+		free = next(
+			(
+				b
+				for (s, b), t in sorted(kind.items(), key=lambda kv: pos.get(kv[0]) or 0)
+				if s == spec and t == "Mono Bunch" and (s, b) not in claimed
+			),
+			None,
+		)
+		if free:
+			claimed.add((spec, free))
+			put(item, free)
 
 
 AVAILABLE_RULES = [
@@ -6278,6 +6393,39 @@ def substitute_variety(sales_order: str | None, sales_order_item: str | None, ne
 	new_item = frappe.db.get_value(
 		"Item", new_item_code, ["name", "item_name", "item_group", "stock_uom", "description"], as_dict=True
 	)
+
+	# the new variety already has a line in this part of the mix: the stems go onto it, never a second line of it
+	from upande_packhouse.upande_packhouse.page.sales_allocation_v2 import day_allocation as da
+
+	row = frappe.db.sql(
+		"SELECT * FROM `tabSales Order Item` WHERE name = %s", sales_order_item, as_dict=True
+	)[0]
+	if new_item and flt(row.stock_qty) > 0 and da._same_variety_line(row, new_item_code):
+		try:
+			was, frappe.flags.sa2_one_commit = frappe.flags.get("sa2_one_commit"), True
+			try:
+				out = da._share_split(
+					sales_order_item,
+					new_item_code,
+					flt(row.stock_qty),
+					message="{0} replaced by {1} on the whole line".format(old_item_name, new_item.item_name),
+				)
+			finally:
+				frappe.flags.sa2_one_commit = was
+			frappe.db.commit()
+		except Exception as e:
+			frappe.db.rollback()
+			frappe.log_error("Variety Substitution Failed", frappe.get_traceback())
+			return {"success": False, "message": f"Substitution failed: {e!s}"}
+		return {
+			"success": True,
+			"message": f"Substituted {old_item_name} with {new_item.item_name}",
+			"old_item_code": old_item_code,
+			"new_item_code": new_item_code,
+			"new_item_name": new_item.item_name,
+			"released_buckets": released,
+			"sales_order_item": out["parts"][0]["sales_order_item"],
+		}
 
 	if not new_item:
 		frappe.db.rollback()  # the buckets released above stay with the line
