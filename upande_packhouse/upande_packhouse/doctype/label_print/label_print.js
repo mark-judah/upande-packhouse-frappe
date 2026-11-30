@@ -65,6 +65,7 @@ frappe.ui.form.on("Label Print", {
 
 	refresh(frm) {
 		toggle_stem_length(frm);
+		bind_ready_listener(frm);
 		bind_progress_listener(frm);
 		render_progress(frm);
 
@@ -196,6 +197,17 @@ function render_progress(frm) {
 			)}</div>
         </div>
     `);
+}
+
+// a single Bunch Label's PDF is attached on save: the form shows it as soon as it is there
+function bind_ready_listener(frm) {
+	if (frm.__ready_listener_bound) return;
+	frm.__ready_listener_bound = true;
+	frappe.realtime.on("label_print_ready", (data) => {
+		if (!data || data.docname !== frm.doc.name) return;
+		frappe.show_alert({ message: __("{0} labels ready", [data.labels]), indicator: "green" });
+		frm.reload_doc();
+	});
 }
 
 function bind_progress_listener(frm) {

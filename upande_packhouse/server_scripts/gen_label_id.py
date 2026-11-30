@@ -122,6 +122,9 @@ def generate_id(
 		# with nothing printed. Take numbers that are actually free.
 		from upande_packhouse.api.v2.label_print.codes import take_bunch_numbers
 
+		with_length = _with_length(label_doc_name)
+		code = farm_code or (frappe.db.get_value("Farm", farm, "farm_code") if farm else None)
+		labels = []
 		for i, bunch_number in enumerate(take_bunch_numbers(no_of_labels_int), start=1):
 			bunch_id = f"BUNCH-{bunch_number}"
 
@@ -171,9 +174,9 @@ def generate_id(
 					"label_print_doc": label_doc_name,
 					"bunch_size": bunch_size,
 					# on the label only when asked for; otherwise picked when the bunch is graded
-					"stem_length": (stem_length or None) if _with_length(label_doc_name) else None,
+					"stem_length": (stem_length or None) if with_length else None,
 					"farm": farm,
-					"farm_code": farm_code,
+					"farm_code": code,
 				}
 			)
 			qr_doc.insert(ignore_permissions=True)
@@ -181,6 +184,26 @@ def generate_id(
 			# is reachable over GET, and frappe rolls back writes made during a GET
 			# request -- without this the caller gets a success response and no change.
 			frappe.db.commit()  # nosemgrep: frappe-manual-commit
+			labels.append(
+				{
+					"bunch_id": bunch_id,
+					"variety": variety,
+					"bunch_size": bunch_size,
+					"stem_length": (stem_length or None) if with_length else None,
+					"farm": farm,
+					"farm_code": code,
+				}
+			)
+
+		# the labels to print, on the Label Print itself (the same PDF the Bunch Label Table makes)
+		if labels and label_doc_name:
+			urls = attach_batch_labels_pdf(labels, label_doc_name, "Label Print")
+			frappe.db.commit()  # nosemgrep: frappe-manual-commit
+			frappe.publish_realtime(
+				"label_print_ready",
+				{"docname": label_doc_name, "labels": len(labels), "files": urls},
+				user=frappe.session.user,
+			)
 
 	if action == "Grader Label":
 		for i in range(1, no_of_labels_int + 1):
