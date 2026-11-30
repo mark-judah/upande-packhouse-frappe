@@ -21,6 +21,7 @@ from frappe.utils import add_days, cint, flt, getdate
 from upande_packhouse import allocation_plan as plans
 from upande_packhouse.api.v2 import allocation_playground as pg
 from upande_packhouse.api.v2.allocation_checks import mix_key, per_box
+from upande_packhouse.box_groups import box_keys
 
 CROP_ROOT = "Cut Flowers"
 KEPT = (*plans.LIVE, "Fulfilled")
@@ -857,6 +858,17 @@ def get_real_stock_shortages(
 	}
 
 
+def _box_of(ln, boxes):
+	"""The box a summary line is packed in, for grouping the order's lines: a mix (a spec's mixed bunches and its
+	mixed box are one box, box_groups) by its name, a straight line on its own."""
+	key = boxes.get(ln.name) or ("line", ln.name)
+	if key[0] == "line":
+		return {"box": "line", "box_name": "", "box_kind": "Straight"}
+	kind = "Mixed box" if cint(ln.custom_mixed_box) and not cint(ln.custom_mixed_bunch) else "Mixed bunch"
+	name = (ln.custom_mix_name or str(ln.custom_bunch_group or "").split("::")[0] or "").strip()
+	return {"box": "|".join(str(k) for k in key), "box_name": name, "box_kind": kind}
+
+
 @frappe.whitelist()
 @_with_plan_greenhouses
 def get_confirmation_summary(
@@ -889,6 +901,7 @@ def get_confirmation_summary(
 	day, farm = pg._day(delivery_date), farm or pg._default_farm()
 	plan = pg._plan_name(day, farm)
 	lines = {ln.name: ln for ln in pg._lines_for(day, farm)}
+	boxes = box_keys(list(lines.values()))
 	empty = {"confirmed": 0, "rolling": 0, "production": 0, "changed": 0, "left": 0, "lines_left": 0}
 	if not plan:
 		return {
@@ -1004,6 +1017,7 @@ def get_confirmation_summary(
 				"variety": "{0} {1}".format(c0.variety, c0.length or "").strip(),
 				# what the page's search finds a line by besides its variety: the mix it is packed in
 				"mix_name": ln.custom_mix_name or "",
+				**_box_of(ln, boxes),
 				"note": _("ordered {0}").format(c0.ordered_variety)
 				if c0.ordered_variety and c0.ordered_variety != c0.variety
 				else _("ordered {0}").format(c0.ordered_length)
@@ -1045,6 +1059,7 @@ def get_confirmation_summary(
 				"soi": ln.name,
 				"variety": "{0} {1}".format(ln.item_code, ln.custom_length or "").strip(),
 				"mix_name": ln.custom_mix_name or "",
+				**_box_of(ln, boxes),
 				"pool_variety": ln.item_code,
 				"pool_length": ln.custom_length or "",
 				"note": ln.custom_mix_name if mix_key(ln) else "",

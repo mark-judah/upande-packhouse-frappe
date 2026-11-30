@@ -206,6 +206,10 @@
   .pg-checks-cell{display:flex;flex-wrap:wrap;gap:4px;max-width:240px}
   .pg-subrow td{background:var(--tint);font-size:13px}
   .pg-subrow td:first-child{padding-left:28px}
+  .pg-subrow.pg-sumgroup td{background:#ECEFF3;font-size:13px;padding-top:9px;padding-bottom:9px}
+  .pg-subrow.pg-sumgroup td:first-child{padding-left:16px}
+  .apx-table .pg-subrow.pg-sumgroup td{background:#ECEFF3}
+  .apx-table .pg-subrow.pg-sumgroup td:first-child{padding-left:20px}
   .pg-done{background:var(--good-soft);color:var(--good);border:1.5px solid var(--good)}
   .pg-check-filter{margin-bottom:var(--sp-4);flex-wrap:wrap}
   .pg-checks{padding:0}
@@ -655,11 +659,10 @@
     // a whole week is planned: the box stays empty, so picking any day -- the one it held too -- plans that day
     inp.value = WEEK_MODES.includes(S.mode) && weekScope() ? "" : procMode() && realDate(S.date) ? procDay(S.date) : S.date || "";
     if (inp._showDate) inp._showDate();
-    const a = mondayOf(S.week), b = new Date(a);
-    b.setDate(a.getDate() + 6);
-    // a delivery day that has passed cannot be planned any more: the calendar starts today
+    // a delivery day that has passed cannot be planned any more: the calendar starts today. Any later day can be
+    // picked, the week's or another's: the date picked chooses its week
     const now = ymd(new Date());
-    const range = WEEK_MODES.includes(S.mode) ? [ymd(a) > now ? ymd(a) : now, ymd(b)] : ["", ""];
+    const range = WEEK_MODES.includes(S.mode) ? [now, ""] : ["", ""];
     // the calendar may not be built yet: it reads the range when it is
     if (inp._limit) inp._limit(...range); else inp._range = range;
   }
@@ -1766,9 +1769,28 @@
       ? "<td>" + gs.map((g) => '<div class="pg-ghcell">' + PH.esc(g.label) + "</div>").join("") + '</td><td class="is-num">' + gs.map((g) => '<div class="pg-ghcell">' + n(g.stems) + "</div>").join("") + "</td>"
       : (sf ? "<td></td>" : "") + '<td class="is-num">' + n(total) + "</td>");
     const low = (...v) => PH.esc(v.filter(Boolean).join(" ").toLowerCase());
+    // an order's lines grouped by the box they are packed in: each mix together under its name, then the straight lines
+    const sumGroups = (o) => {
+      const groups = [];
+      const at = {};
+      (o.items || []).forEach((x) => {
+        const k = x.box && x.box !== "line" ? x.box_name || x.box : "line";
+        if (!(k in at)) { at[k] = groups.length; groups.push({ key: k, items: [] }); }
+        groups[at[k]].items.push(x);
+      });
+      groups.sort((a, b) => (a.key === "line") - (b.key === "line"));
+      const out = [];
+      groups.forEach((g) => {
+        const kinds = [...new Set(g.items.map((x) => x.box_kind || "Straight"))];
+        out.push({ __head: true, name: g.key === "line" ? "Straight lines" : g.items[0].box_name || "Mix", kind: g.key === "line" ? "" : kinds.join(" + "), lines: g.items.length, ordered: g.items.reduce((a, x) => a + (x.ordered || 0), 0), confirmed: g.items.reduce((a, x) => a + (x.confirmed || 0), 0) });
+        g.items.forEach((x) => out.push(x));
+      });
+      return out;
+    };
+    const sumHead = (o, h) => '<tr class="pg-subrow pg-sumgroup" data-p="' + PH.esc(o.sales_order) + '" data-q="' + low(h.name) + '"' + (S.sumOpen.has(o.sales_order) ? "" : " hidden") + '><td colspan="3"><b>' + PH.esc(h.name) + "</b>" + (h.kind ? ' <span class="pg-chip pg-chip--tint">' + PH.esc(h.kind) + "</span>" : "") + ' <small class="ph-muted">' + PH.fmt.plural(h.lines, "line") + '</small></td><td class="is-num"><b>' + n(h.ordered) + '</b></td>' + (sf ? "<td></td>" : "") + '<td class="is-num"><b>' + n(h.confirmed) + '</b></td><td colspan="20"></td></tr>';
     const rows = d.orders.map((o) => '<tr class="pg-sumorder" data-o="' + PH.esc(o.sales_order) + '" data-q="' + low(o.sales_order, o.order_name, o.customer) + '" aria-expanded="' + S.sumOpen.has(o.sales_order) + '"><td><span class="pg-sumcaret" aria-hidden="true"></span><b>' + PH.esc(o.customer) + "</b><small>" + PH.esc(o.order_name) + "</small></td><td>" + (o.seq ? '<span class="pg-chip pg-chip--ink">#' + o.seq + "</span> " : "") + PH.esc(o.team) + "</td><td>" + PH.fmt.date(o.delivery, true) + '</td><td class="is-num">' + n(o.ordered) + "</td>" + confCells(o.gh, o.confirmed) + rev(o) + (sf ? "" : '<td class="ph-muted">' + o.lines_done + " of " + PH.fmt.plural(o.lines_total, "line") + "</td><td></td>") + '<td><span class="pg-chip pg-chip--' + K[o.kind] + '">' + PH.esc(o.result) + '</span></td><td class="pg-act"><button type="button" class="ph-btn ph-btn--ghost ph-btn--sm" data-revise="' + PH.esc(o.sales_order) + '">Revise</button>' +
       (o.confirmed > 0 ? '<button type="button" class="ph-btn ph-btn--ghost ph-btn--sm pg-unconf" data-unconf-o="' + PH.esc(o.sales_order) + '" data-what="' + PH.esc(o.customer || o.sales_order) + '">Unconfirm</button>' : "") + "</td></tr>" +
-      o.items.map((x) => '<tr class="pg-subrow" data-p="' + PH.esc(o.sales_order) + '" data-q="' + low(x.variety, x.mix_name, x.note) + '"' + (S.sumOpen.has(o.sales_order) ? "" : " hidden") + '><td>' + PH.esc(x.variety) + (x.note ? "<small>" + PH.esc(x.note) + "</small>" : "") + '</td><td></td><td></td><td class="is-num">' + n(x.ordered) + "</td>" + confCells(x.gh, x.confirmed) + rev(x) + (sf ? "" : "<td>" + bar(x) + "</td><td>" + x.done.map((y) => '<span class="pg-chip pg-chip--warn">' + PH.esc(y) + "</span>").join(" ") + "</td>") + '<td><span class="pg-chip pg-chip--' + K[x.kind] + '">' + PH.esc(x.result) + "</span></td><td class=\"pg-act\">" + (x.not_planned ? '<button type="button" class="ph-btn ph-btn--primary ph-btn--sm" data-plan-v="' + PH.esc(x.pool_variety) + '" data-plan-l="' + PH.esc(x.pool_length) + '">Plan</button>' : '<button type="button" class="ph-btn ph-btn--ghost ph-btn--sm" data-revise="' + PH.esc(o.sales_order) + '" data-soi="' + PH.esc(x.soi) + '" data-what="' + PH.esc(x.variety) + '">Revise</button>') +
+      sumGroups(o).map((x) => x.__head ? sumHead(o, x) : '<tr class="pg-subrow" data-p="' + PH.esc(o.sales_order) + '" data-q="' + low(x.variety, x.mix_name, x.note) + '"' + (S.sumOpen.has(o.sales_order) ? "" : " hidden") + '><td>' + PH.esc(x.variety) + (x.note ? "<small>" + PH.esc(x.note) + "</small>" : "") + '</td><td></td><td></td><td class="is-num">' + n(x.ordered) + "</td>" + confCells(x.gh, x.confirmed) + rev(x) + (sf ? "" : "<td>" + bar(x) + "</td><td>" + x.done.map((y) => '<span class="pg-chip pg-chip--warn">' + PH.esc(y) + "</span>").join(" ") + "</td>") + '<td><span class="pg-chip pg-chip--' + K[x.kind] + '">' + PH.esc(x.result) + "</span></td><td class=\"pg-act\">" + (x.not_planned ? '<button type="button" class="ph-btn ph-btn--primary ph-btn--sm" data-plan-v="' + PH.esc(x.pool_variety) + '" data-plan-l="' + PH.esc(x.pool_length) + '">Plan</button>' : '<button type="button" class="ph-btn ph-btn--ghost ph-btn--sm" data-revise="' + PH.esc(o.sales_order) + '" data-soi="' + PH.esc(x.soi) + '" data-what="' + PH.esc(x.variety) + '">Revise</button>') +
       (x.confirmed > 0 ? '<button type="button" class="ph-btn ph-btn--ghost ph-btn--sm pg-unconf" data-unconf-l="' + PH.esc(x.soi) + '" data-what="' + PH.esc(x.variety) + '" data-o="' + PH.esc(o.sales_order) + '">Unconfirm</button>' : "") + "</td></tr>").join("")).join("");
     setHead(PH.fmt.plural(t.orders || 0, "order") + " · " + (t.lines || 0) + " of " + PH.fmt.plural(t.all_lines || 0, "line") + " confirmed");
     // the team filter sits with the other filters in the header
