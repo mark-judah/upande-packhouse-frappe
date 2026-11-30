@@ -7,7 +7,7 @@
   <div>
     <div class="ph-head__eyebrow">Packhouse · Stock &amp; Orders</div>
     <h1 class="ph-head__title">Avails</h1>
-    <p class="ph-head__sub" id="sub">Stems available per variety, farm and length · on shelf now − held − allocated − unmet demand</p>
+    <p class="ph-head__sub" id="sub"></p>
   </div>
   <div class="ph-head__tools">
     <button class="ph-btn ph-btn--ghost" id="btn-csv" title="Download the table below as CSV"><svg class="ph-ic" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>CSV</button>
@@ -46,24 +46,19 @@
   <div class="ph-card__head">
     <div>
       <h2 class="ph-card__title">Stems available by farm &amp; length <span class="ph-badge" id="row-count">—</span></h2>
-      <div class="ph-card__meta" id="grid-meta">Click a variety to show or hide its farms</div>
+      <div class="ph-card__meta" id="grid-meta"></div>
     </div>
     <div class="ph-card__tools">
       <div class="ph-search"><svg class="ph-ic" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg><input id="f-q" type="search" placeholder="Search variety"></div>
       <button class="ph-btn ph-btn--sm ph-btn--ghost" id="btn-fold">Collapse all</button>
     </div>
   </div>
-  <div class="ph-flex ph-flex--wrap av-legend">
-      <div class="ph-legend">
-        <span><span class="ph-dot ph-dot--good"></span>Avail = Shelf − Held − Alloc − Demand</span>
-        <span><span class="ph-dot ph-dot--bad"></span>Held: discard request, too old, still cooling, spare on a bucket going to another farm</span>
-        <span><span class="ph-dot ph-dot--warn"></span>Negative avail = short (demand exceeds free stock)</span>
-      </div>
   </div>
   <div id="grid"></div>
 </section>
 
 <style>
+@media (min-width:1100px){ #kpis.ph-kpis{grid-template-columns:repeat(6,minmax(0,1fr))} #kpis .ph-kpi{padding:var(--sp-6) 22px} #kpis .ph-kpi__value{font-size:clamp(24px,2.1vw,34px)} }
 /* Avails pivot: two-row grouped header + frozen variety/farm columns. Layout only. */
 .av-ms{text-align:left;white-space:nowrap;overflow:hidden}
 .av-ms.is-set{background-color:var(--ink);color:var(--surface)}
@@ -71,7 +66,6 @@
 .av-ms-head{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-3);padding:var(--sp-1) var(--sp-2) var(--sp-2)}
 .av-ms-find{margin-bottom:var(--sp-2)}
 .av-ms-list{max-height:min(50vh,360px);overflow-y:auto}
-.av-legend{padding:0 var(--sp-7) var(--sp-4)}
 .av-ms-item{margin:0;display:flex;width:100%;padding:var(--sp-2);border-bottom:1px solid var(--hairline)}
 .av-ms-item:last-child{border-bottom:0}
 .av-ms-item:hover{background:var(--tint)}
@@ -98,7 +92,6 @@
 .av-toggle.is-closed svg.ph-ic{transform:rotate(-90deg)}
 .av-z{color:var(--ink-faint)}
 @media (max-width:860px){
-  .av-legend{padding:0 var(--sp-5) var(--sp-4)}
   .av-table{--av-c1:150px}
   .av-table .av-c2{position:static;min-width:var(--av-c2);max-width:none}
 }
@@ -304,48 +297,22 @@
   /* ── Render ── */
   function render() {
     if (!data) return;
-    PH.text("#sub", "Stems · on shelf now − held − allocated − unmet demand for delivery " + range());
+    PH.text("#sub", "Delivery " + range());
     renderKpis();
     renderGrid();
   }
 
   function renderKpis() {
     const t = data.totals || {};
-    const farmNote = st.get("region") || st.get("farm") ? " · pick-list farm" : "";
-    const ageNote = st.get("age") ? " · not age-filtered" : "";
+    const r = (v) => Math.round(v || 0);
+    // three rows a tile: the label, the figure and one line
     PH.kpis("#kpis", [
-      {
-        label: "Demand", value: Math.round(t.ordered || 0),
-        unit: "stems ordered · " + PH.fmt.plural(t.orders || 0, "order") + " · delivery " + range() + farmNote + ageNote,
-        title: "Submitted Sales Order lines (Closed excluded) with delivery date in range. With a farm/region filter, only lines whose pick list is at those farms.",
-      },
-      {
-        label: "On shelf", value: Math.round(t.stems || 0),
-        unit: "stems · " + PH.fmt.plural(t.buckets || 0, "bucket") + " · live now (not date-filtered)",
-        title: "Live Shelf Items at the shelf's farm. Stock has no history, so the date range does not apply.",
-      },
-      {
-        label: "Held", value: Math.round((t.held || 0) + (t.withheld || 0)),
-        unit: "stems nobody can allocate now · " + PH.fmt.num(Math.round(t.held || 0)) + " on a discard request · " + PH.fmt.num(Math.round(t.aged_stems || 0)) + " too old · " + PH.fmt.num(Math.round(t.cooling_stems || 0)) + " cooling · " + PH.fmt.num(Math.round(t.spare || 0)) + " spare on a bucket in transfer" + (t.allocated_in_held ? " · " + PH.fmt.num(Math.round(t.allocated_in_held)) + " promised to orders" : ""),
-        bar: t.stems ? (((t.held || 0) + (t.withheld || 0)) / t.stems) * 100 : 0, barClass: "is-bad",
-      },
-      {
-        label: "Allocated", value: Math.round(t.allocated || 0),
-        unit: "stems on shelf committed to orders (any delivery date)",
-        bar: t.stems ? (t.allocated / t.stems) * 100 : 0,
-      },
-      {
-        label: "Unmet demand", value: Math.round(t.unmet || 0),
-        unit: "stems · demand − " + PH.fmt.num(Math.round(t.covered || 0)) + " already allocated / issued / packed / shipped",
-      },
-      {
-        label: "Available", value: Math.round(t.avail || 0),
-        unit: (t.avail < 0 ? "short · " : "stems · ") + "on shelf − held − allocated − unmet" +
-          " · " + PH.fmt.plural(t.varieties_available || 0, "variety", "varieties") + " with stock to sell",
-        title: "Free stock (" + PH.fmt.num(Math.round(t.free || 0)) + ") − withheld (" + PH.fmt.num(Math.round(t.withheld || 0)) + ") − unmet demand (" + PH.fmt.num(Math.round(t.unmet || 0)) + "). " +
-          PH.fmt.num(Math.round(t.allocatable || 0)) + " free stems are allocatable now (not too old, not cooling).",
-        dark: true,
-      },
+      { label: "Demand", value: r(t.ordered), unit: PH.fmt.plural(t.orders || 0, "order") },
+      { label: "On shelf", value: r(t.stems), unit: PH.fmt.plural(t.buckets || 0, "bucket") },
+      { label: "Held", value: r((t.held || 0) + (t.withheld || 0)), unit: PH.fmt.num(r(t.held)) + " for discard" },
+      { label: "Allocated", value: r(t.allocated), unit: t.stems ? PH.fmt.qty((100 * (t.allocated || 0)) / t.stems, 1) + "% of on shelf" : "" },
+      { label: "Unmet demand", value: r(t.unmet), unit: PH.fmt.num(r(t.covered)) + " covered" },
+      { label: "Available", value: r(t.avail), unit: PH.fmt.plural(t.varieties_available || 0, "variety", "varieties"), dark: true },
     ]);
   }
 
