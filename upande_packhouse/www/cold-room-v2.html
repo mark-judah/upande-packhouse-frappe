@@ -135,7 +135,10 @@
   const SENSOR_API = "upande_sensors.api.sensor_charts.get_sensor_chart_data";
   const API = "upande_packhouse.api.v2.cold_room.";
   const CAP_API = "upande_packhouse.api.v2.cold_room_capacity.";
-  const st = PH.state({ region: "", crop: "all", farm: "", from: "", to: "" });
+  // opens on today; "All dates" is kept as its own flag (an empty date is not kept in the URL)
+  const today = PH.date.today();
+  const st = PH.state({ region: "", crop: "all", farm: "", from: today, to: today, alld: false });
+  if (st.get("alld")) st.set({ from: "", to: "" }, { silent: true });
   let dash = null, buckets = null, bucketsReq = null;
   let temp = null, hum = null;
   let seq = 0, bseq = 0, lastDrill = null;
@@ -147,15 +150,20 @@
   PH.dateRange({ pills: "#f-preset", from: "#f-from", to: "#f-to", state: st });
   // "All dates" clears the range (PH.dateRange handles the other presets)
   const allBtn = PH.$('#f-preset [data-value="all"]');
-  allBtn.addEventListener("click", () => st.set({ from: "", to: "" }));
-  const paintAll = () => allBtn.classList.toggle("is-on", !st.get("from") && !st.get("to"));
+  allBtn.addEventListener("click", () => st.set({ alld: true, from: "", to: "" }));
+  // a preset or a picked date leaves "All dates"
+  st.on((s, changed) => {
+    if (s.alld && (changed.includes("from") || changed.includes("to")) && (s.from || s.to)) st.set({ alld: false });
+  });
+  const paintAll = () => allBtn.classList.toggle("is-on", !!st.get("alld") || (!st.get("from") && !st.get("to")));
   st.on(paintAll); paintAll();
 
-  const scopeKey = () => ["region", "crop", "farm", "from", "to"].map((k) => st.get(k)).join("|");
-  const scopeArgs = () => ({ region: st.get("region") || "", crop: st.get("crop") || "all", farm: st.get("farm") || "", from_date: st.get("from") || "", to_date: st.get("to") || "" });
+  const allDates = () => !!st.get("alld");
+  const scopeKey = () => ["region", "crop", "farm", "from", "to", "alld"].map((k) => st.get(k)).join("|");
+  const scopeArgs = () => ({ region: st.get("region") || "", crop: st.get("crop") || "all", farm: st.get("farm") || "", from_date: allDates() ? "" : st.get("from") || "", to_date: allDates() ? "" : st.get("to") || "" });
 
   st.on((s, changed) => {
-    if (changed.some((k) => ["region", "crop", "farm", "from", "to"].includes(k))) {
+    if (changed.some((k) => ["region", "crop", "farm", "from", "to", "alld"].includes(k))) {
       if (changed.includes("region") && s.farm && s.region && !(PH.regionFarms(s.region) || []).includes(s.farm)) st.set({ farm: "" }, { silent: true });
       buckets = null; bucketsReq = null;
       load();
