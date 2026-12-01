@@ -4434,7 +4434,9 @@ frappe.pages["sales-allocation-v2"]._order_downgrades = function () {
 		const held = it.total_allocated_qty || 0;
 		const stems = Math.max(
 			0,
-			Math.floor((held + Object.values(by_len).reduce((s, v) => s + v, 0)) / per_bunch + 1e-9) *
+			Math.floor(
+				(held + Object.values(by_len).reduce((s, v) => s + v, 0)) / per_bunch + 1e-9
+			) *
 				per_bunch -
 				held
 		);
