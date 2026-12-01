@@ -4430,10 +4430,14 @@ frappe.pages["sales-allocation-v2"]._order_downgrades = function () {
 			const k = b.stem_length || "";
 			by_len[k] = (by_len[k] || 0) + q;
 		});
-		// whole bunches of the line over all its buckets, not per bucket
-		const stems =
-			Math.floor(Object.values(by_len).reduce((s, v) => s + v, 0) / per_bunch + 1e-9) *
-			per_bunch;
+		// whole bunches of the line over all its buckets and what it already holds, not per bucket
+		const held = it.total_allocated_qty || 0;
+		const stems = Math.max(
+			0,
+			Math.floor((held + Object.values(by_len).reduce((s, v) => s + v, 0)) / per_bunch + 1e-9) *
+				per_bunch -
+				held
+		);
 		if (!stems) return;
 		const shorts = Object.keys(by_len)
 			.map((k) => (it.downgrade_conflicts || {})[k])

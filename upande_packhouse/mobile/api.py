@@ -6332,7 +6332,19 @@ def _issue_bucket_once():
 							),
 							key=lambda it: _cm(it.get("stem_length")),
 						)
-						for it in longer:
+						# then the variety's shorter rows, nearest first: a pick at the line's length (62cm) on a
+						# bucket shelved shorter (52cm) left all its stems on the shelf to be allocated again
+						shorter = sorted(
+							(
+								it
+								for it in shelf_items
+								if it.get("variety") == variety
+								and _cm(it.get("stem_length")) < _cm(length)
+								and flt(it.get("stem_qty")) - taken_by_row.get(it.name, 0) > 0
+							),
+							key=lambda it: -_cm(it.get("stem_length")),
+						)
+						for it in longer + shorter:
 							if left <= 0:
 								break
 							take = min(flt(it.get("stem_qty")) - taken_by_row.get(it.name, 0), left)

@@ -106,11 +106,13 @@ def _free(item, held, usable_only=False):
 	return math.floor(total / per_bunch + 1e-9) * per_bunch
 
 
-def _trim_to_bunches(rows, slot_of=None):
+def _trim_to_bunches(rows, slot_of=None, held=None):
 	"""Each line's rows end on whole bunches of the line: the stems past its last whole bunch come off its last
 	rows, the youngest buckets (rows are in FIFO order), so the oldest buckets are emptied first. A variety and
 	the one added beside it fill the same bunches stem for stem: their stems end on whole bunches together
-	(`slot_of`: {line: slot}, read from the orders when not given). Returns (rows kept, [(row, stems taken off)])."""
+	(`slot_of`: {line: slot}, read from the orders when not given). `held`: {line: stems already on its pick
+	lists}, counted with the rows, so stems that complete a part bunch already placed stay. Returns (rows kept,
+	[(row, stems taken off)])."""
 	if slot_of is None:
 		slot_of = _slots_of_rows(rows)
 
@@ -120,12 +122,16 @@ def _trim_to_bunches(rows, slot_of=None):
 	total = defaultdict(float)
 	for r in rows:
 		total[key(r)] += flt(r.get("qty"))
+	before = defaultdict(float)
+	for soi, stems in (held or {}).items():
+		before[slot_of.get(soi, soi)] += flt(stems)
 	over = {}
 	for r in rows:
 		k = key(r)
 		if k not in over:
 			size = flt(r.get("conversion_factor")) or 1
-			over[k] = total[k] - math.floor(total[k] / size + 1e-9) * size
+			line = total[k] + before[k]
+			over[k] = min(total[k], line - math.floor(line / size + 1e-9) * size)
 	kept, off = [], []
 	for r in reversed(rows):
 		cut = min(over.get(key(r), 0), flt(r.get("qty")))
@@ -136,6 +142,11 @@ def _trim_to_bunches(rows, slot_of=None):
 			kept.append({**r, "qty": flt(r.get("qty")) - cut} if cut > 1e-9 else r)
 	kept.reverse()
 	return kept, off
+
+
+def _released_of(rows):
+	"""{line: stems on its pick lists} for the lines of these rows."""
+	return {soi: flt(sa._cumulative_allocated_stems(soi)) for soi in {r["sales_order_item"] for r in rows}}
 
 
 def _slots_of_rows(rows):
@@ -425,6 +436,20 @@ def _downgrade_reason(item, b):
 	return _("Amber time expired")
 
 
+def _moves(item, b):
+	"""The bucket has to travel for this line: on a remote farm, or on another sales farm than the one the line's
+	planned team packs at (a Chepsito bucket for a Kapkolia team)."""
+	if not cint(b.get("is_sales_shelf")):
+		return True
+	team = item.get("planning_team")
+	if not team or not b.get("shelf_farm"):
+		return False
+	from upande_packhouse.api.v2.allocation_teams import team_sales_farms
+
+	home = team_sales_farms().get(team)
+	return bool(home) and home != b["shelf_farm"]
+
+
 def _fifo_pick(item, left, taken, whole_bunches=True):
 	"""Oldest compatible buckets first (the order the page lists them in), each emptied before the next is
 	touched; only the line's total is rounded down to whole bunches, off the youngest bucket. A longer bucket
@@ -443,10 +468,13 @@ def _fifo_pick(item, left, taken, whole_bunches=True):
 		):
 			continue
 		key = (b["bucket_id"], item["item_code"], b.get("stem_length") or "")
-		# a remote farm's bucket is requested whole: once one order takes it, no other order does
+		# a bucket that travels is requested whole: once one order takes it, no other order does, and it is not
+		# sent off for an order when another has stems of it already
 		owner = ("remote_owner", b["bucket_id"])
-		remote = item.get("sales_order") and not cint(b.get("is_sales_shelf"))
+		remote = item.get("sales_order") and _moves(item, b)
 		if remote and taken.get(owner, item["sales_order"]) != item["sales_order"]:
+			continue
+		if remote and taken.get(("takers", b["bucket_id"]), {item["sales_order"]}) - {item["sales_order"]}:
 			continue
 		free = flt(b.get("available_qty")) - taken.get(key, 0)
 		if free <= 0:
@@ -474,11 +502,15 @@ def _fifo_pick(item, left, taken, whole_bunches=True):
 			}
 		)
 	if whole_bunches:
-		picks, off = _trim_to_bunches(picks, {})
+		picks, off = _trim_to_bunches(picks, {}, held=_released_of(picks))
 		left += sum(cut for _r, cut in off)
 	for p in picks:
 		key = (p["bucket_id"], p["item_code"], p["stem_length"])
 		taken[key] = taken.get(key, 0) + flt(p["qty"])
+		# a new set each time: a group's working copy of `taken` must not change the run's own
+		taken[("takers", p["bucket_id"])] = taken.get(("takers", p["bucket_id"]), set()) | {
+			item["sales_order"]
+		}
 		if p.pop("_remote"):
 			taken[("remote_owner", p["bucket_id"])] = item["sales_order"]
 	return picks, left
@@ -1170,7 +1202,11 @@ def _split_release(sales_order, allocations):
 			release.append({**a, "qty": take})
 			room[soi] = room.get(soi, 0) - take
 		rest_of.append((a, qty - take))
-	release, off = _trim_to_bunches(release, {n: k for n, k in slot_of.items() if k[0] != "line"})
+	release, off = _trim_to_bunches(
+		release,
+		{n: k for n, k in slot_of.items() if k[0] != "line"},
+		held={n: placed[n] for n in asked},
+	)
 	back = defaultdict(float)
 	for r, cut in off:
 		back[(r["sales_order_item"], r["bucket_id"], r.get("stem_length") or "")] += cut
@@ -1831,7 +1867,7 @@ def _downgrade_options(lines, proposed, taken):
 			for b in item.get("batches") or []:
 				if b.get("length_status") != "downgrade" or (b.get("stem_length") or "") != length:
 					continue
-				remote = not cint(b.get("is_sales_shelf"))
+				remote = _moves(item, b)
 				if remote and remote_owner.get(b["bucket_id"], order.name) != order.name:
 					continue
 				key = (b["bucket_id"], item["item_code"], length)
@@ -1987,7 +2023,7 @@ def _add_checked(location, sales_order, rows, farms=None, whole_bunches=True):
 		free[key] -= qty
 		keep.append({**r, "qty": qty})
 	if whole_bunches:
-		keep, _off = _trim_to_bunches(keep)
+		keep, _off = _trim_to_bunches(keep, held=_released_of(keep))
 	if keep:
 		_add_pending(location, sales_order, keep, {}, source="Allocate all")
 	return sum(flt(r["qty"]) for r in keep)
@@ -2019,16 +2055,18 @@ def _bypass_plan(location, delivery_start, delivery_end, farms, only=None):
 	for _so, (_order, items) in lines.items():
 		for item in items:
 			# spec_cut_stage: the line's cut stage where it applies (Standard Roses only)
-			want[item["sales_order_item"]] = sa._norm_cut_stage(item.get("spec_cut_stage") or "")
+			want[item["sales_order_item"]] = item.get("spec_cut_stage") or ""
 			for b in item.get("batches") or []:
-				stage_of[b["bucket_id"]] = sa._norm_cut_stage(b.get("cut_stage") or "")
+				stage_of[b["bucket_id"]] = b.get("cut_stage") or ""
 	kept = []
 	for o in out:
 		o["allocations"] = [
 			a
 			for a in o["allocations"]
 			if want.get(a["sales_order_item"])
-			and stage_of.get(a["bucket_id"], want[a["sales_order_item"]]) != want[a["sales_order_item"]]
+			and not sa._cut_stage_fits(
+				stage_of.get(a["bucket_id"], want[a["sales_order_item"]]), want[a["sales_order_item"]]
+			)
 		]
 		if o["allocations"]:
 			o["stems"] = sum(flt(a["qty"]) for a in o["allocations"])
@@ -2132,8 +2170,8 @@ def _cut_stage_candidates(location, delivery_start, delivery_end, farms, only=No
 	more, lines = _bypass_plan(location, delivery_start, delivery_end, farms, only)
 
 	def other_stage(line):
-		want = line["cut_stage"] and sa._norm_cut_stage(line["cut_stage"])
-		return want and any(sa._norm_cut_stage(st) != want for st in line["stages"])
+		want = line["cut_stage"]
+		return want and any(not sa._cut_stage_fits(st, want) for st in line["stages"])
 
 	return [
 		{k: v for k, v in o.items() if k != "allocations"}
@@ -2650,7 +2688,7 @@ def apply_downgrades(
 			}
 		)
 	for so, rows in list(by_order.items()):
-		by_order[so], off = _trim_to_bunches(rows)
+		by_order[so], off = _trim_to_bunches(rows, held=_released_of(rows))
 		for r, cut in off:
 			used[(r["bucket_id"], r["item_code"], r["stem_length"])] -= cut
 		added += sum(flt(r["qty"]) for r in by_order[so])
@@ -3637,14 +3675,14 @@ def _donors(item, sales_order, location_farms, location=None):
 	rows = [frappe._dict(r) for r in every if r.sales_order != sales_order]
 	want_cm = sa._parse_cm(item.get("required_length"))
 	stage = (
-		sa._norm_cut_stage(item.get("custom_cut_stage"))
+		item.get("custom_cut_stage")
 		if item.get("custom_cut_stage") and sa._cut_stage_applies(item.get("item_code"))
 		else None
 	)
 	out = []
 	for r in rows:
 		cm = sa._parse_cm(r.stem_length)
-		if not cm or cm < want_cm or (stage and sa._norm_cut_stage(r.cut_stage) != stage):
+		if not cm or cm < want_cm or (stage and not sa._cut_stage_fits(r.cut_stage, stage)):
 			continue
 		r.longer = cm > want_cm
 		r.qty = flt(r.qty)

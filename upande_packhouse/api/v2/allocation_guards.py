@@ -173,12 +173,12 @@ def _stage_free(model, ln, length):
 	if not stage:
 		return None
 	from upande_packhouse.api.v2.core import stock
-	from upande_packhouse.upande_packhouse.page.sales_allocation_v2.sales_allocation_v2 import _norm_cut_stage
+	from upande_packhouse.upande_packhouse.page.sales_allocation_v2.sales_allocation_v2 import _cut_stage_fits
 
 	rows = stock.bucket_rows(
 		farms=pg._stock_farms(model.farm), varieties=[ln.item_code], lengths=[length] if length else None
 	)
-	return sum(r.allocatable for r in rows if _norm_cut_stage(r.cut_stage) == _norm_cut_stage(stage))
+	return sum(r.allocatable for r in rows if _cut_stage_fits(r.cut_stage, stage))
 
 
 def _item(code, severity, message, actions=None, customers=None):
