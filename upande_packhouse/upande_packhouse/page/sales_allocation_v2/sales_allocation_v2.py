@@ -4474,6 +4474,10 @@ def processing_farms(sales_order, sois, location=None):
 	return {soi: home.get(teams.get(soi)) or own for soi in sois}
 
 
+#: Release reasons whose confirmation was replaced by a new one for the same line: its allocated stems stay planned.
+HANDED_ON = ("Revised", "Line changed")
+
+
 def planned_stems(sois):
 	"""{sales_order_item: stems Allocation Planning confirmed for it}: its live confirmations and the ones
 	already allocated (fulfilled, or released as allocated) -- so a line allocated part of the way still aims at
@@ -4497,11 +4501,22 @@ def _planned_stems_read(sois):
 	raw = {
 		soi: flt(stems)
 		for soi, stems in frappe.db.sql(
-			"""SELECT sales_order_item, SUM(stems) FROM `tabAllocation Confirmation`
+			# a confirmation revised or redone after the line changed hands its plan to the new one: what it had
+			# allocated stays the line's (Update Items, then Revise: 1,774 allocated of 1,974, 2,174 more planned)
+			"""SELECT sales_order_item, SUM(CASE
+			        WHEN status IN %(kept)s OR (status = 'Released' AND release_reason = 'Allocated') THEN stems
+			        WHEN status = 'Released' AND release_reason IN %(handed_on)s THEN fulfilled_stems
+			        ELSE 0 END)
+			FROM `tabAllocation Confirmation`
 			WHERE sales_order_item IN %(s)s
-			  AND (status IN %(kept)s OR (status = 'Released' AND release_reason = 'Allocated'))
+			  AND (status IN %(kept)s OR (status = 'Released' AND release_reason IN %(released)s))
 			GROUP BY sales_order_item""",
-			{"s": tuple(sois), "kept": (*allocation_plan.LIVE, "Fulfilled")},
+			{
+				"s": tuple(sois),
+				"kept": (*allocation_plan.LIVE, "Fulfilled"),
+				"handed_on": HANDED_ON,
+				"released": ("Allocated", *HANDED_ON),
+			},
 		)
 		if flt(stems) > 0
 	}
