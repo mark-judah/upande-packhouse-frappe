@@ -4441,10 +4441,11 @@ def _add_stems(sales_order_item, ln, allocated, own_free):
 		keep, boxes = _mix_keep_boxes(sales_order_item, row[0], allocated, own_free)
 		return (boxes - keep) * box
 	held = allocated + _pending_stems(sales_order_item)
-	keep = min(
-		stems,
-		max(math.ceil(held / box - 1e-9) * box, math.floor((allocated + own_free) / box + 1e-9) * box),
-	)
+	if held > 1e-9:
+		# allocated part of the way: the planner may add another variety for any box not yet held, whatever the
+		# line's own variety still has (its stock can be at another cut stage, farm or age than the line takes)
+		return stems - min(stems, math.ceil(held / box - 1e-9) * box)
+	keep = min(stems, math.floor(own_free / box + 1e-9) * box)
 	return stems - keep
 
 

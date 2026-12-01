@@ -6878,6 +6878,8 @@ frappe.pages["sales-allocation-v2"]._render_shortages = function () {
 			const reach = gb.coverable || gb.covered;
 			const fill = Math.max(0, (x.short || 0) - (x.usable || 0));
 			const in_stock = !fill && gb.needed <= reach;
+			// a line allocated part of the way can always take another variety for its boxes not yet held
+			const can_add = fill > 0 || (x.allocated || 0) > 0;
 			// green for the boxes being processed, red for what has no stock yet
 			const short_label = gb.needed
 				? [
@@ -6910,14 +6912,16 @@ frappe.pages["sales-allocation-v2"]._render_shortages = function () {
 			}" data-mixof="${i}">${esc(x.why)}</span>
 					<span class="ds-short${in_stock ? " ds-short--ok" : ""}">${short_label}</span>
 					${
-						in_stock
+						in_stock && !can_add
 							? ""
-							: `<button class="sa-mini-btn ds-sub" data-sub="${i}">${__(
-									"Substitute"
-							  )}</button>${
-									// only a line short of its own stems takes another variety: one whose own
-									// stock is there waits on the rest of its mix, not on a variety
-									fill > 0
+							: `${
+									in_stock
+										? ""
+										: `<button class="sa-mini-btn ds-sub" data-sub="${i}">${__(
+												"Substitute"
+										  )}</button>`
+							  }${
+									can_add
 										? `<button class="sa-mini-btn ds-sub" data-add="${i}">${__(
 												"Add variety"
 										  )}</button>`
