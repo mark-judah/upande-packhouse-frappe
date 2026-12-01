@@ -65,6 +65,26 @@ def _norm_cut_stage(value) -> str:
 	return "-".join(out)
 
 
+def _cut_stage_range(value):
+	"""(low, high) of a cut stage written as numbers ("2-2.5", "3"), else None."""
+	try:
+		nums = [float(p) for p in str(value or "").replace(" ", "").split("-") if p != ""]
+	except ValueError:
+		return None
+	if not nums or len(nums) > 2:
+		return None
+	return min(nums), max(nums)
+
+
+def _cut_stage_fits(bucket_stage, wanted) -> bool:
+	"""A bucket's cut stage meets a wanted one when it is the same, or its range lies inside the wanted range:
+	"2-2.5" fits "2.0-3.0"."""
+	if _norm_cut_stage(bucket_stage) == _norm_cut_stage(wanted):
+		return True
+	have, want = _cut_stage_range(bucket_stage), _cut_stage_range(wanted)
+	return bool(have and want and want[0] - 1e-9 <= have[0] and have[1] <= want[1] + 1e-9)
+
+
 # ============================================================
 # HELPER: Load Production Settings config once
 # Returns: { discard_age, amber_time, farms_by_location, farm_config }
@@ -1635,8 +1655,7 @@ def get_sales_order_items_with_buckets(
 
 	# ── Apply cut_stage filter to buckets ──
 	if cut_stage_list:
-		wanted_stages = {_norm_cut_stage(s) for s in cut_stage_list}
-		buckets = [b for b in buckets if _norm_cut_stage(b.get("cut_stage")) in wanted_stages]
+		buckets = [b for b in buckets if any(_cut_stage_fits(b.get("cut_stage"), s) for s in cut_stage_list)]
 	if tr is not None:
 		tr["st_cutlist"] = _tsnap(buckets)
 
@@ -1682,7 +1701,7 @@ def get_sales_order_items_with_buckets(
 			if (
 				not bypass_cut_stage
 				and item["spec_cut_stage"]
-				and _norm_cut_stage(b.get("cut_stage")) != _norm_cut_stage(item["spec_cut_stage"])
+				and not _cut_stage_fits(b.get("cut_stage"), item["spec_cut_stage"])
 			):
 				_tnote(tr, item, b, "spec_cut", cut=b.get("cut_stage"))
 				continue
@@ -2613,7 +2632,6 @@ def get_bucket_visibility_diagnostics(
 	def _orders(sos):
 		return ", ".join(sorted(names.get(so, so) for so in sos))
 
-	wanted_stages = {_norm_cut_stage(s) for s in cut_stage_list}
 	_attach_hours_cooled(rows)
 	for b in rows:
 		b_cm = _parse_cm(b["stem_length"])
@@ -2666,7 +2684,7 @@ def get_bucket_visibility_diagnostics(
 			detail = _("{0} stem — the order needs {1}").format(
 				b["stem_length"] or "?", required_length or "?"
 			)
-		elif cut_stage_list and _norm_cut_stage(b["cut_stage"]) not in wanted_stages:
+		elif cut_stage_list and not any(_cut_stage_fits(b["cut_stage"], s) for s in cut_stage_list):
 			reason = "wrong_cut_stage"
 			if spec_cut_stage:
 				detail = _("Cut stage {0} — the order spec requires {1}").format(
@@ -3208,7 +3226,8 @@ def _v2_rules(location=None):
 
 def _check_whole_bunches(so_doc, allocations):
 	"""A line is allocated in whole bunches of its unit. A bunch takes its stems from as many buckets as it
-	needs (oldest first, FIFO), so it is the line's total that is checked, not each bucket's share."""
+	needs (oldest first, FIFO), so it is the line's total that is checked, not each bucket's share. Stems
+	already on the line's pick lists count: 4 stems that complete a part bunch placed earlier are whole."""
 	lines = {i.name: i for i in so_doc.items}
 	asked = defaultdict(float)
 	for a in allocations:
@@ -3216,8 +3235,14 @@ def _check_whole_bunches(so_doc, allocations):
 	for soi, qty in asked.items():
 		line = lines.get(soi)
 		size = (flt(line.conversion_factor) if line else 0) or 1
+		if size <= 1:
+			continue
 		extra = qty - int(qty / size + 1e-9) * size
-		if size > 1 and extra > 1e-6 and size - extra > 1e-6:
+		if extra <= 1e-6 or size - extra <= 1e-6:
+			continue
+		total = qty + flt(_cumulative_allocated_stems(soi))
+		over = total - int(total / size + 1e-9) * size
+		if over > 1e-6 and size - over > 1e-6:
 			frappe.throw(
 				_(
 					"{0}: {1} stems is not whole bunches of {2}; take {3} more from the next bucket or {4} fewer."
@@ -3225,8 +3250,8 @@ def _check_whole_bunches(so_doc, allocations):
 					line.item_code if line else soi,
 					int(qty) if qty == int(qty) else qty,
 					int(size),
-					int(size - extra) if size - extra == int(size - extra) else size - extra,
-					int(extra) if extra == int(extra) else extra,
+					int(size - over) if size - over == int(size - over) else size - over,
+					int(over) if over == int(over) else over,
 				),
 				title=_("Whole bunches only"),
 			)
@@ -4474,6 +4499,10 @@ def processing_farms(sales_order, sois, location=None):
 	return {soi: home.get(teams.get(soi)) or own for soi in sois}
 
 
+#: Release reasons whose confirmation was replaced by a new one for the same line: its allocated stems stay planned.
+HANDED_ON = ("Revised", "Line changed")
+
+
 def planned_stems(sois):
 	"""{sales_order_item: stems Allocation Planning confirmed for it}: its live confirmations and the ones
 	already allocated (fulfilled, or released as allocated) -- so a line allocated part of the way still aims at
@@ -4497,11 +4526,22 @@ def _planned_stems_read(sois):
 	raw = {
 		soi: flt(stems)
 		for soi, stems in frappe.db.sql(
-			"""SELECT sales_order_item, SUM(stems) FROM `tabAllocation Confirmation`
+			# a confirmation revised or redone after the line changed hands its plan to the new one: what it had
+			# allocated stays the line's (Update Items, then Revise: 1,774 allocated of 1,974, 2,174 more planned)
+			"""SELECT sales_order_item, SUM(CASE
+			        WHEN status IN %(kept)s OR (status = 'Released' AND release_reason = 'Allocated') THEN stems
+			        WHEN status = 'Released' AND release_reason IN %(handed_on)s THEN fulfilled_stems
+			        ELSE 0 END)
+			FROM `tabAllocation Confirmation`
 			WHERE sales_order_item IN %(s)s
-			  AND (status IN %(kept)s OR (status = 'Released' AND release_reason = 'Allocated'))
+			  AND (status IN %(kept)s OR (status = 'Released' AND release_reason IN %(released)s))
 			GROUP BY sales_order_item""",
-			{"s": tuple(sois), "kept": (*allocation_plan.LIVE, "Fulfilled")},
+			{
+				"s": tuple(sois),
+				"kept": (*allocation_plan.LIVE, "Fulfilled"),
+				"handed_on": HANDED_ON,
+				"released": ("Allocated", *HANDED_ON),
+			},
 		)
 		if flt(stems) > 0
 	}
@@ -5485,10 +5525,13 @@ def _replacement_candidates(anchor, farm, needed, limit=1):
 		       (SELECT COALESCE(SUM(b.allocated_quantity), 0) FROM `tabBucket Allocation Status` b
 		         WHERE b.bucket_id = si.bucket_id) AS allocated_qty,
 		       (SELECT COALESCE(MAX(b.in_transit), 0) FROM `tabBucket Allocation Status` b
-		         WHERE b.bucket_id = si.bucket_id) AS in_transit,
+		         WHERE b.bucket_id = si.bucket_id AND b.allocated_quantity > %(tol)s) AS in_transit,
 		       (SELECT COUNT(*) FROM `tabPick List Item` p
 		         WHERE p.bucket = si.bucket_id AND p.parenttype = 'Order Pick List'
-		           AND COALESCE(p.shelved, 0) = 0 AND COALESCE(p.issued, 0) = 0) AS open_picks
+		           AND COALESCE(p.shelved, 0) = 0 AND COALESCE(p.issued, 0) = 0
+		           AND NOT EXISTS (SELECT 1 FROM `tabStock Entry` h
+		             WHERE h.stock_entry_type = 'Harvesting' AND h.docstatus != 2
+		               AND h.custom_bucket_id = si.bucket_id AND h.creation > p.creation)) AS open_picks
 		FROM `tabShelf Item` si
 		INNER JOIN `tabShelf` s ON s.name = si.parent
 		WHERE si.variety = %(item)s
@@ -5498,7 +5541,7 @@ def _replacement_candidates(anchor, farm, needed, limit=1):
 		ORDER BY harvest_date ASC, si.date_added ASC
 		LIMIT 500
 		""",
-		{"item": anchor.item_code, "farm": farm, "old": anchor.bucket},
+		{"item": anchor.item_code, "farm": farm, "old": anchor.bucket, "tol": stock_movement.QTY_TOLERANCE},
 		as_dict=True,
 	)
 
@@ -5685,9 +5728,27 @@ def _in_stock(anchor, farm, candidates, needed):
 		warehouse = stock_movement.holding_warehouse(c.warehouse, farm, business_unit, to_hub)
 		route = stock_movement.resolve_route(warehouse, business_unit, to_farm=to_hub) if warehouse else []
 		positions = [warehouse] + [hop["to"] for hop in route if not hop["terminal"]]
-		if any(held.get((c.bucket_id, wh), 0) + stock_movement.QTY_TOLERANCE >= needed for wh in positions):
+		if any(
+			held.get((c.bucket_id, wh), 0) + stock_movement.QTY_TOLERANCE >= needed for wh in positions
+		) or _ledger_home(held, c.bucket_id, needed):
 			out.append(c)
 	return out
+
+
+def _ledger_home(held, bucket_id, needed):
+	"""The receiving store the ledger holds `needed` of the bucket's stems in, when they were never moved to the
+	farm it is shelved at (received at Kapkolia, shelved at Chepsito): the stock is taken from there."""
+	return next(
+		(
+			wh
+			for (b, wh), qty in sorted(held.items(), key=lambda kv: -kv[1])
+			if b == bucket_id
+			and wh
+			and "receiving" in wh.lower()
+			and qty + stock_movement.QTY_TOLERANCE >= needed
+		),
+		None,
+	)
 
 
 @frappe.whitelist()
@@ -5868,6 +5929,11 @@ def _replace_requested_bucket(
 			),
 			None,
 		)
+		home = None if new_source else _ledger_home(held, new.bucket_id, needed)
+		if home:
+			new.warehouse = new_source = home
+			route = stock_movement.resolve_route(home, business_unit, to_farm=to_hub)
+			sold_warehouse = next((hop["to"] for hop in route if hop["terminal"]), None) or sold_warehouse
 		if not new_source:
 			frappe.throw(
 				_("Bucket {0} has no {1} stems in stock at {2}.").format(
@@ -5887,9 +5953,12 @@ def _replace_requested_bucket(
 			old_home,
 		)
 		# A remote replacement still at its farm is sold when it is shelved at the sales
-		# farm (post_sale_on_arrival), like any remote allocation — not now.
-		defer_new = new_source == new.warehouse and stock_movement.needs_transfer(
-			new.warehouse, business_unit, to_hub
+		# farm (post_sale_on_arrival), like any remote allocation — not now. One whose stock was never moved to the
+		# farm it is already shelved at is sold now, from the store the ledger holds it in.
+		defer_new = (
+			not home
+			and new_source == new.warehouse
+			and stock_movement.needs_transfer(new.warehouse, business_unit, to_hub)
 		)
 
 		# ── BAS: release the old bucket ──

@@ -97,10 +97,10 @@ def free_for_line(farm, variety, length, soi, harvested_from=None):
 	stage = frappe.db.get_value("Sales Order Item", soi, "custom_cut_stage") if soi else None
 	if stage:
 		from upande_packhouse.upande_packhouse.page.sales_allocation_v2.sales_allocation_v2 import (
-			_norm_cut_stage,
+			_cut_stage_fits,
 		)
 
-		rows = [r for r in rows if _norm_cut_stage(r.cut_stage) == _norm_cut_stage(stage)]
+		rows = [r for r in rows if _cut_stage_fits(r.cut_stage, stage)]
 	recv = [
 		r
 		for r in received.received_unshelved(
