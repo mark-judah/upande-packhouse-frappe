@@ -6333,6 +6333,15 @@ def _issue_bucket_once():
 						digits = "".join(ch for ch in str(length or "") if ch.isdigit())
 						return int(digits) if digits else 0
 
+					quality_b = bool(
+						frappe.db.exists(
+							"Order Pick List",
+							{
+								"name": ["in", list({p.parent for p in pick_list_items}) or [""]],
+								"quality_b": 1,
+							},
+						)
+					)
 					for (variety, length), left in list(left_to_take.items()):
 						if left <= 0 or not length:
 							continue
@@ -6346,17 +6355,21 @@ def _issue_bucket_once():
 							),
 							key=lambda it: _cm(it.get("stem_length")),
 						)
-						# then the variety's shorter rows, nearest first: a pick at the line's length (62cm) on a
-						# bucket shelved shorter (52cm) left all its stems on the shelf to be allocated again
-						shorter = sorted(
-							(
-								it
-								for it in shelf_items
-								if it.get("variety") == variety
-								and _cm(it.get("stem_length")) < _cm(length)
-								and flt(it.get("stem_qty")) - taken_by_row.get(it.name, 0) > 0
-							),
-							key=lambda it: -_cm(it.get("stem_length")),
+						# then, for a Quality B order only, the variety's shorter rows, nearest first: a pick at the
+						# line's length (62cm) on a bucket shelved shorter (52cm) left its stems on the shelf
+						shorter = (
+							[]
+							if not quality_b
+							else sorted(
+								(
+									it
+									for it in shelf_items
+									if it.get("variety") == variety
+									and _cm(it.get("stem_length")) < _cm(length)
+									and flt(it.get("stem_qty")) - taken_by_row.get(it.name, 0) > 0
+								),
+								key=lambda it: -_cm(it.get("stem_length")),
+							)
 						)
 						for it in longer + shorter:
 							if left <= 0:
