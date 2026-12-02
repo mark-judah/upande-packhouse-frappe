@@ -7366,6 +7366,11 @@ def _follow_moved_bucket(bucket_id, old_shelves, shelf_id, farm):
 			WHERE bucket_id = %(b)s AND shelf_location IN %(old)s""",
 			{"new": shelf_id, "farm": farm, "b": bucket_id, "old": old},
 		)
+		frappe.db.sql(
+			"""UPDATE `tabShelving Log` SET removed_on = %(now)s, reason = 'Transferred (Trolley/Truck)'
+			WHERE bucket_id = %(b)s AND shelf IN %(old)s AND removed_on IS NULL""",
+			{"now": frappe.utils.now_datetime(), "b": bucket_id, "old": old},
+		)
 	except Exception:
 		frappe.log_error("Moved bucket: pick rows / allocation not updated", frappe.get_traceback())
 
