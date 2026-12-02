@@ -187,10 +187,15 @@ def _not_shelved(sc):
 	# A later receipt or harvest of the same bucket means this receipt is not its last place: the bucket was emptied
 	# and refilled. Read from the cached bucket index (core/bucket_cycle), not a subquery per receipt.
 	cycles = bucket_cycle.index()
+	# sea freight buckets are received and issued, never shelved: not waiting for a shelf
+	from upande_packhouse.api.sea_freight import sea_freight_receipts
+
+	sea_freight = sea_freight_receipts([r.stock_entry for r in rows])
 	rows = [
 		r
 		for r in rows
-		if not bucket_cycle.later_entry(cycles, r.bucket_id, RECEIPT_TYPES + ("Harvesting",), r.received_at)
+		if r.stock_entry not in sea_freight
+		and not bucket_cycle.later_entry(cycles, r.bucket_id, RECEIPT_TYPES + ("Harvesting",), r.received_at)
 		# ...and a discard, issue or onward move on or after the receipt day means it left the floor some other way
 		and not bucket_cycle.posted_since(cycles, r.bucket_id, ONWARD_TYPES, getdate(r.received_on))
 	]

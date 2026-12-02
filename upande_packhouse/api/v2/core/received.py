@@ -138,6 +138,12 @@ def _received_unshelved(farms, cfg):
 		for r in rows:
 			got = getdate(r.received_on)
 			r.harvest_date = max((d for d in harvests.get(r.bucket_id, []) if d <= got), default=None)
+	if rows:
+		# sea freight buckets belong to their order: never stock for the plan, never waiting for a shelf
+		from upande_packhouse.api.sea_freight import sea_freight_receipts
+
+		sea_freight = sea_freight_receipts([r.stock_entry for r in rows])
+		rows = [r for r in rows if r.stock_entry not in sea_freight]
 	if not rows:
 		return []
 	allocated = {

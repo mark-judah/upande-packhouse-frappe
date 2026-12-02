@@ -6852,6 +6852,12 @@ def shelveBucket():
 	if not farm:
 		_fail("farm_not_null", "Farm is missing.")
 		return
+	from upande_packhouse.api.sea_freight import shelving_block
+
+	sea_freight = shelving_block(bucket_id)
+	if sea_freight:
+		_fail("sea_freight", sea_freight)
+		return
 
 	# One shelving of a bucket at a time: a second scanner (or a resend to another shelf) waits for this one,
 	# then finds the bucket already shelved below instead of posting its arrival and sale again.

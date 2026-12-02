@@ -38,6 +38,79 @@ def _allow_unshelved_buckets():
 	boxes._lookup_shelf = lookup
 
 
+def _tagged(entry):
+	"""The sea freight order on this Harvesting or receipt entry: its own tag, else (a receipt made before receipts
+	carried it) the tag of a harvest it received."""
+	if entry.get("custom_sea_freight_order"):
+		return entry.custom_sea_freight_order
+	if entry.stock_entry_type == "Harvesting" or not frappe.db.has_column(
+		"Stock Entry", "custom_receiving_entry"
+	):
+		return None
+	return frappe.db.get_value(
+		"Stock Entry",
+		{"custom_receiving_entry": entry.name, "docstatus": 1, "custom_sea_freight_order": ["is", "set"]},
+		"custom_sea_freight_order",
+	)
+
+
+def sea_freight_order_of(bucket_id):
+	"""The sea freight order the bucket is carrying now (its latest harvest or receipt is for one), else None."""
+	if not bucket_id or not frappe.db.has_column("Stock Entry", "custom_sea_freight_order"):
+		return None
+	from upande_packhouse.api.v2.cold_room import RECEIPT_TYPES
+
+	last = frappe.get_all(
+		"Stock Entry",
+		filters={
+			"custom_bucket_id": bucket_id,
+			"docstatus": 1,
+			"stock_entry_type": ["in", ("Harvesting", *RECEIPT_TYPES)],
+		},
+		fields=["name", "stock_entry_type", "custom_sea_freight_order"],
+		order_by="creation desc",
+		limit=1,
+	)
+	return _tagged(last[0]) if last else None
+
+
+def shelving_block(bucket_id):
+	"""Why the bucket may not go on a shelf: sea freight buckets are received and issued, never shelved."""
+	so = sea_freight_order_of(bucket_id)
+	if not so:
+		return None
+	return _("Bucket {0} is sea freight ({1}): it is received and issued, never shelved.").format(
+		bucket_id, so
+	)
+
+
+def sea_freight_receipts(entries):
+	"""Which of these receipt entries are of sea freight buckets (tagged, or receiving a tagged harvest)."""
+	entries = [e for e in set(entries or ()) if e]
+	if not entries or not frappe.db.has_column("Stock Entry", "custom_sea_freight_order"):
+		return set()
+	out = set(
+		frappe.get_all(
+			"Stock Entry",
+			filters={"name": ["in", entries], "custom_sea_freight_order": ["is", "set"]},
+			pluck="name",
+		)
+	)
+	if frappe.db.has_column("Stock Entry", "custom_receiving_entry"):
+		out |= set(
+			frappe.get_all(
+				"Stock Entry",
+				filters={
+					"custom_receiving_entry": ["in", entries],
+					"docstatus": 1,
+					"custom_sea_freight_order": ["is", "set"],
+				},
+				pluck="custom_receiving_entry",
+			)
+		)
+	return out
+
+
 def _has(field):
 	return frappe.db.has_column("Sales Order", field)
 
