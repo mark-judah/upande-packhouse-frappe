@@ -23,7 +23,11 @@ Numbers
     Missing %        missing reports / buckets called from that farm's shelves (issued, issued
                      offline, loaded on a trolley or truck, plus the missing ones).
 
-Filters: from/to over the receipt date, region / farm (the cold room's farm), target minutes.
+Greenhouse  each receipt, shelving, call and missing report belongs to the greenhouse of the bucket's latest
+            harvest before it (within 30 days).
+
+Filters: from/to over the receipt date, region / farm (the cold room's farm), greenhouses (comma-separated:
+only buckets harvested there), target minutes.
 """
 
 from collections import defaultdict
@@ -40,6 +44,8 @@ WINDOW = timedelta(days=3)
 ROW_LIMIT = 50000
 CALLED = ("Issued to Sales Order", "Offline Issuing", "Transferred (Trolley/Truck)")
 COLD_STORE = " Receiving Cold Store"
+HARVEST_LOOKBACK = timedelta(days=30)
+CHUNK = 1000
 
 
 def _args(kw):
@@ -53,7 +59,42 @@ def _args(kw):
 		"region": g("region"),
 		"farm": g("farm"),
 		"target": max(cint(g("target_minutes")) or 120, 5),
+		"greenhouses": {x.strip() for x in g("greenhouses").split(",") if x.strip()},
 	}
+
+
+def _greenhouse_of(pairs):
+	"""{(BUCKET, at): greenhouse of the bucket's latest harvest at or before `at`, within HARVEST_LOOKBACK}."""
+	pairs = [(str(b).upper(), get_datetime(at)) for b, at in pairs if b and at]
+	if not pairs:
+		return {}
+	lo = min(at for _b, at in pairs) - HARVEST_LOOKBACK
+	hi = max(at for _b, at in pairs)
+	buckets = sorted({b for b, _at in pairs})
+	harvests = defaultdict(list)
+	for i in range(0, len(buckets), CHUNK):
+		for r in frappe.db.sql(
+			"""SELECT UPPER(se.custom_bucket_id) AS bucket, TIMESTAMP(se.posting_date, se.posting_time) AS at,
+			       se.custom_greenhouse AS greenhouse
+			FROM `tabStock Entry` se
+			WHERE se.docstatus = 1 AND se.stock_entry_type = 'Harvesting'
+			  AND se.custom_bucket_id IN %(b)s AND se.posting_date BETWEEN %(f)s AND %(t)s""",
+			{"b": tuple(buckets[i : i + CHUNK]), "f": lo.date(), "t": hi.date()},
+			as_dict=True,
+		):
+			harvests[r.bucket].append((r.at, r.greenhouse or ""))
+	for v in harvests.values():
+		v.sort()
+	out = {}
+	for b, at in pairs:
+		gh = ""
+		for h_at, h_gh in harvests.get(b, []):
+			if h_at > at:
+				break
+			if h_at >= at - HARVEST_LOOKBACK:
+				gh = h_gh
+		out[(b, at)] = gh
+	return out
 
 
 def _receipts(a, farms):
@@ -81,24 +122,46 @@ def _receipts(a, farms):
 			out[key]["stems"] += flt(r.stems)
 			continue
 		out[key] = {**r, "bucket": r.bucket, "stems": flt(r.stems)}
-	return list(out.values())
+	rows = list(out.values())
+	gh = _greenhouse_of([(r["bucket"], r["at"]) for r in rows])
+	for r in rows:
+		r["greenhouse"] = gh.get((r["bucket"].upper(), get_datetime(r["at"])), "")
+	if a["greenhouses"]:
+		rows = [r for r in rows if r["greenhouse"] in a["greenhouses"]]
+	return rows
 
 
 def _harvested(a, farms):
+	"""({farm: buckets harvested}, {greenhouse: (farm, buckets harvested)}) in the dates picked."""
+	by_gh = _harvested_by_greenhouse(a, farms)
+	by_farm = defaultdict(int)
+	for gh, (farm, n) in by_gh.items():
+		if not a["greenhouses"] or gh in a["greenhouses"]:
+			by_farm[farm] += n
+	return dict(by_farm), by_gh
+
+
+def _harvested_by_greenhouse(a, farms):
 	"""{farm: buckets harvested} in the dates picked: each bucket once a day, its farm the harvest's own (the
 	Stock Entry's farm), else the greenhouse's -- a greenhouse named past its farm ("Kapkolia Wetland GH Block 06")
 	still counts at Kapkolia, the farm the page and its filters know."""
 	rows = frappe.db.sql(
 		"""SELECT COALESCE(NULLIF(se.farm, ''), TRIM(SUBSTRING_INDEX(se.custom_greenhouse, ' GH', 1))) AS gh_farm,
+		          IFNULL(se.custom_greenhouse, '') AS greenhouse,
 		          COUNT(DISTINCT CONCAT(UPPER(se.custom_bucket_id), '|', se.posting_date)) AS n
 		FROM `tabStock Entry` se
 		WHERE se.docstatus = 1 AND se.stock_entry_type = 'Harvesting'
 		  AND se.posting_date BETWEEN %(f)s AND %(t)s AND IFNULL(se.custom_bucket_id, '') != ''
-		GROUP BY gh_farm""",
+		GROUP BY gh_farm, greenhouse""",
 		{"f": a["from_date"], "t": a["to_date"]},
 		as_dict=True,
 	)
-	return {r.gh_farm: cint(r.n) for r in rows if r.gh_farm and (farms is None or r.gh_farm in farms)}
+	out = {}
+	for r in rows:
+		if r.gh_farm and (farms is None or r.gh_farm in farms):
+			farm, n = out.get(r.greenhouse, (r.gh_farm, 0))
+			out[r.greenhouse] = (farm, n + cint(r.n))
+	return out
 
 
 def _shelvings(a, farms):
@@ -112,7 +175,8 @@ def _shelvings(a, farms):
 		},
 		as_dict=True,
 	)
-	return [r for r in rows if r.bucket_id and (farms is None or r.farm in farms)]
+	rows = [r for r in rows if r.bucket_id and (farms is None or r.farm in farms)]
+	return _in_greenhouses(a, rows, "bucket_id", "shelved_on")
 
 
 def _missing(a, farms):
@@ -125,18 +189,37 @@ def _missing(a, farms):
 		{"f": a["from_date"], "t": a["to_date"]},
 		as_dict=True,
 	)
-	return [r for r in rows if farms is None or r.farm in farms]
+	rows = [r for r in rows if farms is None or r.farm in farms]
+	return _in_greenhouses(a, rows, "bucket", "reported_at")
 
 
 def _called(a, farms):
 	rows = frappe.db.sql(
-		"""SELECT farm, COUNT(*) AS n FROM `tabShelving Log`
-		WHERE reason IN %(r)s AND DATE(removed_on) BETWEEN %(f)s AND %(t)s
-		GROUP BY farm""",
+		"""SELECT farm, bucket_id, removed_on FROM `tabShelving Log`
+		WHERE reason IN %(r)s AND DATE(removed_on) BETWEEN %(f)s AND %(t)s""",
 		{"r": CALLED, "f": a["from_date"], "t": a["to_date"]},
 		as_dict=True,
 	)
-	return {r.farm: cint(r.n) for r in rows if farms is None or r.farm in farms}
+	rows = [r for r in rows if farms is None or r.farm in farms]
+	rows = _in_greenhouses(a, rows, "bucket_id", "removed_on")
+	out = defaultdict(int)
+	for r in rows:
+		out[r.farm] += 1
+	return dict(out)
+
+
+def _in_greenhouses(a, rows, bucket_key, at_key):
+	"""The rows whose bucket was harvested in one of the greenhouses picked (all of them when none is)."""
+	if not a["greenhouses"]:
+		return rows
+	gh = _greenhouse_of([(r[bucket_key], r[at_key]) for r in rows])
+	return [
+		r
+		for r in rows
+		if r[bucket_key]
+		and r[at_key]
+		and gh.get((str(r[bucket_key]).upper(), get_datetime(r[at_key]))) in a["greenhouses"]
+	]
 
 
 def _match(receipts, shelvings):
@@ -207,7 +290,7 @@ def get_shelving_performance(**kw):
 	_match(receipts, shelvings)
 	missing = _missing(a, farms)
 	called = _called(a, farms)
-	harvested = _harvested(a, farms)
+	harvested, harvested_gh = _harvested(a, farms)
 
 	# every receipt of the dates picked with no shelving yet, however recent
 	waiting = [r for r in receipts if not r["shelving"]]
@@ -318,6 +401,28 @@ def get_shelving_performance(**kw):
 		key=lambda x: -x["received"],
 	)
 
+	# per greenhouse: buckets harvested there, received at the farm from the harvest, and shelved
+	from_harvest = defaultdict(list)
+	for r in receipts:
+		if r["source"] == "Receiving":
+			from_harvest[r["greenhouse"]].append(r)
+	greenhouses = []
+	for gh in sorted(set(harvested_gh) | set(from_harvest), key=lambda g: (not g, g)):
+		if a["greenhouses"] and gh not in a["greenhouses"]:
+			continue
+		rs = from_harvest.get(gh, [])
+		farm, n = harvested_gh.get(gh, (rs[0]["farm"] if rs else "", 0))
+		greenhouses.append(
+			{
+				"greenhouse": gh or "No greenhouse",
+				"farm": farm or "",
+				"harvested": n,
+				**_summary(rs, target),
+				"received_pct": _pct(len(rs), n),
+				"waiting": sum(1 for r in rs if id(r) in waiting_ids),
+			}
+		)
+
 	return {
 		"success": True,
 		"target_minutes": target,
@@ -333,6 +438,8 @@ def get_shelving_performance(**kw):
 			"shelvers": len([s for s in shelvers if s["user"]]),
 		},
 		"rooms": rooms,
+		"greenhouses": greenhouses,
+		"greenhouse_options": sorted(g for g in harvested_gh if g),
 		"shelvers": shelvers,
 		"trend": trend,
 		"waiting": [
