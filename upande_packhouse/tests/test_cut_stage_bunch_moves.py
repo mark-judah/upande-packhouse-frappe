@@ -64,3 +64,30 @@ class UnitTestMoves(UnitTestCase):
 
 	def test_no_team_keeps_the_sales_shelf_local(self):
 		self.assertFalse(da._moves({}, {"is_sales_shelf": 1, "shelf_farm": "Chepsito"}))
+
+
+class UnitTestVarietyDiscardAge(UnitTestCase):
+	def _rows(self):
+		return [
+			{"bucket_id": "T9", "item_code": "Tessa", "age_days": 9},
+			{"bucket_id": "O9", "item_code": "Other", "age_days": 9},
+			{"bucket_id": "O5", "item_code": "Other", "age_days": 5},
+		]
+
+	def test_a_varietys_own_age_keeps_older_buckets(self):
+		real, asked = sa.frappe.db.sql, []
+
+		def sql(query, *args, **kwargs):
+			if "hours_since_shelved" in str(query):
+				asked.append(args[0])
+				return self._rows()
+			return real(query, *args, **kwargs)
+
+		with (
+			patch.object(sa, "variety_discard_ages", return_value={"Tessa": 10.0, "Other": 6.0}),
+			patch.object(sa.frappe.db, "sql", side_effect=sql),
+			patch.object(sa, "_hold_orphan_picks"),
+		):
+			rows = sa._query_shelf_buckets(["Tessa", "Other"], ["Karen"], 6)
+		self.assertEqual([r["bucket_id"] for r in rows], ["T9", "O5"])
+		self.assertEqual(asked[0][-1], 10.0)
