@@ -4287,15 +4287,11 @@ def get_shortage_substitutes(sales_order_item: str, location: str):
 	held = allocated + _pending_stems(sales_order_item)
 	gap = flt(ln.stock_qty) - held - own_free
 	# a line of a mix can also take another variety in the same boxes, beside it, for as many stems as that
-	# variety has (whole bunches in every box) -- only while none of its boxes is on a pick list yet, so no
-	# packed box changes. Each variety takes the way that uses more of its stems: whole later boxes, or a
-	# share of every box.
+	# variety has (whole bunches in every box). A line already part on a pick list keeps what is placed: the
+	# other variety takes only what is still short. Each variety takes the way that uses more of its stems:
+	# whole later boxes, or a share of every box.
 	share_step = 0
-	if (
-		(cint(ln.custom_mixed_box) or cint(ln.custom_mixed_bunch))
-		and gap > 1e-9
-		and not sa._placed_stems(sales_order_item)
-	):
+	if (cint(ln.custom_mixed_box) or cint(ln.custom_mixed_bunch)) and gap > 1e-9:
 		# a variety of the same slot packs beside it stem for stem: no whole bunches a box needed
 		share_step = 1
 	share_room = (
