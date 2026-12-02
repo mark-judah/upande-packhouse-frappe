@@ -567,7 +567,7 @@
   // Every planning call carries the Orders filter (export, or Quality B) on the screens that show it.
   // sea freight is always planned by order (greenhouse, then confirm per greenhouse)
   const groupOf = () => (S.orderKind === "seafreight" ? "order" : S.group);
-  const pgCallRaw = (method, args, opts) => PH.call(method, { ...(args || {}), order_kind: S.orderKind && WEEK_MODES.includes(S.mode) ? S.orderKind : "" }, opts);
+  const pgCallRaw = (method, args, opts) => PH.call(method, { ...(args || {}), order_kind: S.orderKind && WEEK_MODES.includes(S.mode) ? S.orderKind : "", every_farm: PLAN_MODES.includes(S.mode) ? 1 : 0 }, opts);
   // Sea freight lines come with their greenhouses (and the default one): kept per line for the picker beside the team
   const sfKeep = (x) => {
     if (Array.isArray(x)) return x.forEach(sfKeep);
@@ -617,6 +617,8 @@
   const shiftDay = (v, k) => { const d = parseYmd(v); d.setDate(d.getDate() + k); return ymd(d); };
   const procDay = (v) => shiftDay(v, -1);
   const WEEK_MODES = ["unconfirmed", "checks", "nonmoving", "summary", "confirmed"];
+  // the Plan tab plans every location's orders: the sales farm comes in once a line is confirmed
+  const PLAN_MODES = ["unconfirmed", "checks", "nonmoving"];
   const parseYmd = (v) => { const [y, m, d] = String(v).split("-").map(Number); return new Date(y, m - 1, d); };
   const realDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v || "") && +String(v).slice(0, 4) >= 1900;
   // the week opens on the default delivery date's week (tomorrow's), not on next week
@@ -705,8 +707,7 @@
     $("pg-group").hidden = S.orderKind === "seafreight";
     paintWeek();
     paintDate();
-    // every sales farm's orders are planned on its own plan (a Karen order on Karen's): the farm is chosen
-    $("pg-farm").closest("label").hidden = S.mode === "people";
+    $("pg-farm").closest("label").hidden = S.mode === "people" || PLAN_MODES.includes(S.mode);
     PH.$$("#pg-modes button").forEach((x) => x.classList.toggle("is-on", x.dataset.value === (tabOf[S.mode] || S.mode)));
   }
   // the plan's two panes fill the window below the header, so only they scroll
@@ -1067,7 +1068,7 @@
       const left = o.lines.filter((x) => openLine(x) && kindOk(x) && cropOk(x));
       return '<button type="button" class="apx-pool' + (on ? " is-on" : "") + '" data-order="' + PH.esc(o.sales_order) + '">' +
         '<span class="apx-pool__top"><b>' + PH.esc(o.customer || o.sales_order) + '</b><span class="pg-chip pg-chip--tint">' + PH.fmt.date(o.delivery_date, true) + "</span></span>" +
-        '<span class="apx-pool__sub">' + PH.esc(o.order_name || o.sales_order) + "</span>" +
+        '<span class="apx-pool__sub">' + PH.esc(o.order_name || o.sales_order) + (o.location ? " · " + PH.esc(o.location) : "") + "</span>" +
         '<span class="apx-pool__sub">' + left.length + " of " + o.lines.length + " lines to confirm · " + n(o.boxes) + " boxes</span></button>";
     }).join(""));
   }

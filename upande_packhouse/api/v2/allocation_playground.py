@@ -130,9 +130,29 @@ def _default_farm():
 	return rows[0].farm if rows else hub
 
 
-def _growing_farms(farm):
-	"""The farms whose greenhouses supply this stock farm: every farm in the same Production Settings
-	location (Kapkolia's location holds Chepsito, Simotwo, Torongo, Kaptumbo and Kapkolia itself)."""
+def _every_farm():
+	"""The Plan tab plans every location's orders against every farm's stock, sent by the page as `every_farm`:
+	the sales farm comes in once a line is confirmed (its team's)."""
+	return bool(cint((frappe.form_dict or {}).get("every_farm")))
+
+
+def _all_farms():
+	"""Every farm of every Production Settings location, and every sales farm."""
+	farms = {f for fs in stock._config().get("farms_by_location", {}).values() for f in fs}
+	return sorted(farms | {r.farm for r in _farms()})
+
+
+def _location_of(farm):
+	"""The Production Settings location a farm is in."""
+	for loc, farms in stock._config().get("farms_by_location", {}).items():
+		if farm in farms:
+			return loc
+	return ""
+
+
+def _location_farms(farm):
+	"""Every farm in the same Production Settings location as this farm (Kapkolia's location holds Chepsito,
+	Simotwo, Torongo, Kaptumbo and Kapkolia itself)."""
 	if not farm:
 		return None
 	for farms in stock._config().get("farms_by_location", {}).values():
@@ -141,9 +161,21 @@ def _growing_farms(farm):
 	return [farm]
 
 
+def _growing_farms(farm):
+	"""The farms whose greenhouses supply this stock farm: its location's, or every farm on the Plan tab."""
+	if _every_farm():
+		return _all_farms()
+	return _location_farms(farm)
+
+
 def _stock_farms(sales_farm):
 	"""Every farm whose stock can be confirmed for this sales farm's orders: all the farms in its location."""
 	return _growing_farms(sales_farm) or ([sales_farm] if sales_farm else [])
+
+
+def _own_farms(sales_farm):
+	"""The farms in this sales farm's own location, whatever the page plans."""
+	return _location_farms(sales_farm) or ([sales_farm] if sales_farm else [])
 
 
 def amber_from_days():
@@ -438,7 +470,10 @@ def _lines(day, to=None):
 
 def _lines_for(day, farm, to=None):
 	"""The day's lines this sales farm plans: orders of a farm in its location, and, for the default sales
-	farm, orders whose farm is in no sales farm's location (or not set). Each order is planned by one farm only."""
+	farm, orders whose farm is in no sales farm's location (or not set). Each order is planned by one farm only.
+	On the Plan tab (_every_farm) every location's lines."""
+	if _every_farm():
+		return _lines(day, to)
 	mine = set(_stock_farms(farm))
 	if farm == _default_farm():
 		covered = {f for r in _farms() for f in _stock_farms(r.farm)}
@@ -498,9 +533,10 @@ SUPPLY = {
 def _confirmed_here(day, farm):
 	"""{(variety, length): {"lines": n, "stems": stems}} confirmed against each variety and length (the stock it is
 	drawn from, which for a longer-than-ordered confirmation is not the length the customer ordered)."""
-	name = _plan_name(day, farm)
+	names = {_plan_name(day, f) for f in ({r.farm for r in _farms()} if _every_farm() else {farm})}
+	names.discard(None)
 	out = {}
-	for c in plans.live_confirmations(plan=name) if name else []:
+	for c in [c for name in sorted(names) for c in plans.live_confirmations(plan=name)]:
 		d = out.setdefault(
 			(c.variety, c.length or ""), {"lines": set(), "stems": 0.0, "real": 0.0, "expected": 0.0}
 		)
@@ -1058,6 +1094,7 @@ def _orders_view(lines, days, farm, crop_of):
 				"order_name": names.get(ln.parent) or "",
 				"customer": ln.customer_name or ln.customer,
 				"delivery_date": str(ln.delivery_date),
+				"location": _location_of(ln.so_farm) or ln.so_farm or "",
 				"lines": [],
 			},
 		)
@@ -2405,7 +2442,7 @@ def confirm_lines(
 		# the line is processed at its team's sales farm: confirmed there, on that sales farm's plan -- one order
 		# can have its lines (or its mixes) packed by teams of different sales farms
 		sales_farm = home.get(line_team) or farm
-		own = _stock_farms(sales_farm)
+		own = _own_farms(sales_farm)
 		stock_farm = next(
 			(f for f in (item.get("stock_farm"), plans.farm_for_line(soi)) if f and f in own), sales_farm
 		)
@@ -2721,7 +2758,7 @@ def set_processing_farm(sales_order):
 		if not farm:
 			continue
 		farms.add(farm)
-		own = set(_stock_farms(farm))
+		own = set(_own_farms(farm))
 		for c in confs:
 			# a stock farm of the team's sales farm is kept: only a farm of another sales farm moves
 			stock_farm = c.farm if c.farm in own else farm
