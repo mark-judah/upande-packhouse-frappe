@@ -446,23 +446,33 @@ def _lines_for(day, farm, to=None):
 	return [ln for ln in _lines(day, to) if ln.so_farm in mine]
 
 
-def _planned_week(days, farm):
+def _planned_week(days, farm, every_plan=False):
 	"""_planned_by_line for every delivery day of the week (a line belongs to one day's plan)."""
 	out = {}
 	for d in days:
-		out.update(_planned_by_line(d, farm))
+		out.update(_planned_by_line(d, farm, every_plan))
 	return out
 
 
-def _planned_by_line(day, farm):
-	"""{soi: {"real": stems still held, "expected": stems planned from the harvest}}"""
+def _planned_by_line(day, farm, every_plan=False):
+	"""{soi: {"real": stems still held, "expected": stems planned from the harvest}} on this sales farm's plan.
+	`every_plan`: on every sales farm's plan of the day -- a line confirmed for a team of another sales farm is on
+	that farm's plan, and is confirmed all the same ("away": its stems there, drawn from that farm's stock)."""
 	out = {}
-	for c in plans.live_confirmations(plan=_plan_name(day, farm)) if _plan_name(day, farm) else []:
+	here = _plan_name(day, farm)
+	names = {here}
+	if every_plan:
+		names |= {_plan_name(day, r.farm) for r in _farms()}
+	names.discard(None)
+	for c in [c for name in sorted(names) for c in plans.live_confirmations(plan=name)]:
 		d = out.setdefault(
-			c.sales_order_item, {"real": 0.0, "expected": 0.0, "status": [], "length": "", "farm": ""}
+			c.sales_order_item,
+			{"real": 0.0, "expected": 0.0, "away": 0.0, "status": [], "length": "", "farm": ""},
 		)
 		left = max(0.0, flt(c.stems) - flt(c.fulfilled_stems))
 		d["real" if c.source == "Real" else "expected"] += left
+		if c.plan != here:
+			d["away"] += left
 		d["status"].append(c.status)
 		d["length"] = c.length or d["length"]
 		d["farm"] = c.farm or d["farm"]
@@ -622,7 +632,7 @@ def _build_pools(day, farm, overrides=None, only_variety=None):
 	lines = _lines_for(day, farm)
 	if only_variety:
 		lines = [ln for ln in lines if ln.item_code == only_variety]
-	planned = overrides if overrides is not None else _planned_by_line(day, farm)
+	planned = overrides if overrides is not None else _planned_by_line(day, farm, every_plan=True)
 	_prefetch_forecasts(sorted({ln.item_code for ln in lines}), day, farm)
 	supply = _stock_by_pool(farm, {ln.item_code for ln in lines}, day)
 	rolling = _rolling_by_pool(day, farm, {ln.item_code for ln in lines})
@@ -654,7 +664,10 @@ def _build_pools(day, farm, overrides=None, only_variety=None):
 		p["allocated"] += min(allocated, ordered)
 		p["held"] += pl["real"]
 		p["expected_plan"] += pl["expected"]
-		counted_at[(ln.item_code, pl.get("length") or key[1])] += pl["real"] + pl["expected"]
+		# stems confirmed on another sales farm's plan come from that farm's stock, not this one's
+		counted_at[(ln.item_code, pl.get("length") or key[1])] += (
+			pl["real"] + pl["expected"] - pl.get("away", 0.0)
+		)
 		if ordered > 0 and allocated + pl["real"] + pl["expected"] >= ordered - 0.0001:
 			p["lines_done"] += 1
 		# planned: anything allocated or confirmed for it, even short of what was ordered
@@ -723,7 +736,7 @@ def _week_pools(days, farm, only_variety):
 	if not lines:
 		return []
 	varieties = {ln.item_code for ln in lines}
-	planned = _planned_week(days, farm)
+	planned = _planned_week(days, farm, True)
 	here = {}
 	for d in days:
 		for k, v in _confirmed_here(d, farm).items():
@@ -755,7 +768,7 @@ def _week_pools(days, farm, only_variety):
 		q["held"] += pl["real"]
 		q["expected_plan"] += pl["expected"]
 		counted_at[str(ln.delivery_date)][(ln.item_code, pl.get("length") or key[1])] += (
-			pl["real"] + pl["expected"]
+			pl["real"] + pl["expected"] - pl.get("away", 0.0)
 		)
 		if ordered > 0 and allocated + pl["real"] + pl["expected"] >= ordered - 0.0001:
 			q["lines_done"] += 1
@@ -1021,7 +1034,7 @@ def _orders_view(lines, days, farm, crop_of):
 	from upande_packhouse.api.v2.allocation_checks import per_box
 	from upande_packhouse.box_groups import box_keys
 
-	planned = _planned_week(days, farm) if len(days) > 1 else _planned_by_line(days[0], farm)
+	planned = _planned_week(days, farm, True) if len(days) > 1 else _planned_by_line(days[0], farm, True)
 	keys = box_keys(lines)
 	teams = plans.teams_for_lines([ln.name for ln in lines])
 	groups = dict(
@@ -1093,7 +1106,7 @@ def _mixes(lines, days, farm):
 	from upande_packhouse.api.v2.allocation_checks import per_box
 	from upande_packhouse.box_groups import box_keys
 
-	planned = _planned_week(days, farm) if len(days) > 1 else _planned_by_line(days[0], farm)
+	planned = _planned_week(days, farm, True) if len(days) > 1 else _planned_by_line(days[0], farm, True)
 	keys = box_keys(lines)
 	names = dict(
 		frappe.db.sql(
