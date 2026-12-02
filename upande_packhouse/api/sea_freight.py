@@ -239,6 +239,7 @@ def _bucket_receipt(bucket_id):
 	)
 	return frappe._dict(
 		entry=r.name,
+		creation=r.creation,
 		farm=r.farm,
 		sales_order=so,
 		so_item=so_item,
@@ -359,6 +360,292 @@ def arrive(bucket_id: str, farm: str | None = None):
 		},
 	)
 	return {"bucket": bucket_id, "sales_order": rc.sales_order, "moved": bool(posted), "arrived": True}
+
+
+# ── grading and dipping at the packhouse (steps 7 and 8) ─────────────────────────────────────────────
+
+
+def _code(raw):
+	"""A bucket or bunch id from a scan: a bare id, {"bunch_id"|"bucket_id"|"id": …} or {"<id>": "bucket"}."""
+	t = (raw or "").strip()
+	if not t.startswith("{"):
+		return t
+	try:
+		p = frappe.parse_json(t)
+	except Exception:
+		return t
+	for k in ("bunch_id", "bucket_id", "id"):
+		if isinstance(p.get(k), str) and p[k].strip():
+			return p[k].strip()
+	for k, v in p.items():
+		if v in ("bucket", "bunch"):
+			return k
+	return ""
+
+
+def _graded(bucket_id, rc):
+	"""The bunches graded from the bucket since its receipt, for its sea freight line."""
+	rows = frappe.db.sql(
+		"""SELECT se.name, se.custom_bunch_id AS bunch, SUM(sed.transfer_qty) AS stems
+		FROM `tabStock Entry` se JOIN `tabStock Entry Detail` sed ON sed.parent = se.name
+		WHERE se.custom_bucket_id = %(b)s AND se.stock_entry_type = 'Grading' AND se.docstatus = 1
+		  AND se.custom_sea_freight_item = %(i)s AND se.creation >= %(since)s
+		GROUP BY se.name, se.custom_bunch_id ORDER BY se.creation""",
+		{"b": bucket_id, "i": rc.so_item, "since": rc.creation},
+		as_dict=True,
+	)
+	dipped = set(
+		frappe.get_all(
+			"Sea Freight Dip", filters={"bunch_id": ["in", [r.bunch for r in rows] or [""]]}, pluck="bunch_id"
+		)
+	)
+	return [
+		{"bunch": r.bunch, "stems": int(r.stems or 0), "entry": r.name, "dipped": r.bunch in dipped}
+		for r in rows
+	]
+
+
+def _at_packhouse(bucket_id):
+	"""The sea freight bucket as the packhouse grades it: its receipt, line, the store its stems are in now and
+	what is graded from it. Throws when it is not in at the packhouse yet."""
+	bucket_id = _code(bucket_id)
+	rc = _bucket_receipt(bucket_id)
+	if not rc:
+		if sea_freight_order_of(bucket_id):
+			frappe.throw(_("Bucket {0} is not received yet.").format(bucket_id))
+		frappe.throw(_("Bucket {0} is not on a sea freight order.").format(bucket_id))
+	hub = _hubs([rc.sales_order]).get(rc.sales_order) or rc.farm
+	store = {i.item_code: i.warehouse for i in rc.lines}
+	if hub and (rc.farm or "").lower() != hub.lower():
+		t = _open_transfer(bucket_id, rc.entry)
+		if not t or t.status != "Arrived":
+			frappe.throw(_("Bucket {0} has not arrived at {1} yet.").format(bucket_id, hub))
+		entries = [
+			e.strip()
+			for e in (frappe.db.get_value("Sea Freight Transfer", t.name, "arrival_entries") or "").split(",")
+			if e.strip()
+		]
+		for r in frappe.get_all(
+			"Stock Entry Detail",
+			filters={"parent": ["in", entries or [""]]},
+			fields=["item_code", "t_warehouse"],
+		):
+			store[r.item_code] = r.t_warehouse
+	fields = ["name", "customer", "customer_name", "custom_sea_freight_received"]
+	if frappe.db.has_column("Sales Order", "custom_order_name"):
+		fields.append("custom_order_name")
+	so = frappe.db.get_value("Sales Order", rc.sales_order, fields, as_dict=True)
+	line = (
+		frappe.db.get_value("Sales Order Item", rc.so_item, ["item_code", "custom_length"], as_dict=True)
+		or frappe._dict()
+	)
+	return frappe._dict(
+		bucket=bucket_id,
+		rc=rc,
+		hub=hub,
+		store=store,
+		so=so,
+		line=line,
+		stems=int(sum(i.qty for i in rc.lines)),
+		graded=_graded(bucket_id, rc),
+	)
+
+
+def _bucket_view(b):
+	return {
+		"bucket": b.bucket,
+		"salesOrder": b.so.name,
+		"orderName": b.so.get("custom_order_name") or "",
+		"customer": b.so.customer_name or b.so.customer,
+		"soItem": b.rc.so_item,
+		"variety": b.line.item_code or "",
+		"stemLength": b.line.custom_length or "",
+		"stems": b.stems,
+		"gradedStems": sum(g["stems"] for g in b.graded),
+		"bunches": [{k: g[k] for k in ("bunch", "stems", "dipped")} for g in b.graded],
+		"issued": bool(b.so.custom_sea_freight_received),
+	}
+
+
+@frappe.whitelist(methods=["GET"])
+def grading_bucket(bucket_id: str):
+	"""Step 7: the sea freight bucket a grader scans: its order line, variety, length, stems and bunches graded."""
+	return _bucket_view(_at_packhouse(bucket_id))
+
+
+@frappe.whitelist(methods=["POST"])
+def grade_bunch(bucket_id: str, bunch_id: str, graded_by: str | None = None):
+	"""Step 7: one bunch graded at the packhouse from an issued sea freight bucket, at the order line's length.
+	Posts the Grading entry packing reads, tagged with the order and line."""
+	from upande_packhouse import stock_movement as sm
+
+	bunch_id = _code(bunch_id)
+	frappe.db.sql("SELECT name FROM `tabBucket QR Code` WHERE name = %s FOR UPDATE", _code(bucket_id))
+	b = _at_packhouse(bucket_id)
+	if not b.so.custom_sea_freight_received:
+		frappe.throw(
+			_("{0} is not issued to grading yet.").format(b.so.get("custom_order_name") or b.so.name)
+		)
+	if not bunch_id or not frappe.db.exists("Bunch QR Code", bunch_id):
+		frappe.throw(_("{0} is not a bunch tag.").format(bunch_id or _("That")))
+	if frappe.db.exists("Stock Entry", {"custom_bunch_id": bunch_id, "docstatus": 1}):
+		frappe.throw(_("Bunch {0} is already graded.").format(bunch_id))
+	tag = frappe.db.get_value("Bunch QR Code", bunch_id, ["item_code", "bunch_size"], as_dict=True)
+	variety = b.line.item_code
+	if tag.item_code and tag.item_code != variety:
+		frappe.throw(_("Bunch {0} is {1}; this bucket is {2}.").format(bunch_id, tag.item_code, variety))
+	size = tag.bunch_size or "Bunch (10)"
+	digits = "".join(c for c in str(size) if c.isdigit())
+	per_bunch = int(digits) if digits else 0
+	if not per_bunch:
+		frappe.throw(_("Bunch {0} has no bunch size.").format(bunch_id))
+	graded = sum(g["stems"] for g in b.graded)
+	if graded + per_bunch > b.stems:
+		frappe.throw(
+			_("Bucket {0} holds {1} stems; {2} are graded already.").format(b.bucket, b.stems, graded)
+		)
+	length = b.line.custom_length or b.rc.lines[0].stem_length
+	warehouse = b.store.get(variety) or next(iter(b.store.values()), None)
+	if not warehouse:
+		frappe.throw(_("No cold store found for bucket {0}.").format(b.bucket))
+	company = frappe.db.get_value("Warehouse", warehouse, "company")
+	cost_center = frappe.db.get_value("Warehouse", warehouse, "custom_cost_center") or sm.default_cost_center(
+		company
+	)
+	grader = graded_by or frappe.db.get_value("Employee", {"user_id": frappe.session.user}, "name")
+	harvest = (
+		frappe.db.get_value(
+			"Stock Entry",
+			{"custom_receiving_entry": b.rc.entry, "docstatus": 1},
+			["custom_greenhouse", "custom_harvester", "custom_cut_stage", "posting_date"],
+			as_dict=True,
+		)
+		or frappe._dict()
+	)
+	se = frappe.new_doc("Stock Entry")
+	se.update(
+		{
+			"stock_entry_type": "Grading",
+			"company": company,
+			"farm": b.hub,
+			"custom_business_unit": "Roses",
+			"custom_scanned_grading": 1,
+			"custom_graded_by": grader,
+			"custom_stem_length": length,
+			"custom_bunched_by": size,
+			"custom_bunch_id": bunch_id,
+			"custom_bucket_id": b.bucket,
+			"custom_greenhouse": harvest.custom_greenhouse,
+			"custom_harvester": harvest.custom_harvester,
+			"custom_cut_stage": harvest.custom_cut_stage,
+			"custom_harvest_date": harvest.posting_date,
+			"custom_grading_date": frappe.utils.nowdate(),
+			"custom_sea_freight_order": b.so.name,
+			"custom_sea_freight_item": b.rc.so_item,
+			"from_warehouse": warehouse,
+			"to_warehouse": warehouse,
+			"cost_center": cost_center,
+		}
+	)
+	se.append(
+		"items",
+		{
+			"s_warehouse": warehouse,
+			"t_warehouse": warehouse,
+			"item_code": variety,
+			"qty": 1,
+			"uom": size,
+			"conversion_factor": per_bunch,
+			"custom_stem_length": length,
+			"cost_center": cost_center,
+			"allow_zero_valuation_rate": 1,
+		},
+	)
+	se.insert(ignore_permissions=True)
+	se.submit()
+	if length:
+		frappe.db.set_value("Bunch QR Code", bunch_id, "stem_length", length, update_modified=False)
+	return _bucket_view(_at_packhouse(b.bucket))
+
+
+def _dip_target(code):
+	"""(bucket, the bunches a dip scan of `code` covers): a bunch tag covers itself, a bucket every bunch graded
+	from it."""
+	code = _code(code)
+	entry = frappe.db.get_value(
+		"Stock Entry",
+		{"custom_bunch_id": code, "docstatus": 1, "stock_entry_type": "Grading"},
+		["custom_bucket_id", "custom_sea_freight_order"],
+		as_dict=True,
+	)
+	if entry:
+		if not entry.custom_sea_freight_order:
+			frappe.throw(_("Bunch {0} is not sea freight.").format(code))
+		b = _at_packhouse(entry.custom_bucket_id)
+		return b, [g for g in b.graded if g["bunch"] == code]
+	if frappe.db.exists("Bunch QR Code", code):
+		frappe.throw(_("Bunch {0} is not graded yet.").format(code))
+	b = _at_packhouse(code)
+	if not b.graded:
+		frappe.throw(_("No bunches graded from bucket {0} yet.").format(code))
+	return b, b.graded
+
+
+@frappe.whitelist(methods=["GET"])
+def dip_lookup(code: str):
+	"""Step 8: what a scanned bunch or bucket is for: its order line, variety and length, and the bunches it covers."""
+	b, bunches = _dip_target(code)
+	view = _bucket_view(b)
+	view["covers"] = [{k: g[k] for k in ("bunch", "stems", "dipped")} for g in bunches]
+	return view
+
+
+@frappe.whitelist(methods=["POST"])
+def dip(code: str, sales_order_item: str | None = None, variety: str | None = None):
+	"""Step 8: the scanned bunch (or every bunch of the scanned bucket) dipped, its line and variety confirmed."""
+	b, bunches = _dip_target(code)
+	if sales_order_item and sales_order_item != b.rc.so_item:
+		frappe.throw(_("{0} is for another order line.").format(_code(code)))
+	if variety and variety != b.line.item_code:
+		frappe.throw(_("{0} is {1}, not {2}.").format(_code(code), b.line.item_code, variety))
+	now, done = now_datetime(), []
+	for g in bunches:
+		if g["dipped"]:
+			continue
+		frappe.get_doc(
+			{
+				"doctype": "Sea Freight Dip",
+				"bunch_id": g["bunch"],
+				"bucket_id": b.bucket,
+				"sales_order": b.so.name,
+				"sales_order_item": b.rc.so_item,
+				"variety": b.line.item_code,
+				"stem_length": b.line.custom_length,
+				"grading_entry": g["entry"],
+				"dipped_at": now,
+				"dipped_by": frappe.session.user,
+			}
+		).insert(ignore_permissions=True)
+		done.append(g["bunch"])
+	if not done:
+		frappe.throw(_("{0} is already dipped.").format(_code(code)))
+	return {"dipped": done, **_bucket_view(_at_packhouse(b.bucket))}
+
+
+def not_dipped(bunch_id):
+	"""Why a sea freight bunch may not be packed yet: it is not dipped. None for any other bunch."""
+	if not bunch_id or not frappe.db.has_column("Stock Entry", "custom_sea_freight_order"):
+		return None
+	so = frappe.db.get_value(
+		"Stock Entry",
+		{"custom_bunch_id": bunch_id, "docstatus": 1, "stock_entry_type": "Grading"},
+		"custom_sea_freight_order",
+	)
+	if not so or not frappe.db.table_exists("Sea Freight Dip"):
+		return None
+	if frappe.db.exists("Sea Freight Dip", {"bunch_id": bunch_id}):
+		return None
+	return _("Bunch {0} is sea freight and not dipped yet.").format(bunch_id)
 
 
 @frappe.whitelist(methods=["GET"])

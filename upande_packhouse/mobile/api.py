@@ -3751,6 +3751,11 @@ def fetchStockEntryByBunch():
 			if action == "packing":
 				if stock_entry.custom_scanned_packing:
 					frappe.throw(_("This bunch has already been packed"))
+				from upande_packhouse.api.sea_freight import not_dipped
+
+				undipped = not_dipped(bunch_id)
+				if undipped:
+					frappe.throw(undipped)
 
 			# Get item details from Stock Entry Detail child table
 			items = frappe.get_all(
