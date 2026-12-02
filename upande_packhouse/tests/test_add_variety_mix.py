@@ -54,7 +54,7 @@ class UnitTestAddVarietyMix(UnitTestCase):
 		out, share, hold, substitute, split, mix = self._add(_sub(False))
 		# 380 held + 7 free stay Furiosa; Madam Red takes the exact 13, not a whole bunch
 		share.assert_called_once_with("SOI", "Madam Red", 13, message=out["summary"])
-		hold.assert_called_once_with("Kapkolia", "SO-T", ["SOI", "NEW"])
+		hold.assert_called_once_with("Kapkolia", "SO-T", ["SOI", "NEW"], 0)
 		self.assertEqual(
 			out["summary"],
 			"Added Madam Red 13 stems to Furiosa, which required 400: Furiosa fills 387, Madam Red fills the remaining 13.",
@@ -67,7 +67,7 @@ class UnitTestAddVarietyMix(UnitTestCase):
 		# Furiosa 40 of 3,690, Madam Red 1,750 free: Madam Red adds all 1,750, 1,900 stay short on Furiosa
 		out, share, hold, *_ = self._add(_sub(False, needed=3690, held=0, own_free=40, free=1750))
 		share.assert_called_once_with("SOI", "Madam Red", 1750, message=out["summary"])
-		hold.assert_called_once_with("Kapkolia", "SO-T", ["SOI", "NEW"])
+		hold.assert_called_once_with("Kapkolia", "SO-T", ["SOI", "NEW"], 0)
 		self.assertIn("1900 stems are still short", out["summary"])
 
 	def test_nothing_of_its_own_the_variety_takes_the_whole_line(self):
@@ -76,7 +76,7 @@ class UnitTestAddVarietyMix(UnitTestCase):
 		)
 		substitute.assert_called_once_with("SO-T", "SOI", "Madam Red")
 		share.assert_not_called()
-		hold.assert_called_once_with("Kapkolia", "SO-T", ["SOI"])
+		hold.assert_called_once_with("Kapkolia", "SO-T", ["SOI"], 0)
 		self.assertEqual(out["kept"], 0)
 
 	def test_a_variety_with_nothing_free_is_refused(self):

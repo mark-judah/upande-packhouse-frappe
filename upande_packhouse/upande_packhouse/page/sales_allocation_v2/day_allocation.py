@@ -2617,6 +2617,7 @@ def apply_downgrades(
 	delivery_end: str | None = None,
 	picks: str | list | None = None,
 	selected_farms: str | list | None = None,
+	bypass_cut_stage: int | str | None = None,
 ):
 	"""Add the downgrades the planner chose ([{sales_order_item, bucket_id, length, qty}]) to their orders'
 	allocations waiting release, as longer stems with their reason. Only the stems a line still needs are
@@ -2705,7 +2706,12 @@ def apply_downgrades(
 	# Allocate all left out every mixed box it could not fill whole: the downgrade fills the short line, and
 	# the box's other lines are planned now on top of it, or the box stays empty
 	more, _n = _allocate_more(
-		location, delivery_start, delivery_end, {so for so, rows in by_order.items() if rows}, farms
+		location,
+		delivery_start,
+		delivery_end,
+		{so for so, rows in by_order.items() if rows},
+		farms,
+		cint(bypass_cut_stage),
 	)
 	frappe.db.commit()  # nosemgrep
 	p = _proposal(location, delivery_start, delivery_end)
@@ -4491,7 +4497,9 @@ def _add_stems(sales_order_item, ln, allocated, own_free):
 
 @frappe.whitelist(methods=["POST"])
 @guard(roles=ALLOCATORS)
-def add_variety(sales_order_item: str, location: str, variety: str):
+def add_variety(
+	sales_order_item: str, location: str, variety: str, bypass_cut_stage: int | str | None = None
+):
 	"""Fill what a short line cannot fill itself with another variety. A straight line: the variety takes the
 	line's remaining boxes as a line of its own. A line in a mix: the variety takes what the line's own variety
 	cannot fill, beside it in the same boxes and bunches, stem for stem; the mix is never split."""
@@ -4501,7 +4509,7 @@ def add_variety(sales_order_item: str, location: str, variety: str):
 		frappe.throw(_("{0} is not a substitute for {1} here.").format(variety, sub["variety"]))
 	# a mix is never split: the variety takes the line's remainder beside it in the same boxes
 	if not sub["splittable"]:
-		return _add_remainder(sales_order_item, location, variety, sub, opt)
+		return _add_remainder(sales_order_item, location, variety, sub, opt, cint(bypass_cut_stage))
 	if sub["add_stems"] <= 1e-9:
 		frappe.throw(_("{0} can fill this line itself.").format(sub["variety"]))
 	# only what the variety has on the shelves, in whole boxes: the rest stays on the line's own variety
@@ -4515,7 +4523,7 @@ def add_variety(sales_order_item: str, location: str, variety: str):
 	return split_substitute(sales_order_item, location, [{"variety": variety, "stems": give}])
 
 
-def _add_remainder(sales_order_item, location, variety, sub, opt):
+def _add_remainder(sales_order_item, location, variety, sub, opt, bypass=0):
 	"""A line of a mix: its own variety keeps all it holds and has free, `variety` (the same slot's) takes the rest
 	-- as much of it as `variety` has free -- as a line of the same mix and boxes, packed in the same bunches stem
 	for stem (A + B = the line's stems), and both are held at once. What neither has stays short on the line."""
@@ -4546,7 +4554,7 @@ def _add_remainder(sales_order_item, location, variety, sub, opt):
 		if not res.get("success"):
 			frappe.throw(res.get("message") or _("Could not substitute."))
 		line = res.get("sales_order_item") or sales_order_item
-		proposed = _hold_lines(location, so, [line])
+		proposed = _hold_lines(location, so, [line], bypass)
 		frappe.db.commit()  # nosemgrep
 		return {
 			"kept": 0,
@@ -4559,7 +4567,7 @@ def _add_remainder(sales_order_item, location, variety, sub, opt):
 	try:
 		out = _share_split(sales_order_item, variety, give, message=summary)
 		new = out["parts"][0]["sales_order_item"]
-		out["proposed"] = _hold_lines(location, so, [sales_order_item, new])
+		out["proposed"] = _hold_lines(location, so, [sales_order_item, new], bypass)
 	except Exception:
 		frappe.db.rollback()
 		raise
@@ -4575,14 +4583,14 @@ def _num(v):
 	return int(v) if abs(v - round(v)) < 1e-9 else round(v, 2)
 
 
-def _hold_lines(location, sales_order, sois):
+def _hold_lines(location, sales_order, sois, bypass=0):
 	"""Hold what these lines still need from the shelves, oldest buckets first, stems not rounded to bunches
 	(Allocate all proposal). Returns the stems held."""
 	want = set(sois)
 	items = [
 		i
 		for i in sa.get_sales_order_items_with_buckets(
-			sales_order, location, bypass_cut_stage=1 if sa.bypass_cut_stage_default() else 0
+			sales_order, location, bypass_cut_stage=1 if bypass or sa.bypass_cut_stage_default() else 0
 		)
 		or []
 		if i["sales_order_item"] in want

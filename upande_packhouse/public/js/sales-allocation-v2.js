@@ -2874,6 +2874,7 @@ frappe.pages["sales-allocation-v2"]._show_substitute_dialog = function (so_item)
 							sales_order_item: so_item,
 							location: P.selected_location,
 							variety: o.variety,
+							bypass_cut_stage: P.bypass_cut_stage ? 1 : 0,
 						},
 						freeze: true,
 						callback: (r) => {
@@ -5458,6 +5459,8 @@ frappe.pages["sales-allocation-v2"]._steps_after_allocate = function (scope, nor
 					...(scope && scope.day
 						? { delivery_start: scope.day, delivery_end: scope.day }
 						: {}),
+					// a run bypassing the cut stage keeps bypassing it through every step
+					bypass_cut_stage: P.bypass_cut_stage ? 1 : 0,
 					...(args || {}),
 				},
 				callback: (r) => {
@@ -7199,6 +7202,7 @@ frappe.pages["sales-allocation-v2"]._add_variety = function (d, line, s, o) {
 			sales_order_item: line.sales_order_item,
 			location: P.selected_location,
 			variety: o.variety,
+			bypass_cut_stage: P.bypass_cut_stage ? 1 : 0,
 		},
 		freeze: true,
 		callback: (r) => {

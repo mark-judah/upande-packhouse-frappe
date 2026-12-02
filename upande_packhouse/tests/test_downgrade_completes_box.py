@@ -124,12 +124,33 @@ class UnitTestDowngradeCompletesBox(UnitTestCase):
 						"reason": "Amber",
 					}
 				],
+				bypass_cut_stage=1,
 			)
 		add.assert_called_once()
 		# the step offered the bucket whatever its cut stage: apply reads it the same way
 		self.assertEqual(view_of.call_args.kwargs.get("bypass_cut_stage"), 1)
 		more.assert_called_once()
 		self.assertEqual(more.call_args.args[3], {"SO-T"})
+		# the run's bypass goes on to the boxes planned again on top
+		self.assertEqual(more.call_args.args[5], 1)
 		self.assertEqual(out["downgraded"], 50)
 		self.assertEqual(out["completed"], 150)
 		self.assertEqual(out["stems"], 200)
+
+
+class UnitTestBypassHoldsThroughTheSteps(UnitTestCase):
+	def test_hold_lines_keeps_the_runs_bypass(self):
+		with (
+			patch.object(da.sa, "bypass_cut_stage_default", return_value=0),
+			patch.object(da.sa, "get_sales_order_items_with_buckets", return_value=[]) as view_of,
+		):
+			da._hold_lines("Kapkolia", "SO-T", ["SOI"], 1)
+		self.assertEqual(view_of.call_args.kwargs.get("bypass_cut_stage"), 1)
+
+	def test_hold_lines_without_bypass_follows_the_setting(self):
+		with (
+			patch.object(da.sa, "bypass_cut_stage_default", return_value=0),
+			patch.object(da.sa, "get_sales_order_items_with_buckets", return_value=[]) as view_of,
+		):
+			da._hold_lines("Kapkolia", "SO-T", ["SOI"])
+		self.assertEqual(view_of.call_args.kwargs.get("bypass_cut_stage"), 0)
