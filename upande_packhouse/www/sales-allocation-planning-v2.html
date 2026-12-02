@@ -2700,6 +2700,8 @@
   }
 
   paintMode();
+  // the topbar's refresh: the tab on screen and the day's orders read again, the page stays as it is
+  PH.onRefresh(() => load());
   load();
 })();
 </script>
