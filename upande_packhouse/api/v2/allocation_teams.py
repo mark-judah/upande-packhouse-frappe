@@ -1092,7 +1092,7 @@ def get_confirmation_summary(
 	totals["all_lines"] = (
 		sum(1 for ln in lines.values() if ln.parent in orders)
 		if team
-		else len(mine | (set(by_line) & set(lines)))
+		else len((mine - _confirmed_elsewhere(mine, plan)) | (set(by_line) & set(lines)))
 	)
 	return {
 		"success": True,
@@ -1102,6 +1102,19 @@ def get_confirmation_summary(
 		"totals": totals,
 		"teams": sorted(teams),
 	}
+
+
+def _confirmed_elsewhere(sois, plan):
+	"""The lines confirmed for a team of another sales farm: on that farm's plan, not this one's."""
+	if not sois:
+		return set()
+	return set(
+		frappe.get_all(
+			"Allocation Confirmation",
+			filters={"sales_order_item": ("in", list(sois)), "plan": ("!=", plan), "status": ("in", KEPT)},
+			pluck="sales_order_item",
+		)
+	)
 
 
 def _first_confirmed(plan):
