@@ -1054,9 +1054,10 @@
       return;
     }
     if (!orders.length) {
-      PH.set(el, '<div class="pg-empty">Every order is confirmed.</div>');
+      const none = !(board.orders || []).length;
+      PH.set(el, '<div class="pg-empty">' + (none ? "No orders." : "Every order is confirmed.") + "</div>");
       S.pick = null;
-      PH.set($("pg-detail"), '<div class="apx-card"><div class="pg-empty">Every order is confirmed. See the Confirmation summary.</div></div>');
+      PH.set($("pg-detail"), '<div class="apx-card"><div class="pg-empty">' + (none ? "No orders." : "Every order is confirmed. See the Confirmation summary.") + "</div></div>");
       return;
     }
     if (S.mode === "unconfirmed" && !(S.pick && S.pick.order && orders.some((o) => o.sales_order === S.pick.order))) {
