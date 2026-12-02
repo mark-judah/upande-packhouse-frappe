@@ -6033,6 +6033,15 @@ def _issue_bucket_once():
 		# scheduled. Teams never wait on each other. A line with nothing to issue (or
 		# only not-found buckets) never blocks.
 		schedule_blocked = False
+		# a sea freight bucket is issued to its grading team on the Sea Freight Grading screen
+		from upande_packhouse.api.sea_freight import issue_elsewhere
+
+		elsewhere = issue_elsewhere(opl_name)
+		if elsewhere:
+			frappe.response.message = elsewhere
+			frappe.response.http_status_code = 409
+			frappe.response.data = {"status": "sea_freight", "message": elsewhere}
+			return
 		team, seq, blockers = _schedule_blockers(opl_name, "issue")
 		if blockers:
 			start_from = min(blockers)

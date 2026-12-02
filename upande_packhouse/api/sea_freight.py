@@ -71,7 +71,45 @@ def sea_freight_order_of(bucket_id):
 		order_by="creation desc",
 		limit=1,
 	)
-	return _tagged(last[0]) if last else None
+	if not last:
+		return None
+	so = _tagged(last[0])
+	# rejected at farm QC: no longer for the order
+	if (
+		so
+		and last[0].stock_entry_type != "Harvesting"
+		and _qc_of([last[0].name]).get(last[0].name) == "Rejected"
+	):
+		return None
+	return so
+
+
+def not_rejected_sql(alias="se"):
+	"""SQL leaving out a sea freight harvest whose bucket was rejected at farm QC: its stems are no longer for the
+	order (fixed SQL, safe to splice)."""
+	if not frappe.db.table_exists("Sea Freight QC") or not frappe.db.has_column(
+		"Stock Entry", "custom_receiving_entry"
+	):
+		return ""
+	return (
+		" AND NOT EXISTS (SELECT 1 FROM `tabSea Freight QC` _q WHERE _q.receiving_entry = {0}.custom_receiving_entry"
+		" AND _q.decision = 'Rejected')"
+	).format(alias)
+
+
+def _qc_of(entries):
+	"""{receipt entry: QC decision} for these receipts."""
+	entries = [e for e in set(entries or ()) if e]
+	if not entries or not frappe.db.table_exists("Sea Freight QC"):
+		return {}
+	return dict(
+		frappe.get_all(
+			"Sea Freight QC",
+			filters={"receiving_entry": ["in", entries]},
+			fields=["receiving_entry", "decision"],
+			as_list=True,
+		)
+	)
 
 
 def shelving_block(bucket_id):
@@ -108,7 +146,8 @@ def sea_freight_receipts(entries):
 				pluck="custom_receiving_entry",
 			)
 		)
-	return out
+	rejected = {e for e, d in _qc_of(out).items() if d == "Rejected"}
+	return out - rejected
 
 
 def _has(field):
@@ -124,7 +163,7 @@ _TAGGED_SQL = """
 	FROM `tabStock Entry` se
 	JOIN `tabStock Entry Detail` sed ON sed.parent = se.name
 	WHERE se.docstatus = 1 AND se.stock_entry_type = 'Harvesting'
-	  AND se.custom_sea_freight_order IN %(orders)s
+	  AND se.custom_sea_freight_order IN %(orders)s{not_rejected}
 	GROUP BY se.custom_sea_freight_order, se.custom_sea_freight_item, se.custom_bucket_id, sed.item_code
 	ORDER BY se.custom_sea_freight_order, se.custom_bucket_id
 """
@@ -144,7 +183,9 @@ def _tagged_buckets(sales_orders):
 		if frappe.db.has_column("Stock Entry", "custom_receiving_entry")
 		else _TAGGED_WITHOUT_RECEIVING
 	)
-	return frappe.db.sql(query, {"orders": tuple(sales_orders)}, as_dict=True)
+	return frappe.db.sql(
+		query.replace("{not_rejected}", not_rejected_sql("se")), {"orders": tuple(sales_orders)}, as_dict=True
+	)
 
 
 def _pick_lists(orders):
@@ -240,6 +281,7 @@ def _bucket_receipt(bucket_id):
 	return frappe._dict(
 		entry=r.name,
 		creation=r.creation,
+		qc=_qc_of([r.name]).get(r.name, ""),
 		farm=r.farm,
 		sales_order=so,
 		so_item=so_item,
@@ -253,6 +295,73 @@ def _bucket_receipt(bucket_id):
 			for i in items
 		],
 	)
+
+
+def _qc_message(bucket_id, rc):
+	if rc.qc == "Rejected":
+		return _("Bucket {0} was rejected at QC.").format(bucket_id)
+	return _("Bucket {0} has no QC yet. QC it at {1}.").format(bucket_id, rc.farm)
+
+
+@frappe.whitelist(methods=["GET"])
+def qc_bucket(bucket_id: str):
+	"""Farm intake QC of a received sea freight bucket: its order, variety, stems and decision so far."""
+	bucket_id = _code(bucket_id)
+	rc = _bucket_receipt(bucket_id)
+	if not rc:
+		if frappe.db.exists("Sea Freight QC", {"bucket_id": bucket_id, "decision": "Rejected"}):
+			frappe.throw(_("Bucket {0} was rejected at QC.").format(bucket_id))
+		if sea_freight_order_of(bucket_id):
+			frappe.throw(_("Bucket {0} is not received yet.").format(bucket_id))
+		frappe.throw(_("Bucket {0} is not on a sea freight order.").format(bucket_id))
+	so = frappe.db.get_value("Sales Order", rc.sales_order, ["customer", "customer_name"], as_dict=True)
+	return {
+		"bucket": bucket_id,
+		"salesOrder": rc.sales_order,
+		"orderName": (frappe.db.get_value("Sales Order", rc.sales_order, "custom_order_name") or "")
+		if frappe.db.has_column("Sales Order", "custom_order_name")
+		else "",
+		"customer": so.customer_name or so.customer,
+		"farm": rc.farm,
+		"variety": ", ".join(dict.fromkeys(i.item_code for i in rc.lines)),
+		"stemLength": rc.lines[0].stem_length if rc.lines else "",
+		"stems": int(sum(i.qty for i in rc.lines)),
+		"decision": rc.qc,
+	}
+
+
+@frappe.whitelist(methods=["POST"])
+def qc(bucket_id: str, decision: str, reason: str | None = None, farm: str | None = None):
+	"""Farm intake QC of a received sea freight bucket. Accepted: it goes on to the sales farm. Rejected: it is no
+	longer for the order (the farm cuts again for it) and goes the ordinary way."""
+	bucket_id = _code(bucket_id)
+	if decision not in ("Accepted", "Rejected"):
+		frappe.throw(_("Accept or reject the bucket."))
+	frappe.db.sql("SELECT name FROM `tabBucket QR Code` WHERE name = %s FOR UPDATE", bucket_id)
+	rc = _bucket_receipt(bucket_id)
+	if not rc:
+		frappe.throw(_("Bucket {0} is not a received sea freight bucket.").format(bucket_id))
+	if farm and rc.farm and farm.lower() != rc.farm.lower():
+		frappe.throw(_("Bucket {0} was received at {1}, not {2}.").format(bucket_id, rc.farm, farm))
+	if rc.qc:
+		frappe.throw(_("Bucket {0} is already {1}.").format(bucket_id, rc.qc.lower()))
+	frappe.get_doc(
+		{
+			"doctype": "Sea Freight QC",
+			"bucket_id": bucket_id,
+			"decision": decision,
+			"reason": (reason or "").strip(),
+			"sales_order": rc.sales_order,
+			"sales_order_item": rc.so_item,
+			"farm": rc.farm,
+			"variety": ", ".join(dict.fromkeys(i.item_code for i in rc.lines)),
+			"stems": sum(i.qty for i in rc.lines),
+			"receiving_entry": rc.entry,
+			"checked_at": now_datetime(),
+			"checked_by": frappe.session.user,
+		}
+	).insert(ignore_permissions=True)
+	return {"bucket": bucket_id, "decision": decision, "sales_order": rc.sales_order}
 
 
 def _open_transfer(bucket_id, receipt):
@@ -279,6 +388,8 @@ def load(bucket_id: str, farm: str | None = None):
 		frappe.throw(_("Bucket {0} is not on a sea freight order.").format(bucket_id))
 	if farm and rc.farm and farm.lower() != rc.farm.lower():
 		frappe.throw(_("Bucket {0} was received at {1}, not {2}.").format(bucket_id, rc.farm, farm))
+	if rc.qc != "Accepted":
+		frappe.throw(_qc_message(bucket_id, rc))
 	hub = _hubs([rc.sales_order]).get(rc.sales_order)
 	if not hub:
 		frappe.throw(_("No sales farm for {0}: set Remote Transfer Sales Farms.").format(rc.sales_order))
@@ -414,6 +525,8 @@ def _at_packhouse(bucket_id):
 		if sea_freight_order_of(bucket_id):
 			frappe.throw(_("Bucket {0} is not received yet.").format(bucket_id))
 		frappe.throw(_("Bucket {0} is not on a sea freight order.").format(bucket_id))
+	if rc.qc != "Accepted":
+		frappe.throw(_qc_message(bucket_id, rc))
 	hub = _hubs([rc.sales_order]).get(rc.sales_order) or rc.farm
 	store = {i.item_code: i.warehouse for i in rc.lines}
 	if hub and (rc.farm or "").lower() != hub.lower():
@@ -439,8 +552,11 @@ def _at_packhouse(bucket_id):
 		frappe.db.get_value("Sales Order Item", rc.so_item, ["item_code", "custom_length"], as_dict=True)
 		or frappe._dict()
 	)
+	rows = _pick_rows(bucket_id, rc.sales_order)
 	return frappe._dict(
 		bucket=bucket_id,
+		rows=rows,
+		issued_to=next((r.team or "-" for r in rows if r.issued), ""),
 		rc=rc,
 		hub=hub,
 		store=store,
@@ -463,8 +579,93 @@ def _bucket_view(b):
 		"stems": b.stems,
 		"gradedStems": sum(g["stems"] for g in b.graded),
 		"bunches": [{k: g[k] for k in ("bunch", "stems", "dipped")} for g in b.graded],
-		"issued": bool(b.so.custom_sea_freight_received),
+		"pickListMade": bool(b.so.custom_sea_freight_received),
+		"issued": bool(b.issued_to),
+		"team": b.issued_to if b.issued_to != "-" else "",
+		"plannedTeam": _planned_team(b.so.name),
+		"teams": _teams_at(b.hub),
 	}
+
+
+def _pick_rows(bucket_id, sales_order):
+	"""The bucket's rows on the order's submitted pick lists."""
+	return frappe.db.sql(
+		"""SELECT pli.name, pli.issued, pli.team FROM `tabPick List Item` pli
+		JOIN `tabOrder Pick List` opl ON opl.name = pli.parent
+		WHERE opl.sales_order = %(so)s AND opl.docstatus = 1 AND pli.bucket = %(b)s""",
+		{"so": sales_order, "b": bucket_id},
+		as_dict=True,
+	)
+
+
+def _teams_at(farm):
+	"""The packing teams of a sales farm (Packing Teams > Sales Farm, else Location)."""
+	if not farm:
+		return []
+	return [
+		t.name
+		for t in frappe.get_all(
+			"Packing Teams", fields=["name", "sales_farm", "location"], order_by="name asc"
+		)
+		if (t.sales_farm or t.location or "").lower() == farm.lower()
+	]
+
+
+def _planned_team(sales_order):
+	"""The team Allocation Planning confirmed the order for, if any."""
+	return (
+		frappe.db.get_value(
+			"Allocation Confirmation",
+			{"sales_order": sales_order, "team": ["is", "set"]},
+			"team",
+			order_by="modified desc",
+		)
+		or ""
+	)
+
+
+def issue_elsewhere(opl_name):
+	"""Why the Issuing screen does not issue this pick list's buckets: a sea freight order's are issued to their
+	grading team on the Sea Freight Grading screen."""
+	if not opl_name:
+		return None
+	so = frappe.db.get_value("Order Pick List", opl_name, "sales_order")
+	if so and frappe.db.get_value("Sales Order", so, "custom_mode_of_transport") == SEA_FREIGHT:
+		return _("{0} is sea freight: issue its buckets on Sea Freight Grading.").format(so)
+	return None
+
+
+@frappe.whitelist(methods=["POST"])
+def issue_bucket(bucket_id: str, team: str):
+	"""Step 6: a sea freight bucket in at the packhouse, issued by scan to the grading team that grades it."""
+	frappe.db.sql("SELECT name FROM `tabBucket QR Code` WHERE name = %s FOR UPDATE", _code(bucket_id))
+	b = _at_packhouse(bucket_id)
+	if not b.so.custom_sea_freight_received:
+		frappe.throw(
+			_("Make the pick list for {0} on Sea Freight first.").format(
+				b.so.get("custom_order_name") or b.so.name
+			)
+		)
+	if not b.rows:
+		frappe.throw(_("Bucket {0} is not on the order's pick list.").format(b.bucket))
+	if b.issued_to:
+		frappe.throw(_("Bucket {0} is already issued to {1}.").format(b.bucket, b.issued_to))
+	if not team or team not in _teams_at(b.hub):
+		frappe.throw(_("Pick a grading team at {0}.").format(b.hub))
+	now = now_datetime()
+	for r in b.rows:
+		frappe.db.set_value(
+			"Pick List Item",
+			r.name,
+			{
+				"issued": 1,
+				"issued_at": now,
+				"issued_by": frappe.session.user,
+				"team": team,
+				"custom_ready_for_packing": 1,
+			},
+		)
+	return _bucket_view(_at_packhouse(b.bucket))
 
 
 @frappe.whitelist(methods=["GET"])
@@ -482,10 +683,8 @@ def grade_bunch(bucket_id: str, bunch_id: str, graded_by: str | None = None):
 	bunch_id = _code(bunch_id)
 	frappe.db.sql("SELECT name FROM `tabBucket QR Code` WHERE name = %s FOR UPDATE", _code(bucket_id))
 	b = _at_packhouse(bucket_id)
-	if not b.so.custom_sea_freight_received:
-		frappe.throw(
-			_("{0} is not issued to grading yet.").format(b.so.get("custom_order_name") or b.so.name)
-		)
+	if not b.issued_to:
+		frappe.throw(_("Bucket {0} is not issued to a grading team yet.").format(b.bucket))
 	if not bunch_id or not frappe.db.exists("Bunch QR Code", bunch_id):
 		frappe.throw(_("{0} is not a bunch tag.").format(bunch_id or _("That")))
 	if frappe.db.exists("Stock Entry", {"custom_bunch_id": bunch_id, "docstatus": 1}):
@@ -807,7 +1006,7 @@ def receive(sales_order: str, buckets: str | list | None = None):
 	"""Take a harvested sea freight order into the packhouse from its scanned buckets.
 
 	Every bucket harvested for the order must be scanned. Builds the order's pick lists from them (one per line,
-	boxes split by packrate, as an allocation would), marks every row shelved and issued, and marks the order
+	boxes split by packrate, as an allocation would), marks every row shelved (each bucket is issued to its grading team by scan), and marks the order
 	received."""
 	if isinstance(buckets, str):
 		buckets = frappe.parse_json(buckets)
@@ -884,8 +1083,7 @@ def receive(sales_order: str, buckets: str | list | None = None):
 		frappe.db.sql(
 			"""UPDATE `tabPick List Item`
 			SET shelved = 1, shelved_at = %(now)s, shelved_by = %(user)s,
-			    issued = 1, issued_at = %(now)s, issued_by = %(user)s,
-			    awaiting_transfer = 0, custom_ready_for_packing = 1
+			    awaiting_transfer = 0
 			WHERE parent = %(opl)s""",
 			{"now": now, "user": user, "opl": name},
 		)

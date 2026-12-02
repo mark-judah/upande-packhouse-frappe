@@ -619,6 +619,7 @@
   function ovLoad() {
     // The page's global filters (date, farm, team) decide what is shown.
     var day = (window.rtDate && window.rtDate.get()) || OV.date;
+    sfLoad(day);
     if (OV_PENDING && OV_PENDING.day === day) return OV_PENDING.p;
     var tok = { seq: ++OV_SEQ, day: day };
     var newDay = day !== OV.date;
@@ -1300,6 +1301,61 @@
         (tShut ? '' : '<div class="tt-farms">' + farmsHtml + '</div>') +
       '</div>';
     }).join('');
+  }
+
+  // ---------- Sea Freight: buckets trucked from a remote farm to their order's sales farm ----------
+  var SF = { day: null, data: null, busy: null, open: {} };
+  function sfLoad(day) {
+    if (SF.busy === day) return;
+    if (SF.day !== day) { SF.day = day; SF.data = null; }
+    SF.busy = day;
+    ovApi('upande_packhouse.api.v2.sea_freight_transfers.get_sea_freight_transfers', { date: day }).then(function (d) {
+      if (SF.busy === day) SF.busy = null;
+      if (SF.day !== day) return;
+      var same = JSON.stringify(d) === JSON.stringify(SF.data);
+      SF.data = d || null;
+      if (!same && ACTIVE === 'triptree' && !(OV.loading && !OV.orders.length)) renderActive();
+    }).catch(function () { if (SF.busy === day) SF.busy = null; });
+  }
+  function sfNum(v) { return (Number(v) || 0).toLocaleString(); }
+  function sfBk(n) { n = Number(n) || 0; return n.toLocaleString() + ' bucket' + (n === 1 ? '' : 's'); }
+  function sfPill(status) {
+    var arrived = status === 'Arrived';
+    return '<span class="bl-stage" style="background:' + (arrived ? '#0e7490' : '#2563eb') + '">' + (arrived ? 'Arrived' : 'Loaded') + '</span>';
+  }
+  function renderSeaFreight() {
+    var d = SF.data;
+    if (!d || !(d.rows || []).length) return '';
+    var t = d.totals || {}, shut = !SF.open.all;
+    var route = function (r) { return (r.from_farm || '—') + ' → ' + (r.to_farm || '—'); };
+    var chips = '<span class="tt-trip-farms">' + (d.routes || []).map(function (r) {
+      return '<span class="tt-trip-farm">' + esc(route(r)) + ' <b>' + sfNum(r.loaded_buckets + r.arrived_buckets) + '</b></span>';
+    }).join('') + '</span>';
+    var routesHtml = '';
+    if (!shut) {
+      routesHtml = (d.routes || []).map(function (r) {
+        var k = r.from_farm + '||' + r.to_farm, rShut = !SF.open[k];
+        var rows = d.rows.filter(function (x) { return (x.from_farm || '') === r.from_farm && (x.to_farm || '') === r.to_farm; });
+        var table = rShut ? '' : '<div class="tt-orders" style="overflow-x:auto;"><table class="bl-bkts"><thead><tr>' +
+          '<th>Bucket</th><th>Order</th><th>Variety</th><th class="num">Stems</th><th>From → To</th><th>Status</th><th>Loaded</th><th>Loaded by</th><th>Arrived</th><th>Arrived by</th>' +
+          '</tr></thead><tbody>' + rows.map(function (x) {
+            return '<tr><td><b>' + esc(x.bucket || '—') + '</b></td><td>' + esc(x.order_name || x.sales_order || '—') + '</td><td>' + esc(x.variety || '—') + '</td>' +
+              '<td class="num">' + sfNum(x.stems) + '</td><td>' + esc(route(x)) + '</td><td>' + sfPill(x.status) + '</td>' +
+              '<td>' + ovFmtDT(x.loaded_at) + '</td><td>' + esc(x.loaded_by_name || x.loaded_by || '—') + '</td>' +
+              '<td>' + ovFmtDT(x.arrived_at) + '</td><td>' + esc(x.arrived_by_name || x.arrived_by || '—') + '</td></tr>';
+          }).join('') + '</tbody></table></div>';
+        return '<div class="tt-farm">' +
+          '<div class="tt-farm-h" data-sf-toggle="' + esc(k) + '"><span class="ov-caret">' + (rShut ? '▸' : '▾') + '</span><b>' + esc(route(r)) + '</b>' +
+            '<span class="ov-count">Loaded <b>' + sfBk(r.loaded_buckets) + '</b> · ' + sfNum(r.loaded_stems) + ' stems &nbsp; Arrived <b>' + sfBk(r.arrived_buckets) + '</b> · ' + sfNum(r.arrived_stems) + ' stems</span></div>' +
+          table +
+        '</div>';
+      }).join('');
+    }
+    return '<div class="tt-trip" style="margin-top:14px;">' +
+      '<div class="tt-trip-h" data-sf-toggle="all"><span class="ov-caret">' + (shut ? '▸' : '▾') + '</span><span>Sea Freight</span>' + chips +
+        '<span class="ov-count">' + sfBk(t.loaded_buckets) + ' loaded · ' + sfNum(t.loaded_stems) + ' stems · ' + sfBk(t.arrived_buckets) + ' arrived · ' + sfNum(t.arrived_stems) + ' stems</span></div>' +
+      (shut ? '' : '<div class="tt-farms">' + routesHtml + '</div>') +
+    '</div>';
   }
 
   // ---------- By order: order name -> its lines (straight together, each mix together) -> each line's buckets ----------
@@ -2081,7 +2137,14 @@
         (BL_GROUP === 'team' ? '' : '<button type="button" data-tt-all="1" style="border:0;border-radius:10px;padding:9px 18px;background:#f1efea;color:#0a0a0a;font:600 13px var(--sans,\'Poppins\',system-ui,sans-serif);cursor:pointer">Expand all</button>') +
         (window.rtTrucks ? '<button type="button" data-tt-trucks="1" style="border:0;border-radius:10px;padding:9px 18px;background:#0a0a0a;color:#fff;font:600 13px var(--sans,\'Poppins\',system-ui,sans-serif);cursor:pointer">Add to truck</button>' : '') +
         '</div>' : '';
-    body.innerHTML = controlsHtml() + (ACTIVE === 'triptree' ? ovOrigKpis(OV.orders || []) : '') + ttAll + html;
+    body.innerHTML = controlsHtml() + (ACTIVE === 'triptree' ? ovOrigKpis(OV.orders || []) : '') + ttAll + html + (ACTIVE === 'triptree' ? renderSeaFreight() : '');
+    body.querySelectorAll('[data-sf-toggle]').forEach(function (h) {
+      h.addEventListener('click', function () {
+        var k = h.getAttribute('data-sf-toggle');
+        if (SF.open[k]) delete SF.open[k]; else SF.open[k] = 1;
+        renderActive();
+      });
+    });
     var allBtn = body.querySelector('[data-tt-all]');
     if (allBtn) {
       var anyOpen = BL_GROUP === 'order' ? blAnyOpen : BL_GROUP === 'opl' ? blAnyOplOpen : ttAnyOpen;
