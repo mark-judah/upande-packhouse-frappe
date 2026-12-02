@@ -455,9 +455,11 @@ def _open_options(model, day):
 	specification approves with stock to spare, and stock that would be too old by the delivery day."""
 	from frappe.utils import getdate, today
 
+	from upande_packhouse.api.v2.allocation_playground import _discard_ages
 	from upande_packhouse.api.v2.core import stock
 
-	discard = cint(stock._config()["discard_age"])
+	# each variety's own discard age (Production Settings: the variety's, its item group's, else the default)
+	age_of = _discard_ages()
 	days_out = (getdate(day) - getdate(today())).days
 	need = defaultdict(float)
 	for ln in model.lines:
@@ -510,6 +512,7 @@ def _open_options(model, day):
 					)
 				)
 		p = model.pool(v, length)
+		discard = cint(age_of(v))
 		if (
 			flt(p["free"]) > 0
 			and cint(p.get("oldest")) + days_out >= discard

@@ -1111,6 +1111,17 @@ def variety_discard_ages(item_codes, default):
 	return {v: flt(age_for(v)) or flt(default) for v in item_codes}
 
 
+def longest_discard_age(default=None):
+	"""The longest discard age Production Settings sets anywhere (a variety's own, an item group's row, the
+	default): how far back a read of stock still under its discard age has to look."""
+	ps = frappe.get_cached_doc("Production Settings")
+	ages = [flt(default if default is not None else ps.discard_age)]
+	ages += [flt(r.discard_age) for r in ps.get("discard_age_by_item_group") or []]
+	if frappe.db.has_column("Item", "custom_discard_age"):
+		ages.append(flt(frappe.db.sql("SELECT MAX(custom_discard_age) FROM `tabItem`")[0][0]))
+	return max(ages)
+
+
 def _query_shelf_buckets(item_codes, active_farms, discard_age):
 	"""Shelf stock of these varieties at these farms, one row per (bucket, variety, length, shelf), with its
 	outstanding allocation and whether it is in transit; younger than each variety's discard age (its own, its
@@ -6466,6 +6477,12 @@ def get_substitute_varieties(
 		item_params += [r.variety for r in approved]
 	item_where = "i.disabled = 0 AND ({0})".format(" OR ".join(wanted))
 
+	# a variety's own discard age when it has one (Production Settings), else the default
+	own_age = (
+		"COALESCE(NULLIF(vi.custom_discard_age, 0), %s)"
+		if frappe.db.has_column("Item", "custom_discard_age")
+		else "%s"
+	)
 	# Find varieties that have stock on shelves at this location. In-transit
 	# buckets count: they are allocatable (see get_sales_order_items_with_buckets),
 	# so leaving them out here would understate a substitute's availability.
@@ -6502,8 +6519,9 @@ def get_substitute_varieties(
             LEFT JOIN `tabBucket Allocation Status` bas
                 ON bas.bucket_id = si.bucket_id AND bas.item_code = si.variety
                 AND COALESCE(bas.stem_length, '') = COALESCE(si.stem_length, '')
+            LEFT JOIN `tabItem` vi ON vi.name = si.variety
             WHERE s.farm IN ({farm_placeholders})
-              AND DATEDIFF(CURDATE(), COALESCE(si.harvest_date, si.date_added)) < %s
+              AND DATEDIFF(CURDATE(), COALESCE(si.harvest_date, si.date_added)) < {own_age}
               {DISCARD_EXCLUSION}
             GROUP BY si.variety
         ) stock ON stock.item_code = i.name

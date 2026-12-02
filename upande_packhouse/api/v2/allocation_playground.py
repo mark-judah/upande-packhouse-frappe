@@ -2001,7 +2001,7 @@ def _line_view(day, farm, pool, rows, longer, sup, rolling, to_cut, week=None):
 	lines = week["lines"] if week else {ln.name: ln for ln in _lines(day)}
 	crop_of = crop_of_groups()
 	planned = week["planned"] if week else _planned_by_line(day, farm)
-	discard = cint(stock._config()["discard_age"])
+	age_of = _discard_ages()
 	counted = pool["held"] + pool["expected_plan"]
 	roll_left = max(0.0, cut_day_total(sup, rolling) - counted)
 	prod_left = max(0.0, sup["harvested"] + to_cut - counted)
@@ -2145,7 +2145,7 @@ def _line_view(day, farm, pool, rows, longer, sup, rolling, to_cut, week=None):
 				}
 			)
 		row["substitutes"] = subs
-		if left > 0 and sup["free"] > 0 and (sup["oldest"] or 0) + days_out >= discard:
+		if left > 0 and sup["free"] > 0 and (sup["oldest"] or 0) + days_out >= cint(age_of(ln.item_code)):
 			checks.append(
 				{
 					"code": "delivery",
