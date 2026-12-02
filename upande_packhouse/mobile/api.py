@@ -3751,6 +3751,11 @@ def fetchStockEntryByBunch():
 			if action == "packing":
 				if stock_entry.custom_scanned_packing:
 					frappe.throw(_("This bunch has already been packed"))
+				from upande_packhouse.api.sea_freight import not_dipped
+
+				undipped = not_dipped(bunch_id)
+				if undipped:
+					frappe.throw(undipped)
 
 			# Get item details from Stock Entry Detail child table
 			items = frappe.get_all(
@@ -6028,6 +6033,15 @@ def _issue_bucket_once():
 		# scheduled. Teams never wait on each other. A line with nothing to issue (or
 		# only not-found buckets) never blocks.
 		schedule_blocked = False
+		# a sea freight bucket is issued to its grading team on the Sea Freight Grading screen
+		from upande_packhouse.api.sea_freight import issue_elsewhere
+
+		elsewhere = issue_elsewhere(opl_name)
+		if elsewhere:
+			frappe.response.message = elsewhere
+			frappe.response.http_status_code = 409
+			frappe.response.data = {"status": "sea_freight", "message": elsewhere}
+			return
 		team, seq, blockers = _schedule_blockers(opl_name, "issue")
 		if blockers:
 			start_from = min(blockers)
@@ -6319,6 +6333,15 @@ def _issue_bucket_once():
 						digits = "".join(ch for ch in str(length or "") if ch.isdigit())
 						return int(digits) if digits else 0
 
+					quality_b = bool(
+						frappe.db.exists(
+							"Order Pick List",
+							{
+								"name": ["in", list({p.parent for p in pick_list_items}) or [""]],
+								"quality_b": 1,
+							},
+						)
+					)
 					for (variety, length), left in list(left_to_take.items()):
 						if left <= 0 or not length:
 							continue
@@ -6332,17 +6355,21 @@ def _issue_bucket_once():
 							),
 							key=lambda it: _cm(it.get("stem_length")),
 						)
-						# then the variety's shorter rows, nearest first: a pick at the line's length (62cm) on a
-						# bucket shelved shorter (52cm) left all its stems on the shelf to be allocated again
-						shorter = sorted(
-							(
-								it
-								for it in shelf_items
-								if it.get("variety") == variety
-								and _cm(it.get("stem_length")) < _cm(length)
-								and flt(it.get("stem_qty")) - taken_by_row.get(it.name, 0) > 0
-							),
-							key=lambda it: -_cm(it.get("stem_length")),
+						# then, for a Quality B order only, the variety's shorter rows, nearest first: a pick at the
+						# line's length (62cm) on a bucket shelved shorter (52cm) left its stems on the shelf
+						shorter = (
+							[]
+							if not quality_b
+							else sorted(
+								(
+									it
+									for it in shelf_items
+									if it.get("variety") == variety
+									and _cm(it.get("stem_length")) < _cm(length)
+									and flt(it.get("stem_qty")) - taken_by_row.get(it.name, 0) > 0
+								),
+								key=lambda it: -_cm(it.get("stem_length")),
+							)
 						)
 						for it in longer + shorter:
 							if left <= 0:
@@ -6852,6 +6879,12 @@ def shelveBucket():
 	if not farm:
 		_fail("farm_not_null", "Farm is missing.")
 		return
+	from upande_packhouse.api.sea_freight import shelving_block
+
+	sea_freight = shelving_block(bucket_id)
+	if sea_freight:
+		_fail("sea_freight", sea_freight)
+		return
 
 	# One shelving of a bucket at a time: a second scanner (or a resend to another shelf) waits for this one,
 	# then finds the bucket already shelved below instead of posting its arrival and sale again.
@@ -7345,6 +7378,11 @@ def _follow_moved_bucket(bucket_id, old_shelves, shelf_id, farm):
 			"""UPDATE `tabBucket Allocation Status` SET shelf_location = %(new)s, shelf_farm = %(farm)s
 			WHERE bucket_id = %(b)s AND shelf_location IN %(old)s""",
 			{"new": shelf_id, "farm": farm, "b": bucket_id, "old": old},
+		)
+		frappe.db.sql(
+			"""UPDATE `tabShelving Log` SET removed_on = %(now)s, reason = 'Transferred (Trolley/Truck)'
+			WHERE bucket_id = %(b)s AND shelf IN %(old)s AND removed_on IS NULL""",
+			{"now": frappe.utils.now_datetime(), "b": bucket_id, "old": old},
 		)
 	except Exception:
 		frappe.log_error("Moved bucket: pick rows / allocation not updated", frappe.get_traceback())

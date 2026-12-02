@@ -130,9 +130,29 @@ def _default_farm():
 	return rows[0].farm if rows else hub
 
 
-def _growing_farms(farm):
-	"""The farms whose greenhouses supply this stock farm: every farm in the same Production Settings
-	location (Kapkolia's location holds Chepsito, Simotwo, Torongo, Kaptumbo and Kapkolia itself)."""
+def _every_farm():
+	"""The Plan tab plans every location's orders against every farm's stock, sent by the page as `every_farm`:
+	the sales farm comes in once a line is confirmed (its team's)."""
+	return bool(cint((frappe.form_dict or {}).get("every_farm")))
+
+
+def _all_farms():
+	"""Every farm of every Production Settings location, and every sales farm."""
+	farms = {f for fs in stock._config().get("farms_by_location", {}).values() for f in fs}
+	return sorted(farms | {r.farm for r in _farms()})
+
+
+def _location_of(farm):
+	"""The Production Settings location a farm is in."""
+	for loc, farms in stock._config().get("farms_by_location", {}).items():
+		if farm in farms:
+			return loc
+	return ""
+
+
+def _location_farms(farm):
+	"""Every farm in the same Production Settings location as this farm (Kapkolia's location holds Chepsito,
+	Simotwo, Torongo, Kaptumbo and Kapkolia itself)."""
 	if not farm:
 		return None
 	for farms in stock._config().get("farms_by_location", {}).values():
@@ -141,9 +161,21 @@ def _growing_farms(farm):
 	return [farm]
 
 
+def _growing_farms(farm):
+	"""The farms whose greenhouses supply this stock farm: its location's, or every farm on the Plan tab."""
+	if _every_farm():
+		return _all_farms()
+	return _location_farms(farm)
+
+
 def _stock_farms(sales_farm):
 	"""Every farm whose stock can be confirmed for this sales farm's orders: all the farms in its location."""
 	return _growing_farms(sales_farm) or ([sales_farm] if sales_farm else [])
+
+
+def _own_farms(sales_farm):
+	"""The farms in this sales farm's own location, whatever the page plans."""
+	return _location_farms(sales_farm) or ([sales_farm] if sales_farm else [])
 
 
 def amber_from_days():
@@ -432,13 +464,25 @@ def _lines(day, to=None):
 		pipeline.attach_pipeline(lines)
 		return lines
 
-	key = ("lines", str(day), str(to or day), kind)
+	# an order made, changed or cancelled for those days is read at once, not a minute later
+	count, last = _memo(
+		("lines_stamp", str(day), str(to or day)),
+		lambda: frappe.db.sql(
+			"""SELECT COUNT(*), MAX(modified) FROM `tabSales Order`
+			   WHERE delivery_date BETWEEN %s AND %s AND docstatus < 2""",
+			(str(day), str(to or day)),
+		)[0],
+	)
+	key = ("lines", str(day), str(to or day), kind, count, str(last or ""))
 	return list(_memo(key, lambda: _shared(key, read)))
 
 
 def _lines_for(day, farm, to=None):
 	"""The day's lines this sales farm plans: orders of a farm in its location, and, for the default sales
-	farm, orders whose farm is in no sales farm's location (or not set). Each order is planned by one farm only."""
+	farm, orders whose farm is in no sales farm's location (or not set). Each order is planned by one farm only.
+	On the Plan tab (_every_farm) every location's lines."""
+	if _every_farm():
+		return _lines(day, to)
 	mine = set(_stock_farms(farm))
 	if farm == _default_farm():
 		covered = {f for r in _farms() for f in _stock_farms(r.farm)}
@@ -446,23 +490,33 @@ def _lines_for(day, farm, to=None):
 	return [ln for ln in _lines(day, to) if ln.so_farm in mine]
 
 
-def _planned_week(days, farm):
+def _planned_week(days, farm, every_plan=False):
 	"""_planned_by_line for every delivery day of the week (a line belongs to one day's plan)."""
 	out = {}
 	for d in days:
-		out.update(_planned_by_line(d, farm))
+		out.update(_planned_by_line(d, farm, every_plan))
 	return out
 
 
-def _planned_by_line(day, farm):
-	"""{soi: {"real": stems still held, "expected": stems planned from the harvest}}"""
+def _planned_by_line(day, farm, every_plan=False):
+	"""{soi: {"real": stems still held, "expected": stems planned from the harvest}} on this sales farm's plan.
+	`every_plan`: on every sales farm's plan of the day -- a line confirmed for a team of another sales farm is on
+	that farm's plan, and is confirmed all the same ("away": its stems there, drawn from that farm's stock)."""
 	out = {}
-	for c in plans.live_confirmations(plan=_plan_name(day, farm)) if _plan_name(day, farm) else []:
+	here = _plan_name(day, farm)
+	names = {here}
+	if every_plan:
+		names |= {_plan_name(day, r.farm) for r in _farms()}
+	names.discard(None)
+	for c in [c for name in sorted(names) for c in plans.live_confirmations(plan=name)]:
 		d = out.setdefault(
-			c.sales_order_item, {"real": 0.0, "expected": 0.0, "status": [], "length": "", "farm": ""}
+			c.sales_order_item,
+			{"real": 0.0, "expected": 0.0, "away": 0.0, "status": [], "length": "", "farm": ""},
 		)
 		left = max(0.0, flt(c.stems) - flt(c.fulfilled_stems))
 		d["real" if c.source == "Real" else "expected"] += left
+		if c.plan != here:
+			d["away"] += left
 		d["status"].append(c.status)
 		d["length"] = c.length or d["length"]
 		d["farm"] = c.farm or d["farm"]
@@ -488,9 +542,10 @@ SUPPLY = {
 def _confirmed_here(day, farm):
 	"""{(variety, length): {"lines": n, "stems": stems}} confirmed against each variety and length (the stock it is
 	drawn from, which for a longer-than-ordered confirmation is not the length the customer ordered)."""
-	name = _plan_name(day, farm)
+	names = {_plan_name(day, f) for f in ({r.farm for r in _farms()} if _every_farm() else {farm})}
+	names.discard(None)
 	out = {}
-	for c in plans.live_confirmations(plan=name) if name else []:
+	for c in [c for name in sorted(names) for c in plans.live_confirmations(plan=name)]:
 		d = out.setdefault(
 			(c.variety, c.length or ""), {"lines": set(), "stems": 0.0, "real": 0.0, "expected": 0.0}
 		)
@@ -622,7 +677,7 @@ def _build_pools(day, farm, overrides=None, only_variety=None):
 	lines = _lines_for(day, farm)
 	if only_variety:
 		lines = [ln for ln in lines if ln.item_code == only_variety]
-	planned = overrides if overrides is not None else _planned_by_line(day, farm)
+	planned = overrides if overrides is not None else _planned_by_line(day, farm, every_plan=True)
 	_prefetch_forecasts(sorted({ln.item_code for ln in lines}), day, farm)
 	supply = _stock_by_pool(farm, {ln.item_code for ln in lines}, day)
 	rolling = _rolling_by_pool(day, farm, {ln.item_code for ln in lines})
@@ -654,7 +709,10 @@ def _build_pools(day, farm, overrides=None, only_variety=None):
 		p["allocated"] += min(allocated, ordered)
 		p["held"] += pl["real"]
 		p["expected_plan"] += pl["expected"]
-		counted_at[(ln.item_code, pl.get("length") or key[1])] += pl["real"] + pl["expected"]
+		# stems confirmed on another sales farm's plan come from that farm's stock, not this one's
+		counted_at[(ln.item_code, pl.get("length") or key[1])] += (
+			pl["real"] + pl["expected"] - pl.get("away", 0.0)
+		)
 		if ordered > 0 and allocated + pl["real"] + pl["expected"] >= ordered - 0.0001:
 			p["lines_done"] += 1
 		# planned: anything allocated or confirmed for it, even short of what was ordered
@@ -723,7 +781,7 @@ def _week_pools(days, farm, only_variety):
 	if not lines:
 		return []
 	varieties = {ln.item_code for ln in lines}
-	planned = _planned_week(days, farm)
+	planned = _planned_week(days, farm, True)
 	here = {}
 	for d in days:
 		for k, v in _confirmed_here(d, farm).items():
@@ -755,7 +813,7 @@ def _week_pools(days, farm, only_variety):
 		q["held"] += pl["real"]
 		q["expected_plan"] += pl["expected"]
 		counted_at[str(ln.delivery_date)][(ln.item_code, pl.get("length") or key[1])] += (
-			pl["real"] + pl["expected"]
+			pl["real"] + pl["expected"] - pl.get("away", 0.0)
 		)
 		if ordered > 0 and allocated + pl["real"] + pl["expected"] >= ordered - 0.0001:
 			q["lines_done"] += 1
@@ -886,11 +944,11 @@ def get_board(
 		week, days = _week(week)
 	else:
 		days = [_day(delivery_date)]
-	# a passed or closed delivery day takes no more confirmations: its orders and lines leave the lists
+	# a passed or closed delivery day takes no more confirmations: in a week its orders and lines leave the lists;
+	# a day picked on its own still shows them (confirm_lines refuses a passed day)
 	closed = _closed_days(days, farm)
 	all_days = days
 	days = [d for d in days if d not in closed] or days
-	nothing_open = all(d in closed for d in days)
 	day = days[0]
 	# Stock that has reached the shelf since the last visit takes over from the expected harvest -- held for the
 	# lines, so only when a planner opens the board, never for anyone else who can read it.
@@ -970,12 +1028,7 @@ def get_board(
 		pools = [p for p in pools if p["lines_planned"] < p["lines"]]
 		if view != "all":
 			pools = [p for p in pools if p["status"] != "ok"]
-	if nothing_open:
-		pools = []
-		kpis.update(
-			{k: 0 for k in ("lines", "lines_planned", "stems_left", "short", "use_first", "non_moving")}
-		)
-	lines_now = [] if nothing_open else (_week_lines(days, farm) if week else _lines_for(day, farm))
+	lines_now = _week_lines(days, farm) if week else _lines_for(day, farm)
 	return {
 		"success": True,
 		"delivery_date": day,
@@ -989,6 +1042,8 @@ def get_board(
 		"teams": teams_at(farm),
 		# every team with the sales farm it packs at: a team of another sales farm sends the order there
 		"all_teams": [{"team": t, "sales_farm": f} for t, f in sorted(team_sales_farms().items())],
+		# each sales farm's location: a sea freight line is cut from greenhouses where its team packs
+		"location_farms": {r.farm: _own_farms(r.farm) for r in _farms()},
 		"days_ahead": cint(plans.setting("allocation_horizon_days")),
 		"kpis": kpis,
 		"pools": pools,
@@ -1021,7 +1076,7 @@ def _orders_view(lines, days, farm, crop_of):
 	from upande_packhouse.api.v2.allocation_checks import per_box
 	from upande_packhouse.box_groups import box_keys
 
-	planned = _planned_week(days, farm) if len(days) > 1 else _planned_by_line(days[0], farm)
+	planned = _planned_week(days, farm, True) if len(days) > 1 else _planned_by_line(days[0], farm, True)
 	keys = box_keys(lines)
 	teams = plans.teams_for_lines([ln.name for ln in lines])
 	groups = dict(
@@ -1045,6 +1100,7 @@ def _orders_view(lines, days, farm, crop_of):
 				"order_name": names.get(ln.parent) or "",
 				"customer": ln.customer_name or ln.customer,
 				"delivery_date": str(ln.delivery_date),
+				"location": _location_of(ln.so_farm) or ln.so_farm or "",
 				"lines": [],
 			},
 		)
@@ -1093,7 +1149,7 @@ def _mixes(lines, days, farm):
 	from upande_packhouse.api.v2.allocation_checks import per_box
 	from upande_packhouse.box_groups import box_keys
 
-	planned = _planned_week(days, farm) if len(days) > 1 else _planned_by_line(days[0], farm)
+	planned = _planned_week(days, farm, True) if len(days) > 1 else _planned_by_line(days[0], farm, True)
 	keys = box_keys(lines)
 	names = dict(
 		frappe.db.sql(
@@ -2001,7 +2057,7 @@ def _line_view(day, farm, pool, rows, longer, sup, rolling, to_cut, week=None):
 	lines = week["lines"] if week else {ln.name: ln for ln in _lines(day)}
 	crop_of = crop_of_groups()
 	planned = week["planned"] if week else _planned_by_line(day, farm)
-	discard = cint(stock._config()["discard_age"])
+	age_of = _discard_ages()
 	counted = pool["held"] + pool["expected_plan"]
 	roll_left = max(0.0, cut_day_total(sup, rolling) - counted)
 	prod_left = max(0.0, sup["harvested"] + to_cut - counted)
@@ -2145,7 +2201,7 @@ def _line_view(day, farm, pool, rows, longer, sup, rolling, to_cut, week=None):
 				}
 			)
 		row["substitutes"] = subs
-		if left > 0 and sup["free"] > 0 and (sup["oldest"] or 0) + days_out >= discard:
+		if left > 0 and sup["free"] > 0 and (sup["oldest"] or 0) + days_out >= cint(age_of(ln.item_code)):
 			checks.append(
 				{
 					"code": "delivery",
@@ -2391,8 +2447,21 @@ def confirm_lines(
 			frappe.throw(_("Choose a team for this confirmation."))
 		# the line is processed at its team's sales farm: confirmed there, on that sales farm's plan -- one order
 		# can have its lines (or its mixes) packed by teams of different sales farms
+		if want > 0 and chosen.get(soi):
+			from upande_packhouse.api.v2.sea_freight_plan import check_greenhouse_location
+
+			# a sea freight line's greenhouses never cut more than the order has left
+			cut = sum(flt(v) for v in chosen[soi].values())
+			if cut > room + 0.0001:
+				frappe.throw(
+					_(
+						"{0} {1}: the greenhouses add up to {2} stems, but only {3} are left to confirm on the order."
+					).format(ln.parent, ln.item_code, int(cut), int(room))
+				)
+
+			check_greenhouse_location(ln.item_code, chosen[soi], line_team)
 		sales_farm = home.get(line_team) or farm
-		own = _stock_farms(sales_farm)
+		own = _own_farms(sales_farm)
 		stock_farm = next(
 			(f for f in (item.get("stock_farm"), plans.farm_for_line(soi)) if f and f in own), sales_farm
 		)
@@ -2708,7 +2777,7 @@ def set_processing_farm(sales_order):
 		if not farm:
 			continue
 		farms.add(farm)
-		own = set(_stock_farms(farm))
+		own = set(_own_farms(farm))
 		for c in confs:
 			# a stock farm of the team's sales farm is kept: only a farm of another sales farm moves
 			stock_farm = c.farm if c.farm in own else farm

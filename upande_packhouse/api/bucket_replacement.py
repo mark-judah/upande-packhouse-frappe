@@ -7,6 +7,8 @@
 # the stock entries that traded the two. The replaced bucket stays "Open" (missing)
 # until it is shelved again or issued (Found), or someone marks it Discarded / Written Off.
 
+from datetime import timedelta
+
 import frappe
 from frappe import _
 
@@ -69,9 +71,99 @@ def record(
 	from upande_packhouse.api import not_found_report
 
 	doc.update(not_found_report.for_replacement())
+	if doc.reason == "Missing":
+		hit = already_issued(
+			[
+				{
+					"name": "_",
+					"old_bucket": old_bucket,
+					"reported_at": doc.reported_at,
+					"order_pick_list": opl_name,
+				}
+			]
+		).get("_")
+		if hit:
+			doc.status = "Found"
+			doc.resolved_at = doc.reported_at
+			doc.resolution = issued_text(hit)
 	doc.insert(ignore_permissions=True)
 	not_found_report.attach_photo(doc.get("shelf_photo"), "Bucket Replacement", doc.name, "shelf_photo")
 	return doc.name
+
+
+ISSUED_LOOKBACK_DAYS = 2
+
+
+def already_issued(reports):
+	"""{report name: the pick list the bucket was already issued to} for missing reports whose bucket had been
+	issued to another order before it was reported (in the same journey: not harvested again in between) -- the
+	bucket was not missing, the order that reported it was simply too late for it.
+
+	`reports`: dicts with name, old_bucket (or bucket), reported_at, order_pick_list."""
+	reps = [
+		r
+		for r in reports
+		if (r.get("old_bucket") or r.get("bucket")) and r.get("reported_at") and r.get("name")
+	]
+	if not reps:
+		return {}
+	ats = [frappe.utils.get_datetime(r["reported_at"]) for r in reps]
+	lo = min(ats) - timedelta(days=ISSUED_LOOKBACK_DAYS)
+	hi = max(ats)
+	buckets = sorted({(r.get("old_bucket") or r.get("bucket")).upper() for r in reps})
+	issues, harvests = {}, {}
+	for i in range(0, len(buckets), 1000):
+		chunk = tuple(buckets[i : i + 1000])
+		for x in frappe.db.sql(
+			"""SELECT UPPER(pli.bucket) AS bucket, pli.parent AS opl, MAX(pli.issued_at) AS issued_at,
+			       MAX(pli.team) AS team, SUM(pli.stock_qty) AS stems, opl.order_name, opl.sales_order
+			FROM `tabPick List Item` pli
+			JOIN `tabOrder Pick List` opl ON opl.name = pli.parent
+			WHERE pli.bucket IN %(b)s AND pli.issued = 1 AND pli.issued_at BETWEEN %(lo)s AND %(hi)s
+			GROUP BY UPPER(pli.bucket), pli.parent, opl.order_name, opl.sales_order""",
+			{"b": chunk, "lo": lo, "hi": hi},
+			as_dict=True,
+		):
+			issues.setdefault(x.bucket, []).append(x)
+		for x in frappe.db.sql(
+			"""SELECT UPPER(custom_bucket_id) AS bucket, TIMESTAMP(posting_date, posting_time) AS at
+			FROM `tabStock Entry`
+			WHERE docstatus = 1 AND stock_entry_type = 'Harvesting' AND custom_bucket_id IN %(b)s
+			  AND posting_date BETWEEN %(lo)s AND %(hi)s""",
+			{"b": chunk, "lo": lo.date(), "hi": hi.date()},
+			as_dict=True,
+		):
+			harvests.setdefault(x.bucket, []).append(x.at)
+	out = {}
+	for r, at in zip(reps, ats, strict=True):
+		b = (r.get("old_bucket") or r.get("bucket")).upper()
+		hit = None
+		for x in issues.get(b, []):
+			t = frappe.utils.get_datetime(x.issued_at)
+			if x.opl == r.get("order_pick_list") or not (
+				at - timedelta(days=ISSUED_LOOKBACK_DAYS) <= t <= at
+			):
+				continue
+			if any(t < h <= at for h in harvests.get(b, [])):
+				continue  # harvested again since: that issue was an earlier journey
+			if not hit or t > frappe.utils.get_datetime(hit.issued_at):
+				hit = x
+		if hit:
+			out[r["name"]] = {
+				"opl": hit.opl,
+				"order": hit.order_name or hit.sales_order or hit.opl,
+				"issued_at": str(hit.issued_at),
+				"team": hit.team or "",
+				"stems": int(hit.stems or 0),
+			}
+	return out
+
+
+def issued_text(hit):
+	when = frappe.utils.format_datetime(hit["issued_at"], "dd-MM HH:mm")
+	if hit.get("stems"):
+		return _("Issued {0} stems to {1} at {2}").format(hit["stems"], hit["order"], when)
+	return _("Issued to {0} at {1}").format(hit["order"], when)
 
 
 def mark_found(bucket_id, shelf=None, farm=None, resolution=None):

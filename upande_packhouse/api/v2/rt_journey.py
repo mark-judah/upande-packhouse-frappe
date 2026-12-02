@@ -1625,15 +1625,35 @@ def build(R, now_ts=None, hub="", pseudo_start=None):
 				c.setdefault("bas", []).append(b)
 
 	# --- replacements ---------------------------------------------------------------------
+	from upande_packhouse.api import bucket_replacement
+
+	issued_before = bucket_replacement.already_issued(
+		[
+			x
+			for x in R["replacements"]
+			if _up(x.get("old_bucket")) == _up(bucket) and x.get("reason") == "Missing"
+		]
+	)
 	for x in R["replacements"]:
 		old = _up(x.get("old_bucket")) == _up(bucket)
+		hit = issued_before.get(x.get("name")) if old else None
 		during = (
 			"during a transfer"
 			if (x.get("trip") or x.get("vehicle") or (hub and x.get("farm") and _up(x["farm"]) != _up(hub)))
 			else "while issuing"
 		)
 		order = x.get("order_name") or x.get("order_pick_list") or "an order"
-		if old and not x.get("new_bucket"):
+		if hit:
+			title = "%s; %s did not find it" % (bucket_replacement.issued_text(hit), order)
+			line = " · ".join(
+				y
+				for y in (
+					("replaced by %s" % x["new_bucket"]) if x.get("new_bucket") else "no replacement",
+					("expected on %s" % x["expected_shelf"]) if x.get("expected_shelf") else "",
+				)
+				if y
+			)
+		elif old and not x.get("new_bucket"):
 			title = "Reported not found %s: no replacement" % during
 			line = " · ".join(
 				y
@@ -1679,8 +1699,10 @@ def build(R, now_ts=None, hub="", pseudo_start=None):
 			where=x.get("farm") or "",
 			who=_who(x.get("reported_by")),
 			line=line,
-			tone="warn" if x.get("status") == "Open" else "",
+			tone="info" if hit else "warn" if x.get("status") == "Open" else "",
 			facts=[
+				["Already issued to", hit and hit["order"]],
+				["Issued at", hit and hit["issued_at"]],
 				["Old bucket", x.get("old_bucket")],
 				["New bucket", x.get("new_bucket")],
 				["Status", x.get("status")],
@@ -2057,6 +2079,91 @@ def build(R, now_ts=None, hub="", pseudo_start=None):
 	return {"cycles": out, "unplaced": unplaced, "counts": counts}
 
 
+MOMENT_S = 120
+_TONE_RANK = {"ok": 0, "info": 1, "": 2, "mute": 2, "warn": 3, "bad": 4}
+
+
+def _fold(s):
+	"""How a step folds into the main step of the same moment: "drop" (it says what the main step says), "flag" (a
+	warning on the main step), "line" (a detail of it); None: a step of its own."""
+	st, title = s.get("stage") or "", s.get("title") or ""
+	if s["ev"] == "anomaly" or st in ("Removed from wrong shelf", "Arrived without a trip"):
+		return "flag"
+	if st == "Shelved at sales farm" or s.get("ghost_close"):
+		return "drop"
+	if s["ev"] == "allocate" and title.startswith("Allocation record"):
+		return "drop"
+	if title == "Off the shelf: issued":
+		return "drop"
+	if s["ev"] in ("transfer_req", "pack") or title == "Taken off the shelf for transfer":
+		return "line"
+	return None
+
+
+def _fold_line(s):
+	title = s.get("title") or ""
+	if title == "Taken off the shelf for transfer":
+		return "taken off %s" % s["where"] if s.get("where") else ""
+	if s["ev"] == "pack":
+		return title.lower()
+	return s.get("line") or title
+
+
+def _merge_moments(steps):
+	"""One step per moment: the records one scan leaves (the shelving, the wrong shelf it was taken off, the reuse
+	anomaly, the trip it arrived without; the allocation, its record, the transfer request) become one step, the
+	others its flags and details."""
+	out, i = [], 0
+	while i < len(steps):
+		j, t0 = i + 1, _dt(steps[i]["t"])
+		while (
+			j < len(steps)
+			and t0
+			and _dt(steps[j]["t"])
+			and (_dt(steps[j]["t"]) - t0).total_seconds() <= MOMENT_S
+		):
+			j += 1
+		group = steps[i:j]
+		main = next((x for x in group if _fold(x) is None), None)
+		if not main or len(group) == 1:
+			out.extend(group)
+			i = j
+			continue
+		wrong_shelf = any(x.get("stage") == "Removed from wrong shelf" for x in group)
+		keep = []
+		for x in group:
+			how = _fold(x)
+			if x is main:
+				continue
+			if how is None:
+				keep.append(x)
+				continue
+			if how == "drop" and x.get("ghost_close") and not wrong_shelf:
+				how = "flag"
+			if how == "flag":
+				main["flags"].append(x["title"] + (": " + x["line"] if x.get("line") else ""))
+				if _TONE_RANK.get(x.get("tone") or "", 2) > _TONE_RANK.get(main.get("tone") or "", 2):
+					main["tone"] = "warn" if x.get("tone") == "bad" else x.get("tone")
+			elif how == "line":
+				extra = _fold_line(x)
+				if extra and extra not in (main.get("line") or ""):
+					main["line"] = " · ".join(y for y in (main.get("line"), extra) if y)
+			main.setdefault("merged", []).append(x)
+			main["flags"].extend(f for f in x.get("flags") or [] if f not in main["flags"])
+			main["facts"] = (main.get("facts") or []) + [[x["title"], ""]] + (x.get("facts") or [])
+			main["docs"] = (main.get("docs") or []) + [
+				d for d in x.get("docs") or [] if d not in (main.get("docs") or [])
+			]
+		out.extend(sorted([main] + keep, key=lambda x: x["t"]))
+		i = j
+	prev = None
+	for s in out:
+		if prev and prev["t"] and s["t"]:
+			s["gap_h"] = max(0.0, _hours(prev["t"], s["t"]) or 0.0)
+		prev = s
+	return out
+
+
 def finish_cycle(c, R, now_ts, ghost_rows, hub):
 	evs = sorted(c["ev"], key=lambda e: (e["t"], ORDER.get(e["ev"], 9)))
 	ledger = [e for e in evs if e.get("ledger")]
@@ -2192,7 +2299,7 @@ def finish_cycle(c, R, now_ts, ghost_rows, hub):
 		"start_date": (steps[0]["t"] if steps else c["start"])[:10],
 		"end_date": (steps[-1]["t"] if steps else "")[:10],
 		"flags": flags,
-		"steps": steps,
+		"steps": _merge_moments(steps),
 		"ledger": ledger,
 		"is_latest": False,
 		"counts": {k: kinds.count(k) for k in set(kinds)},

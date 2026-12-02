@@ -41,10 +41,16 @@ def received_unshelved(*, farms=None, varieties=None, lengths=None):
 	bucket_id, farm, variety, stem_length, stems, cold_room, received_on, harvest_date, age_days, stock_entry."""
 	if farms is not None and not farms:
 		return []
-	cfg = stock._config()
+	from upande_packhouse.upande_packhouse.page.sales_allocation_v2.sales_allocation_v2 import (
+		longest_discard_age,
+	)
+
+	cfg = dict(stock._config())
+	# read back as far as the longest discard age set; each bucket is then held to its own variety's
+	cfg["longest_discard_age"] = longest_discard_age(cfg["discard_age"])
 	key = "allocation_received:%s:%s:%s" % (
 		tuple(sorted(farms)) if farms is not None else "*",
-		cfg["discard_age"],
+		cfg["longest_discard_age"],
 		today(),
 	)
 	rows = _cached(key, lambda: _received_unshelved(tuple(farms) if farms is not None else None, cfg))
@@ -54,10 +60,13 @@ def received_unshelved(*, farms=None, varieties=None, lengths=None):
 
 def _received_unshelved(farms, cfg):
 	varieties = lengths = None
-	discard_age = cfg["discard_age"]
+	from upande_packhouse.upande_packhouse.page.sales_allocation_v2.sales_allocation_v2 import (
+		variety_discard_ages,
+	)
+
 	farm_cfg = cfg["farm_config"]
 	since = add_days(
-		today(), -min(int(math.ceil(discard_age)), 365)
+		today(), -min(math.ceil(cfg.get("longest_discard_age") or cfg["discard_age"]), 365)
 	)  # a year is plenty: nothing waits that long
 	params = {
 		"rt": RECEIPT_TYPES,
@@ -129,6 +138,12 @@ def _received_unshelved(farms, cfg):
 		for r in rows:
 			got = getdate(r.received_on)
 			r.harvest_date = max((d for d in harvests.get(r.bucket_id, []) if d <= got), default=None)
+	if rows:
+		# sea freight buckets belong to their order: never stock for the plan, never waiting for a shelf
+		from upande_packhouse.api.sea_freight import sea_freight_receipts
+
+		sea_freight = sea_freight_receipts([r.stock_entry for r in rows])
+		rows = [r for r in rows if r.stock_entry not in sea_freight]
 	if not rows:
 		return []
 	allocated = {
@@ -140,11 +155,14 @@ def _received_unshelved(farms, cfg):
 		)
 	}
 	out, now = [], getdate(today())
+	# each variety's own discard age (its item group's, else the default)
+	age_of = variety_discard_ages({r.variety for r in rows}, cfg["discard_age"])
 	for r in rows:
 		if r.bucket_id in allocated:
 			continue
 		anchor = r.harvest_date or r.received_on
 		age = (now - getdate(anchor)).days if anchor else 0
+		discard_age = age_of.get(r.variety, cfg["discard_age"])
 		limit = farm_cfg.get(r.farm, {}).get("max_allocation_age", discard_age)
 		if age > limit or age >= discard_age:
 			continue

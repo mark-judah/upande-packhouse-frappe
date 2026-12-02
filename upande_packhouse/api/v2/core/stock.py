@@ -146,7 +146,12 @@ def bucket_rows(*, farms=None, varieties=None, lengths=None, rose=None, company=
 
 	held_ids = reserved_bucket_ids()
 	cfg = _config()
-	discard_age = cfg["discard_age"]
+	from upande_packhouse.upande_packhouse.page.sales_allocation_v2.sales_allocation_v2 import (
+		variety_discard_ages,
+	)
+
+	# each variety's own discard age (its item group's, else the default)
+	age_of = variety_discard_ages({r.variety for r in rows}, cfg["discard_age"])
 	fc = cfg["farm_config"]
 	# cooling counts from when the bucket reached a cold store, at whichever farm, not from its shelving
 	# only a farm with cooling hours set can have a bucket still cooling: the receipts of every other farm's
@@ -175,6 +180,7 @@ def bucket_rows(*, farms=None, varieties=None, lengths=None, rose=None, company=
 			r.over_allocated = max(0.0, a - stems)
 		farm_cfg = fc.get(r.shelf_farm, {})
 		age = r.age_days if r.age_days is not None else 0
+		discard_age = age_of.get(r.variety, cfg["discard_age"])
 		r.too_old = age > farm_cfg.get("max_allocation_age", discard_age) or age >= discard_age
 		r.hours_cooled = cooled.get(r.bucket_id, r.hours_on_shelf or 0)
 		r.cooling = (r.hours_cooled or 0) < farm_cfg.get("cooling_hours", 0)

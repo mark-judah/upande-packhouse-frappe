@@ -50,19 +50,30 @@ def third_farm_shelving_block(bucket_id, farm):
 
 
 def wait_at_third_farm(bucket_id, farm, shelf_id=None):
-	"""Shelved at `farm` while in transit to another sales farm from another farm: its open pick rows wait at
-	`farm` (on `shelf_id`), off the truck and off the trips that recorded it. Returns the pick lists touched."""
+	"""Shelved at `farm` on its way to another sales farm from another farm -- off a truck, or carried there
+	without one while its farm still waited for a truck (or had it on a trolley): its open pick rows wait at
+	`farm` (on `shelf_id`), off the truck and off the trips that recorded it, so `farm` sends it on and the farm
+	it left no longer asks for it. Rows waiting at the farm are this harvest's only (a reused bucket's older
+	rows are not its flowers). Returns the pick lists touched."""
 	if not bucket_id or not farm:
 		return []
+	since = frappe.db.sql(
+		"""SELECT MAX(TIMESTAMP(posting_date, posting_time)) FROM `tabStock Entry`
+		WHERE docstatus = 1 AND stock_entry_type = 'Harvesting' AND custom_bucket_id = %s""",
+		bucket_id,
+	)[0][0]
 	rows = frappe.db.sql(
 		"""SELECT pli.name, pli.parent,
 		       COALESCE(NULLIF(pli.farm, ''), SUBSTRING_INDEX(pli.source_warehouse, ' ', 1)) AS row_farm
 		FROM `tabPick List Item` pli
 		JOIN `tabOrder Pick List` opl ON opl.name = pli.parent AND opl.docstatus < 2
 		WHERE pli.parenttype = 'Order Pick List' AND pli.bucket = %(b)s
-		  AND IFNULL(pli.in_transit, 0) = 1
-		  AND IFNULL(pli.shelved, 0) = 0 AND IFNULL(pli.issued, 0) = 0""",
-		{"b": bucket_id},
+		  AND (IFNULL(pli.in_transit, 0) = 1
+		       OR ((IFNULL(pli.awaiting_transfer, 0) = 1 OR IFNULL(pli.loaded_in_trolley, 0) = 1)
+		           AND (%(since)s IS NULL OR pli.creation >= %(since)s)))
+		  AND IFNULL(pli.shelved, 0) = 0 AND IFNULL(pli.issued, 0) = 0
+		  AND IFNULL(pli.not_found, 0) = 0""",
+		{"b": bucket_id, "since": since},
 		as_dict=True,
 	)
 	here = farm.lower()

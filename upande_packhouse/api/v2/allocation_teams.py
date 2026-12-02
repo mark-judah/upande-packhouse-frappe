@@ -923,7 +923,9 @@ def get_confirmation_summary(
 		return out
 	day, farm = pg._day(delivery_date), farm or pg._default_farm()
 	plan = pg._plan_name(day, farm)
-	lines = {ln.name: ln for ln in pg._lines_for(day, farm)}
+	# a line of any location confirmed for a team of this sales farm is on its plan
+	lines = {ln.name: ln for ln in pg._lines(day)}
+	mine = {ln.name for ln in pg._lines_for(day, farm)}
 	boxes = box_keys(list(lines.values()))
 	empty = {"confirmed": 0, "rolling": 0, "production": 0, "changed": 0, "left": 0, "lines_left": 0}
 	if not plan:
@@ -1071,36 +1073,6 @@ def get_confirmation_summary(
 		)
 		totals["left"] += left
 		totals["lines_left"] += 1 if left > 0.5 else 0
-	# every line of an order the plan has started: the ones not planned yet show too, to be planned
-	for ln in lines.values():
-		o = orders.get(ln.parent)
-		if not o or ln.name in by_line or flt(ln.ordered_stems) <= flt(ln.allocated_stems):
-			continue
-		o["ordered"] += flt(ln.ordered_stems)
-		o["items"].append(
-			{
-				"soi": ln.name,
-				"variety": "{0} {1}".format(ln.item_code, ln.custom_length or "").strip(),
-				"mix_name": ln.custom_mix_name or "",
-				**_box_of(ln, boxes),
-				"pool_variety": ln.item_code,
-				"pool_length": ln.custom_length or "",
-				"note": ln.custom_mix_name if mix_key(ln) else "",
-				"ordered": flt(ln.ordered_stems),
-				"confirmed": 0.0,
-				"revised": None,
-				"held": 0.0,
-				"expected": 0.0,
-				"rolling": 0.0,
-				"production": 0.0,
-				"done": [],
-				"result": _("Not planned"),
-				"kind": "red",
-				"not_planned": 1,
-			}
-		)
-		totals["left"] += flt(ln.ordered_stems) - flt(ln.allocated_stems)
-		totals["lines_left"] += 1
 	names = dict(
 		frappe.db.sql(
 			"SELECT name, custom_order_name FROM `tabSales Order` WHERE name IN %(s)s",
@@ -1117,7 +1089,11 @@ def get_confirmation_summary(
 	out = sorted(orders.values(), key=lambda o: (not o["seq"], o["seq"], o["team"], o["customer"] or ""))
 	totals["orders"] = len(out)
 	totals["lines"] = sum(len(o["items"]) for o in out)
-	totals["all_lines"] = sum(1 for ln in lines.values() if ln.parent in orders) if team else len(lines)
+	totals["all_lines"] = (
+		sum(1 for ln in lines.values() if ln.parent in orders)
+		if team
+		else len((mine - _confirmed_elsewhere(mine, plan)) | (set(by_line) & set(lines)))
+	)
 	return {
 		"success": True,
 		"delivery_date": day,
@@ -1126,6 +1102,19 @@ def get_confirmation_summary(
 		"totals": totals,
 		"teams": sorted(teams),
 	}
+
+
+def _confirmed_elsewhere(sois, plan):
+	"""The lines confirmed for a team of another sales farm: on that farm's plan, not this one's."""
+	if not sois:
+		return set()
+	return set(
+		frappe.get_all(
+			"Allocation Confirmation",
+			filters={"sales_order_item": ("in", list(sois)), "plan": ("!=", plan), "status": ("in", KEPT)},
+			pluck="sales_order_item",
+		)
+	)
 
 
 def _first_confirmed(plan):

@@ -292,6 +292,7 @@ class TestColdRoomFloor(IntegrationTestCase):
 		with (
 			patch.object(frappe.db, "sql", sql),
 			patch.object(cr.bucket_cycle, "index", lambda: idx),
+			patch("upande_packhouse.api.sea_freight.sea_freight_receipts", lambda entries: set()),
 		):
 			return cr._not_shelved(frappe._dict(farms=None, from_date=None, to_date=None))
 

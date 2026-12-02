@@ -122,6 +122,15 @@ def evs(c, ev):
 	return [s for s in c["steps"] + c["ledger"] if s["ev"] == ev]
 
 
+def flat(c):
+	"""A journey's steps with the records folded into them (one step per moment)."""
+	out = []
+	for s in c["steps"]:
+		out.append(s)
+		out.extend(s.get("merged") or [])
+	return out
+
+
 class TestCycles(unittest.TestCase):
 	def test_scans_of_one_receiving_are_one_journey_and_next_harvest_starts_another(self):
 		res = RJ.build_bucket(R(ses=two_cycles()))
@@ -248,8 +257,8 @@ class TestDiscardAndAnomaly(unittest.TestCase):
 			harvest_stock_entry="H2",
 		)
 		c1, c2 = cyc(RJ.build_bucket(R(ses=two_cycles(), anomalies=[a])))
-		self.assertTrue([s for s in c2["steps"] if s.get("anomaly") and not s.get("leftover")])
-		self.assertTrue([s for s in c1["steps"] if s.get("leftover")])
+		self.assertTrue([s for s in flat(c2) if s.get("anomaly") and not s.get("leftover")])
+		self.assertTrue([s for s in flat(c1) if s.get("leftover")])
 		self.assertTrue(any("anomaly" in f["text"].lower() for f in c2["flags"]))
 
 	def test_skipped_transfer_placed_by_time(self):
@@ -285,7 +294,7 @@ class TestDiscardAndAnomaly(unittest.TestCase):
 			order_pick_list="OPL-1",
 		)
 		c1, c2 = cyc(RJ.build_bucket(R(ses=two_cycles(), anomalies=[a])))
-		shown = [s for s in c2["steps"] if s.get("anomaly") == "Transfer Incomplete"]
+		shown = [s for s in flat(c2) if s.get("anomaly") == "Transfer Incomplete"]
 		self.assertEqual(len(shown), 1)
 		self.assertIn("never completed", shown[0]["title"])
 		facts = {f[0]: f[1] for f in shown[0]["facts"]}
@@ -306,7 +315,7 @@ class TestDiscardAndAnomaly(unittest.TestCase):
 			harvest_stock_entry="H2",
 		)
 		c1, c2 = cyc(RJ.build_bucket(R(ses=two_cycles(), anomalies=[a])))
-		self.assertTrue([s for s in c2["steps"] if s.get("anomaly") and not s.get("leftover")])
+		self.assertTrue([s for s in flat(c2) if s.get("anomaly") and not s.get("leftover")])
 
 
 class TestAllocation(unittest.TestCase):
@@ -709,10 +718,10 @@ class TestJtestFindings(unittest.TestCase):
 		p2 = pli("OPL2", "P2", created="2026-10-01 15:30:00", sales_order_item="I2")
 		c1, c2 = cyc(RJ.build_bucket(R(ses=two_cycles(), pli=[p1, p2], bas=[bas], bas_alloc=al)))
 		self.assertEqual(
-			[s["title"] for s in c1["steps"] if s.get("bas")], ["Allocation record: 20 stems on 1 order line"]
+			[s["title"] for s in flat(c1) if s.get("bas")], ["Allocation record: 20 stems on 1 order line"]
 		)
 		self.assertEqual(
-			[s["title"] for s in c2["steps"] if s.get("bas")], ["Allocation record: 30 stems on 1 order line"]
+			[s["title"] for s in flat(c2) if s.get("bas")], ["Allocation record: 30 stems on 1 order line"]
 		)
 
 	def test_skipped_transfer_anomaly_closes_the_remote_shelving_row(self):
@@ -764,3 +773,54 @@ class TestJtestFindings(unittest.TestCase):
 			)
 		)[1]
 		self.assertEqual(c2["stage"]["label"], "Awaiting transfer")
+
+
+class TestOneStepPerMoment(unittest.TestCase):
+	def test_the_records_of_one_scan_are_one_step(self):
+		e = RJ._e
+		steps = [
+			e("allocate", "2026-12-02 12:29:00", "Allocated to TFC FT-05984", line="200 stems · 1 row"),
+			e("allocate", "2026-12-02 12:29:01", "Allocation record: 200 stems on 1 order line"),
+			e("transfer_req", "2026-12-02 12:29:02", "Requested for transfer", line="KPT-H25T → Kapkolia"),
+			e("shelve", "2026-12-02 18:30:00", "Shelved", where="KPK-J28M · Kapkolia"),
+			e(
+				"shelve",
+				"2026-12-02 18:30:01",
+				"Removed from a wrong shelf",
+				stage="Removed from wrong shelf",
+			),
+			e("anomaly", "2026-12-02 18:30:02", "Reuse anomaly: Transfer step was skipped", tone="bad"),
+			e(
+				"transfer_transit",
+				"2026-12-02 18:30:03",
+				"Arrived without a trip",
+				stage="Arrived without a trip",
+			),
+			e(
+				"transfer_recv",
+				"2026-12-02 18:30:04",
+				"Shelved at the packhouse",
+				stage="Shelved at sales farm",
+			),
+			e("clear", "2026-12-02 18:30:05", "Left the shelf (not recorded)", ghost_close="SL1"),
+		]
+		out = RJ._merge_moments(steps)
+		self.assertEqual([s["title"] for s in out], ["Allocated to TFC FT-05984", "Shelved"])
+		self.assertEqual(out[0]["line"], "200 stems · 1 row · KPT-H25T → Kapkolia")
+		self.assertEqual(
+			[f.split(":")[0] for f in out[1]["flags"]],
+			["Removed from a wrong shelf", "Reuse anomaly", "Arrived without a trip"],
+		)
+		self.assertEqual(out[1]["tone"], "warn")
+		self.assertEqual(len(out[1]["merged"]), 5)
+
+	def test_steps_of_their_own_stay_apart(self):
+		e = RJ._e
+		steps = [
+			e("harvest", "2026-12-02 11:34:04", "Harvested"),
+			e("grade", "2026-12-02 11:34:15", "Graded"),
+			e("issue", "2026-12-02 16:15:00", "Off the shelf: issued"),
+		]
+		self.assertEqual(
+			[s["title"] for s in RJ._merge_moments(steps)], ["Harvested", "Graded", "Off the shelf: issued"]
+		)

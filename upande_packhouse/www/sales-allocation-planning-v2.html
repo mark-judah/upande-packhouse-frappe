@@ -14,7 +14,7 @@
     <label class="apx-pill">Sales farm<select id="pg-farm" aria-label="Sales farm">{% for f in sales_farms %}<option value="{{ f }}"{% if f == default_farm %} selected{% endif %}>{{ f }}</option>{% endfor %}</select></label>
     <label class="apx-pill" id="pg-date-wrap"><span id="pg-date-lbl">Delivery</span><input type="date" id="pg-date" aria-label="Delivery date"></label>
     <label class="apx-pill" id="pg-week-wrap">Week<select id="pg-week" aria-label="Week"></select></label>
-    <label class="apx-pill" id="pg-okind-wrap">Orders<select id="pg-okind" aria-label="Orders"><option value="">Export</option><option value="qualityb">Quality B</option><option value="seafreight">Sea freight</option></select></label>
+    <label class="apx-pill" id="pg-okind-wrap">Orders<select id="pg-okind" aria-label="Orders" autocomplete="off"><option value="">Export</option><option value="qualityb">Quality B</option><option value="seafreight">Sea freight</option></select></label>
     <label class="apx-pill" id="pg-sumteam-wrap" hidden>Team<select id="pg-sumteam" aria-label="Team"><option value="">All teams</option></select></label>
     <label class="apx-pill" id="pg-sumq-wrap" hidden><input type="search" id="pg-sumq" placeholder="Customer, order, variety, mix" aria-label="Search customers, orders, varieties and mixes" autocomplete="off"></label>
   </div>
@@ -403,14 +403,9 @@
   /* the open order's or variety's table keeps its column titles in view while its pane scrolls */
   #pg-detail .apx-tablecard,#pg-detail .apx-tablecard .ph-table-wrap{overflow:visible}
   #pg-detail .apx-tablecard{min-width:100%;width:max-content;box-sizing:border-box}
-  /* an open order: its header stays put, only its table scrolls (both ways), column titles kept in view */
-  #pg-detail:has(#pg-o-all) .apx-tablecard{width:100%;max-width:100%;min-width:0;overflow:hidden}
-  #pg-detail:has(#pg-o-all) .apx-tablecard .ph-table-wrap{overflow:auto;max-width:100%}
+  /* an open order: the whole panel scrolls, its header with the table, column titles kept in view */
   @media (min-width:981px){
-    .apx .pg-grid>.pg-detail:has(#pg-o-all){overflow:hidden}
-    .apx .pg-grid>.pg-detail:has(#pg-o-all)>.apx-card:first-child{flex:none}
-    .apx .pg-grid>.pg-detail:has(#pg-o-all)>.apx-tablecard{flex:1 1 auto;min-height:0;display:flex;flex-direction:column}
-    .apx .pg-grid>.pg-detail:has(#pg-o-all)>.apx-tablecard>.ph-table-wrap{flex:1 1 auto;min-height:0}
+    .apx .pg-grid>.pg-detail:has(#pg-o-all)>*{flex:none}
   }
   #pg-detail .apx-tablecard thead th{position:sticky;top:0;z-index:3;background:#fff;box-shadow:inset 0 -1px 0 rgba(10,10,10,.08)}
   .apx-table{width:100%;border-collapse:collapse;font-size:13px;min-width:1100px}
@@ -567,7 +562,7 @@
   // Every planning call carries the Orders filter (export, or Quality B) on the screens that show it.
   // sea freight is always planned by order (greenhouse, then confirm per greenhouse)
   const groupOf = () => (S.orderKind === "seafreight" ? "order" : S.group);
-  const pgCallRaw = (method, args, opts) => PH.call(method, { ...(args || {}), order_kind: S.orderKind && WEEK_MODES.includes(S.mode) ? S.orderKind : "" }, opts);
+  const pgCallRaw = (method, args, opts) => PH.call(method, { ...(args || {}), order_kind: S.orderKind && WEEK_MODES.includes(S.mode) ? S.orderKind : "", every_farm: PLAN_MODES.includes(S.mode) ? 1 : 0 }, opts);
   // Sea freight lines come with their greenhouses (and the default one): kept per line for the picker beside the team
   const sfKeep = (x) => {
     if (Array.isArray(x)) return x.forEach(sfKeep);
@@ -617,17 +612,21 @@
   const shiftDay = (v, k) => { const d = parseYmd(v); d.setDate(d.getDate() + k); return ymd(d); };
   const procDay = (v) => shiftDay(v, -1);
   const WEEK_MODES = ["unconfirmed", "checks", "nonmoving", "summary", "confirmed"];
+  // the Plan tab plans every location's orders: the sales farm comes in once a line is confirmed
+  const PLAN_MODES = ["unconfirmed", "checks", "nonmoving"];
   const parseYmd = (v) => { const [y, m, d] = String(v).split("-").map(Number); return new Date(y, m - 1, d); };
   const realDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v || "") && +String(v).slice(0, 4) >= 1900;
   // the week opens on the default delivery date's week (tomorrow's), not on next week
   const defaultDate = $("pg-head").dataset.defaultDate;
   // the page opens on one delivery day, two days from today (the server's default), picked in the date box
-  const st = PH.state({ date: defaultDate, tab: "unconfirmed", week: realDate(defaultDate) ? isoWeek(parseYmd(defaultDate)) : nextWeek, day: realDate(defaultDate) ? "1" : "" });
+  const st = PH.state({ date: defaultDate, tab: "unconfirmed", kind: "", week: realDate(defaultDate) ? isoWeek(parseYmd(defaultDate)) : nextWeek, day: realDate(defaultDate) ? "1" : "" });
   // a link from before: ?week=day was one delivery day
   const oldDay = st.get("week") === "day";
   // the week always holds the delivery date shown beside it
   const firstWeek = realDate(st.get("date")) ? isoWeek(parseYmd(st.get("date"))) : /^\d{4}-W\d{2}$/.test(st.get("week") || "") ? st.get("week") : nextWeek;
-  const S = { mode: ["confirmed", "teams", "nonmoving", "checks", "sequence", "summary", "crops", "people", "workforce"].includes(st.get("tab")) ? st.get("tab") : "unconfirmed", date: st.get("date"), farm: document.getElementById("pg-farm").value || "", view: "all", group: "order", pick: null, tab: "pg-t-exact", teams: [], week: firstWeek, day: oldDay || st.get("day") === "1", sfOpts: {}, sfGh: {} };
+  const S = { mode: ["confirmed", "teams", "nonmoving", "checks", "sequence", "summary", "crops", "people", "workforce"].includes(st.get("tab")) ? st.get("tab") : "unconfirmed", date: st.get("date"), farm: document.getElementById("pg-farm").value || "", view: "all", group: "order", pick: null, tab: "pg-t-exact", teams: [], week: firstWeek, day: oldDay || st.get("day") === "1", sfOpts: {}, sfGh: {}, orderKind: ["qualityb", "seafreight"].includes(st.get("kind")) ? st.get("kind") : "" };
+  // the Orders filter is kept in the link: a reload asks for the orders the box shows
+  $("pg-okind").value = S.orderKind;
   // Plan & checks and the summary plan the week chosen, or one delivery day of it once a date is picked.
   const weekScope = () => !S.day;
   const inWeek = () => WEEK_MODES.includes(S.mode) && weekScope();
@@ -662,10 +661,8 @@
     // a whole week is planned: the box stays empty, so picking any day -- the one it held too -- plans that day
     inp.value = WEEK_MODES.includes(S.mode) && weekScope() ? "" : procMode() && realDate(S.date) ? procDay(S.date) : S.date || "";
     if (inp._showDate) inp._showDate();
-    // a delivery day that has passed cannot be planned any more: the calendar starts today. Any later day can be
-    // picked, the week's or another's: the date picked chooses its week
-    const now = ymd(new Date());
-    const range = WEEK_MODES.includes(S.mode) ? [now, ""] : ["", ""];
+    // any day can be picked, a past one too (it is looked at, not confirmed): the date picked chooses its week
+    const range = ["", ""];
     // the calendar may not be built yet: it reads the range when it is
     if (inp._limit) inp._limit(...range); else inp._range = range;
   }
@@ -705,7 +702,7 @@
     $("pg-group").hidden = S.orderKind === "seafreight";
     paintWeek();
     paintDate();
-    $("pg-farm").closest("label").hidden = ["people", "unconfirmed", "checks", "nonmoving"].includes(S.mode);
+    $("pg-farm").closest("label").hidden = S.mode === "people" || PLAN_MODES.includes(S.mode);
     PH.$$("#pg-modes button").forEach((x) => x.classList.toggle("is-on", x.dataset.value === (tabOf[S.mode] || S.mode)));
   }
   // the plan's two panes fill the window below the header, so only they scroll
@@ -739,12 +736,14 @@
   };
   new MutationObserver(sfPickers).observe(document.getElementById("pg-detail"), { childList: true, subtree: true });
   document.addEventListener("change", (e) => { const g = e.target.closest && e.target.closest(".pg-gh-row"); if (g) S.sfGh[g.dataset.soi] = g.value; });
-  $("pg-okind").addEventListener("change", (e) => { S.orderKind = e.target.value; S.pick = null; poolCache = {}; paintMode(); load(); });
+  $("pg-okind").addEventListener("change", (e) => { S.orderKind = e.target.value; st.set({ kind: S.orderKind }); S.pick = null; poolCache = {}; paintMode(); load(); });
   function setMode() {
     paintMode();
     requestAnimationFrame(fitGrid);
     if (S.mode === "confirmed") loadOrders(); else if (S.mode === "teams") loadTeams(); else if (S.mode === "nonmoving") loadOld(); else if (S.mode === "checks") loadChecks();
-    else if (S.mode === "sequence") loadSeq(); else if (S.mode === "summary") loadSum(); else if (S.mode === "crops") loadCrops(); else if (S.mode === "people") loadPeople(); else if (S.mode === "workforce") loadWork(); else if (board) { if (groupOf() === "order") { drawList(); return; } if (!S.pick && board.pools.length) S.pick = { variety: board.pools[0].variety, length: board.pools[0].length }; openPool(); }
+    else if (S.mode === "sequence") loadSeq(); else if (S.mode === "summary") loadSum(); else if (S.mode === "crops") loadCrops(); else if (S.mode === "people") loadPeople(); else if (S.mode === "workforce") loadWork();
+    // the Plan tab reads the board again: lines confirmed or unconfirmed meanwhile, and every farm's orders
+    else load();
   }
   $("pg-farm").addEventListener("change", () => { S.farm = $("pg-farm").value; S.pick = null; load(); });
   $("pg-group").addEventListener("click", (e) => {
@@ -1052,9 +1051,10 @@
       return;
     }
     if (!orders.length) {
-      PH.set(el, '<div class="pg-empty">Every order is confirmed.</div>');
+      const none = !(board.orders || []).length;
+      PH.set(el, '<div class="pg-empty">' + (none ? "No orders." : "Every order is confirmed.") + "</div>");
       S.pick = null;
-      PH.set($("pg-detail"), '<div class="apx-card"><div class="pg-empty">Every order is confirmed. See the Confirmation summary.</div></div>');
+      PH.set($("pg-detail"), '<div class="apx-card"><div class="pg-empty">' + (none ? "No orders." : "Every order is confirmed. See the Confirmation summary.") + "</div></div>");
       return;
     }
     if (S.mode === "unconfirmed" && !(S.pick && S.pick.order && orders.some((o) => o.sales_order === S.pick.order))) {
@@ -1066,11 +1066,16 @@
       const left = o.lines.filter((x) => openLine(x) && kindOk(x) && cropOk(x));
       return '<button type="button" class="apx-pool' + (on ? " is-on" : "") + '" data-order="' + PH.esc(o.sales_order) + '">' +
         '<span class="apx-pool__top"><b>' + PH.esc(o.customer || o.sales_order) + '</b><span class="pg-chip pg-chip--tint">' + PH.fmt.date(o.delivery_date, true) + "</span></span>" +
-        '<span class="apx-pool__sub">' + PH.esc(o.order_name || o.sales_order) + "</span>" +
+        '<span class="apx-pool__sub">' + PH.esc(o.order_name || o.sales_order) + (o.location ? " · " + PH.esc(o.location) : "") + "</span>" +
         '<span class="apx-pool__sub">' + left.length + " of " + o.lines.length + " lines to confirm · " + n(o.boxes) + " boxes</span></button>";
     }).join(""));
   }
 
+  // the farms of the team's sales farm location (null: any)
+  const teamFarms = (team) => {
+    const t = ((board && board.all_teams) || []).find((r) => r.team === team);
+    return t && t.sales_farm ? ((board.location_farms || {})[t.sales_farm] || [t.sales_farm]) : null;
+  };
   function teamOptions(value) {
     const others = ((board && board.all_teams) || []).filter((t) => t.sales_farm && t.sales_farm !== S.farm);
     return '<option value="">Choose a team</option>' + (S.teams || []).map((t) => "<option" + (t === value ? " selected" : "") + ">" + PH.esc(t) + "</option>").join("") +
@@ -1136,15 +1141,41 @@
       '<div class="apx-card apx-tablecard"><div class="ph-table-wrap"><table class="apx-table pg-ltable">' + head + "<tbody>" + sRows + mRows + "</tbody></table></div></div>");
     loadStockCells($("pg-detail"), lines.map((x) => ({ variety: x.variety, length: x.length })));
     // a team for the whole order: every line and mix takes it
-    $("pg-o-allteam").onchange = (e) => { if (e.target.value) PH.$$("#pg-detail .pg-o-team").forEach((sel) => (sel.value = e.target.value)); };
+    $("pg-o-allteam").onchange = (e) => { if (e.target.value) PH.$$("#pg-detail .pg-o-team").forEach((sel) => { sel.value = e.target.value; sel.dispatchEvent(new Event("change")); }); };
     // the stems box and the greenhouse boxes follow each other: a total typed is split again by forecast, a
     // greenhouse changed makes the total
+    // only the greenhouses on the farms where the row's team packs take stems
     PH.$$("#pg-detail tr[data-soi]").forEach((tr) => {
-      const ghs = PH.$$(".pg-o-gh", tr), stems = tr.querySelector(".pg-o-stems");
-      if (!ghs.length || !stems) return;
-      const opts = ((S.sfOpts || {})[tr.dataset.soi] || {}).greenhouses || [];
-      stems.addEventListener("change", () => { const sp = sfSplit(Math.max(0, Math.round(+stems.value || 0)), opts); ghs.forEach((i) => (i.value = sp[i.dataset.gh] || 0)); });
-      ghs.forEach((i) => i.addEventListener("input", () => { stems.value = ghs.reduce((a, g) => a + Math.max(0, Math.round(+g.value || 0)), 0); }));
+      const ghs = PH.$$(".pg-o-gh", tr), stems = tr.querySelector(".pg-o-stems"), team = tr.querySelector(".pg-o-team");
+      if (!ghs.length) return;
+      const all = ((S.sfOpts || {})[tr.dataset.soi] || {}).greenhouses || [];
+      const x = o.lines.find((y) => y.soi === tr.dataset.soi);
+      const total = () => (stems ? Math.max(0, Math.round(+stems.value || 0)) : Math.round((x && x.left) || 0));
+      const allowed = () => { const f = teamFarms(team && team.value); return all.filter((g) => !f || !g.farm || f.includes(g.farm)); };
+      // the greenhouses typed in keep their stems (never more than the line has left); the rest of the line goes
+      // to the others, by forecast
+      const typed = new Set();
+      const val = (i) => Math.max(0, Math.round(+i.value || 0));
+      const fit = (edited) => {
+        const ok = allowed(), names = new Set(ok.map((g) => g.name)), left = total();
+        [...typed].forEach((g) => { if (!names.has(g)) typed.delete(g); });
+        if (edited && names.has(edited.dataset.gh)) typed.add(edited.dataset.gh);
+        let kept = ghs.filter((i) => typed.has(i.dataset.gh) && i !== edited).reduce((a, i) => a + val(i), 0);
+        if (kept > left) { ghs.forEach((i) => { if (typed.has(i.dataset.gh) && i !== edited) i.value = 0; }); typed.clear(); kept = 0; if (edited) typed.add(edited.dataset.gh); }
+        if (edited && typed.has(edited.dataset.gh)) { edited.value = Math.min(val(edited), left - kept); kept += val(edited); }
+        const sp = sfSplit(Math.max(0, left - kept), ok.filter((g) => !typed.has(g.name)));
+        ghs.forEach((i) => {
+          const on = names.has(i.dataset.gh);
+          i.disabled = !on;
+          i.max = left;
+          if (!on) i.value = 0;
+          else if (!typed.has(i.dataset.gh)) i.value = sp[i.dataset.gh] || 0;
+        });
+      };
+      if (stems) stems.addEventListener("change", () => { typed.clear(); fit(); });
+      ghs.forEach((i) => i.addEventListener("input", () => fit(i)));
+      if (team) team.addEventListener("change", () => { typed.clear(); fit(); });
+      fit();
     });
     PH.$$("#pg-detail tr[data-soi]").forEach((tr) => {
       const ghs = PH.$$(".pg-o-gh", tr), tot = tr.querySelector(".pg-ghtot");
@@ -2664,6 +2695,8 @@
   }
 
   paintMode();
+  // the topbar's refresh: the tab on screen and the day's orders read again, the page stays as it is
+  PH.onRefresh(() => load());
   load();
 })();
 </script>

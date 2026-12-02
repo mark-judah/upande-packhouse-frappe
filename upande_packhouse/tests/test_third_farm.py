@@ -19,7 +19,9 @@ class TestWaitAtThirdFarm(unittest.TestCase):
 	def _run(self, rows, hubs, farm="Kapkolia", trips=None):
 		set_rows, dropped = [], []
 		with (
-			patch.object(tf.frappe.db, "sql", return_value=rows),
+			patch.object(
+				tf.frappe.db, "sql", side_effect=lambda q, *x, **k: [[None]] if "MAX(" in q else rows
+			),
 			patch.object(tf.frappe.db, "has_column", return_value=True),
 			patch.object(
 				tf.frappe.db, "set_value", side_effect=lambda dt, n, v: set_rows.append((n, dict(v)))

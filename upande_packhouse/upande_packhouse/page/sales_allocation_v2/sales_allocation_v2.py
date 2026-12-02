@@ -1098,9 +1098,35 @@ ORPHAN_PICKS_SQL = """
 """
 
 
+def variety_discard_ages(item_codes, default):
+	"""{variety: its discard age}: its own (Item), its item group's row, else `default` (discard_age_resolver)."""
+	try:
+		from upande_quality.upande_quality.doctype.production_settings.production_settings import (
+			discard_age_resolver,
+		)
+
+		age_for = discard_age_resolver()
+	except ImportError:
+		return {v: flt(default) for v in item_codes}
+	return {v: flt(age_for(v)) or flt(default) for v in item_codes}
+
+
+def longest_discard_age(default=None):
+	"""The longest discard age Production Settings sets anywhere (a variety's own, an item group's row, the
+	default): how far back a read of stock still under its discard age has to look."""
+	ps = frappe.get_cached_doc("Production Settings")
+	ages = [flt(default if default is not None else ps.discard_age)]
+	ages += [flt(r.discard_age) for r in ps.get("discard_age_by_item_group") or []]
+	if frappe.db.has_column("Item", "custom_discard_age"):
+		ages.append(flt(frappe.db.sql("SELECT MAX(custom_discard_age) FROM `tabItem`")[0][0]))
+	return max(ages)
+
+
 def _query_shelf_buckets(item_codes, active_farms, discard_age):
 	"""Shelf stock of these varieties at these farms, one row per (bucket, variety, length, shelf), with its
-	outstanding allocation and whether it is in transit; younger than the discard age, off discard requests."""
+	outstanding allocation and whether it is in transit; younger than each variety's discard age (its own, its
+	group's, else `discard_age`), off discard requests."""
+	ages = variety_discard_ages(item_codes, discard_age)
 	ic_placeholders = ", ".join(["%s"] * len(item_codes))
 	farm_placeholders = ", ".join(["%s"] * len(active_farms))
 	# nosemgrep: frappe-sql-format-injection -- the only holes are `%s` placeholder lists sized from len(); every value is bound
@@ -1171,10 +1197,11 @@ def _query_shelf_buckets(item_codes, active_farms, discard_age):
 			*item_codes,
 			*active_farms,
 			*item_codes,
-			discard_age,
+			max([flt(discard_age), *ages.values()]),
 		],
 		as_dict=True,
 	)
+	rows = [r for r in rows if flt(r["age_days"]) < ages.get(r["item_code"], flt(discard_age))]
 	_hold_orphan_picks(rows)
 	return rows
 
@@ -2214,7 +2241,7 @@ def explain_available(
 	variety = item["item_code"]
 	location_farms = set(tr.get("location_farms") or [])
 	active = set(tr.get("active_farms") or [])
-	discard_age = tr.get("discard_age") or 0
+	discard_age = variety_discard_ages([variety], tr.get("discard_age") or 0)[variety]
 	held_buckets = set(
 		frappe.db.sql_list(
 			"""SELECT DISTINCT drb.bucket_id FROM `tabDiscard Request Bucket` drb
@@ -2480,7 +2507,7 @@ def get_bucket_visibility_diagnostics(
 		cut_stage_list = []
 
 	config = _config_for(location)
-	discard_age = config["discard_age"]
+	discard_age = variety_discard_ages([item_code], config["discard_age"])[item_code]
 	amber_time = config["amber_time"]
 	farm_config = config["farm_config"]
 	farms_by_location = config["farms_by_location"]
@@ -5497,7 +5524,7 @@ def _replacement_candidates(anchor, farm, needed, limit=1):
 	if quality_b.is_quality_b_opl(anchor.get("parent")):
 		return quality_b.replacement_candidates(anchor, farm, needed, limit=limit)
 	config = _get_production_config()
-	discard_age = flt(config["discard_age"])
+	discard_age = variety_discard_ages([anchor.item_code], config["discard_age"])[anchor.item_code]
 	max_age = flt(config.get("farm_config", {}).get(farm, {}).get("max_allocation_age") or discard_age)
 	# The order line's length, not the replaced bucket's: a replacement obeys the order.
 	order_length = _order_length(anchor)
@@ -6450,6 +6477,12 @@ def get_substitute_varieties(
 		item_params += [r.variety for r in approved]
 	item_where = "i.disabled = 0 AND ({0})".format(" OR ".join(wanted))
 
+	# a variety's own discard age when it has one (Production Settings), else the default
+	own_age = (
+		"COALESCE(NULLIF(vi.custom_discard_age, 0), %s)"
+		if frappe.db.has_column("Item", "custom_discard_age")
+		else "%s"
+	)
 	# Find varieties that have stock on shelves at this location. In-transit
 	# buckets count: they are allocatable (see get_sales_order_items_with_buckets),
 	# so leaving them out here would understate a substitute's availability.
@@ -6486,8 +6519,9 @@ def get_substitute_varieties(
             LEFT JOIN `tabBucket Allocation Status` bas
                 ON bas.bucket_id = si.bucket_id AND bas.item_code = si.variety
                 AND COALESCE(bas.stem_length, '') = COALESCE(si.stem_length, '')
+            LEFT JOIN `tabItem` vi ON vi.name = si.variety
             WHERE s.farm IN ({farm_placeholders})
-              AND DATEDIFF(CURDATE(), COALESCE(si.harvest_date, si.date_added)) < %s
+              AND DATEDIFF(CURDATE(), COALESCE(si.harvest_date, si.date_added)) < {own_age}
               {DISCARD_EXCLUSION}
             GROUP BY si.variety
         ) stock ON stock.item_code = i.name
