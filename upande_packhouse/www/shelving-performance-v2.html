@@ -231,8 +231,10 @@
     { key: "variety", label: "Variety" },
     { key: "stems", label: "Stems", num: true },
     { key: "reported_by", label: "Reported by" },
+    { key: "orders", label: "Not found by" },
+    { key: "issued", label: "Already issued", format: (v) => v || "" },
     { key: "reported_at", label: "Reported", format: (v) => PH.fmt.datetime(v) },
-    { key: "status", label: "Status", html: (v) => badge(v, v === "Found" ? "good" : v === "Open" ? "bad" : "warn") },
+    { key: "status", label: "Status", html: (v, r) => badge(v, r.issued ? "signal" : v === "Found" ? "good" : v === "Open" ? "bad" : "warn") },
   ] });
 
   function load() {
@@ -275,9 +277,9 @@
     PH.text("#tc-greenhouses", PH.fmt.num((d.greenhouses || []).length));
     PH.text("#tc-shelvers", PH.fmt.num(t.shelvers));
     PH.text("#tc-waiting", PH.fmt.num(t.waiting));
-    PH.text("#tc-missing", PH.fmt.num(t.missing));
+    PH.text("#tc-missing", PH.fmt.num((d.missing || []).length));
     PH.text("#n-waiting", PH.fmt.num(t.waiting));
-    PH.text("#n-missing", PH.fmt.num(t.missing));
+    PH.text("#n-missing", PH.fmt.num((d.missing || []).length));
     VIEWS.forEach(renderView);
     paintView();
   }
@@ -374,8 +376,10 @@
             { key: "variety", label: "Variety" },
             { key: "stems", label: "Stems", num: true, total: true },
             { key: "reported_by", label: "Reported by" },
+            { key: "orders", label: "Not found by" },
+    { key: "issued", label: "Already issued", format: (v) => v || "" },
             { key: "reported_at", label: "Reported", format: (v) => PH.fmt.datetime(v) },
-            { key: "status", label: "Status", html: (v) => badge(v, v === "Found" ? "good" : v === "Open" ? "bad" : "warn") },
+            { key: "status", label: "Status", html: (v, r) => badge(v, r.issued ? "signal" : v === "Found" ? "good" : v === "Open" ? "bad" : "warn") },
           ],
         };
         const sorts = { days: { key: "date", dir: "desc" }, varieties: { key: "received", dir: "desc" }, shelvers: { key: "buckets", dir: "desc" }, waiting: { key: "hours", dir: "desc" } };
@@ -428,7 +432,7 @@
     greenhouses: ["greenhouse", "farm", "harvested", "received", "received_pct", "shelved", "shelved_pct", "p90_minutes", "waiting"],
     shelvers: ["name", "user", "farms", "buckets", "stems", "on_time_pct"],
     waiting: ["bucket", "farm", "variety", "stems", "source", "received_at", "received_by", "hours"],
-    missing: ["bucket", "farm", "shelf", "variety", "stems", "reported_by", "reported_at", "status"],
+    missing: ["bucket", "farm", "shelf", "variety", "stems", "orders", "reported_by", "reported_at", "status", "issued"],
   };
   document.getElementById("export").addEventListener("click", () => {
     if (!data) return;

@@ -36,6 +36,7 @@ from datetime import timedelta
 import frappe
 from frappe.utils import cint, flt, get_datetime, getdate, now_datetime
 
+from upande_packhouse.api import bucket_replacement
 from upande_packhouse.api.v2.core import region as region_core
 
 EARLY = timedelta(minutes=30)
@@ -182,15 +183,32 @@ def _shelvings(a, farms):
 def _missing(a, farms):
 	rows = frappe.db.sql(
 		"""SELECT name, farm, old_bucket AS bucket, expected_shelf, item_code AS variety, stems,
-		       reported_by, reported_at, status
+		       reported_by, reported_at, status, resolution, order_pick_list, order_name
 		FROM `tabBucket Replacement`
 		WHERE reason = 'Missing' AND DATE(reported_at) BETWEEN %(f)s AND %(t)s
-		ORDER BY reported_at DESC""",
+		ORDER BY reported_at""",
 		{"f": a["from_date"], "t": a["to_date"]},
 		as_dict=True,
 	)
 	rows = [r for r in rows if farms is None or r.farm in farms]
-	return _in_greenhouses(a, rows, "bucket", "reported_at")
+	rows = _in_greenhouses(a, rows, "bucket", "reported_at")
+	issued = bucket_replacement.already_issued(rows)
+	# one row per bucket and day: a bucket on several orders is reported by each of them, once
+	out = {}
+	for r in rows:
+		hit = issued.get(r.name)
+		key = (r.bucket.upper(), str(getdate(r.reported_at)))
+		m = out.get(key)
+		if not m:
+			m = out[key] = frappe._dict(r, orders=[], issued="", issued_to="")
+		order = r.order_name or r.order_pick_list
+		if order and order not in m.orders:
+			m.orders.append(order)
+		if hit:
+			m.issued, m.issued_to = bucket_replacement.issued_text(hit), hit["order"]
+		elif m.status != "Open":
+			m.status = r.status
+	return sorted(out.values(), key=lambda m: m.reported_at, reverse=True)
 
 
 def _called(a, farms):
@@ -288,7 +306,9 @@ def get_shelving_performance(**kw):
 	receipts = _receipts(a, farms)
 	shelvings = _shelvings(a, farms)
 	_match(receipts, shelvings)
-	missing = _missing(a, farms)
+	reported = _missing(a, farms)
+	# a bucket already issued to another order was not missing: the order that reported it came too late
+	missing = [m for m in reported if not m.issued]
 	called = _called(a, farms)
 	harvested, harvested_gh = _harvested(a, farms)
 
@@ -353,7 +373,7 @@ def get_shelving_performance(**kw):
 		if sh and (sh.shelved_by or "") in people:
 			people[sh.shelved_by or ""]["timed"].append(r["minutes"])
 	names = _names(
-		{u for u in people} | {r["received_by"] for r in waiting} | {m.reported_by for m in missing}
+		{u for u in people} | {r["received_by"] for r in waiting} | {m.reported_by for m in reported}
 	)
 	total_harvested = sum(harvested.values())
 	total_shelved = sum(p["buckets"] for p in people.values())
@@ -434,6 +454,7 @@ def get_shelving_performance(**kw):
 			"shelved_buckets": total_shelved,
 			"called": sum(x["called"] for x in rooms),
 			"missing": len(missing),
+			"already_issued": len(reported) - len(missing),
 			"missing_pct": _pct(len(missing), sum(x["called"] for x in rooms)),
 			"shelvers": len([s for s in shelvers if s["user"]]),
 		},
@@ -464,9 +485,11 @@ def get_shelving_performance(**kw):
 				"stems": flt(m.stems),
 				"reported_by": names.get(m.reported_by) or m.reported_by,
 				"reported_at": str(m.reported_at) if m.reported_at else "",
-				"status": m.status,
+				"status": "Already issued" if m.issued else m.status,
+				"orders": ", ".join(m.orders),
+				"issued": m.issued,
 			}
-			for m in missing[:ROW_LIMIT]
+			for m in reported[:ROW_LIMIT]
 		],
 		"farms": sorted(
 			f for f in {r["farm"] for r in receipts} | set(called) | {m.farm for m in missing} if f
