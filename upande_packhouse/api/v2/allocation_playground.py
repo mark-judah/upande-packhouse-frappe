@@ -1033,6 +1033,8 @@ def get_board(
 		"teams": teams_at(farm),
 		# every team with the sales farm it packs at: a team of another sales farm sends the order there
 		"all_teams": [{"team": t, "sales_farm": f} for t, f in sorted(team_sales_farms().items())],
+		# each sales farm's location: a sea freight line is cut from greenhouses where its team packs
+		"location_farms": {r.farm: _own_farms(r.farm) for r in _farms()},
 		"days_ahead": cint(plans.setting("allocation_horizon_days")),
 		"kpis": kpis,
 		"pools": pools,
@@ -2436,6 +2438,10 @@ def confirm_lines(
 			frappe.throw(_("Choose a team for this confirmation."))
 		# the line is processed at its team's sales farm: confirmed there, on that sales farm's plan -- one order
 		# can have its lines (or its mixes) packed by teams of different sales farms
+		if want > 0 and chosen.get(soi):
+			from upande_packhouse.api.v2.sea_freight_plan import check_greenhouse_location
+
+			check_greenhouse_location(ln.item_code, chosen[soi], line_team)
 		sales_farm = home.get(line_team) or farm
 		own = _own_farms(sales_farm)
 		stock_farm = next(

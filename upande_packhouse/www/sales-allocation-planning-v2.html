@@ -1072,6 +1072,11 @@
     }).join(""));
   }
 
+  // the farms of the team's sales farm location (null: any)
+  const teamFarms = (team) => {
+    const t = ((board && board.all_teams) || []).find((r) => r.team === team);
+    return t && t.sales_farm ? ((board.location_farms || {})[t.sales_farm] || [t.sales_farm]) : null;
+  };
   function teamOptions(value) {
     const others = ((board && board.all_teams) || []).filter((t) => t.sales_farm && t.sales_farm !== S.farm);
     return '<option value="">Choose a team</option>' + (S.teams || []).map((t) => "<option" + (t === value ? " selected" : "") + ">" + PH.esc(t) + "</option>").join("") +
@@ -1137,15 +1142,27 @@
       '<div class="apx-card apx-tablecard"><div class="ph-table-wrap"><table class="apx-table pg-ltable">' + head + "<tbody>" + sRows + mRows + "</tbody></table></div></div>");
     loadStockCells($("pg-detail"), lines.map((x) => ({ variety: x.variety, length: x.length })));
     // a team for the whole order: every line and mix takes it
-    $("pg-o-allteam").onchange = (e) => { if (e.target.value) PH.$$("#pg-detail .pg-o-team").forEach((sel) => (sel.value = e.target.value)); };
+    $("pg-o-allteam").onchange = (e) => { if (e.target.value) PH.$$("#pg-detail .pg-o-team").forEach((sel) => { sel.value = e.target.value; sel.dispatchEvent(new Event("change")); }); };
     // the stems box and the greenhouse boxes follow each other: a total typed is split again by forecast, a
     // greenhouse changed makes the total
+    // only the greenhouses on the farms where the row's team packs take stems
     PH.$$("#pg-detail tr[data-soi]").forEach((tr) => {
-      const ghs = PH.$$(".pg-o-gh", tr), stems = tr.querySelector(".pg-o-stems");
-      if (!ghs.length || !stems) return;
-      const opts = ((S.sfOpts || {})[tr.dataset.soi] || {}).greenhouses || [];
-      stems.addEventListener("change", () => { const sp = sfSplit(Math.max(0, Math.round(+stems.value || 0)), opts); ghs.forEach((i) => (i.value = sp[i.dataset.gh] || 0)); });
-      ghs.forEach((i) => i.addEventListener("input", () => { stems.value = ghs.reduce((a, g) => a + Math.max(0, Math.round(+g.value || 0)), 0); }));
+      const ghs = PH.$$(".pg-o-gh", tr), stems = tr.querySelector(".pg-o-stems"), team = tr.querySelector(".pg-o-team");
+      if (!ghs.length) return;
+      const all = ((S.sfOpts || {})[tr.dataset.soi] || {}).greenhouses || [];
+      const x = o.lines.find((y) => y.soi === tr.dataset.soi);
+      const total = () => (stems ? Math.max(0, Math.round(+stems.value || 0)) : Math.round((x && x.left) || 0));
+      const allowed = () => { const f = teamFarms(team && team.value); return all.filter((g) => !f || !g.farm || f.includes(g.farm)); };
+      const fit = () => {
+        const ok = allowed(), names = new Set(ok.map((g) => g.name)), sp = sfSplit(total(), ok);
+        ghs.forEach((i) => { const on = names.has(i.dataset.gh); i.disabled = !on; i.value = on ? sp[i.dataset.gh] || 0 : 0; });
+      };
+      if (stems) {
+        stems.addEventListener("change", fit);
+        ghs.forEach((i) => i.addEventListener("input", () => { stems.value = ghs.reduce((a, g) => a + Math.max(0, Math.round(+g.value || 0)), 0); }));
+      }
+      if (team) team.addEventListener("change", fit);
+      fit();
     });
     PH.$$("#pg-detail tr[data-soi]").forEach((tr) => {
       const ghs = PH.$$(".pg-o-gh", tr), tot = tr.querySelector(".pg-ghtot");

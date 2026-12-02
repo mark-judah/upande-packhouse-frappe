@@ -259,6 +259,36 @@ def with_plan_greenhouses(fn):
 	return wrapper
 
 
+def team_farms(team):
+	"""The farms of the team's sales farm location: the only ones whose greenhouses its lines are cut from.
+	None when the team has no sales farm."""
+	if not team:
+		return None
+	from upande_packhouse.api.v2.allocation_playground import _own_farms
+	from upande_packhouse.api.v2.allocation_teams import team_sales_farms
+
+	sales_farm = team_sales_farms().get(team)
+	return set(_own_farms(sales_farm)) if sales_farm else None
+
+
+def check_greenhouse_location(variety, greenhouses, team):
+	"""A sea freight line is cut where its team packs: every greenhouse must be on a farm of the team's
+	sales farm location."""
+	farms = team_farms(team)
+	if not farms or not greenhouses:
+		return
+	from upande_packhouse.api.v2.allocation_teams import team_sales_farms
+
+	at = {h["name"]: h["farm"] for h in _growing([variety]).get(variety, [])}
+	for gh in greenhouses:
+		if at.get(gh) and at[gh] not in farms:
+			frappe.throw(
+				_(
+					"{0} is on {1}, but team {2} packs at {3}. Choose a {3} greenhouse or another team."
+				).format(gh, at[gh], team, team_sales_farms().get(team))
+			)
+
+
 def require_greenhouses(items):
 	"""Allocation Planning confirm: every sea freight line confirmed must name its greenhouse (one growing its
 	variety). Returns {so item: greenhouse} for the confirmation hook to plan the line to."""
@@ -331,6 +361,10 @@ def confirmation_after_insert(doc, method=None):
 		named = {h["name"]: h for h in houses}
 		houses = [named.get(g) or {"name": g, "farm": "", "area": 0.0} for g in split]
 	else:
+		# only the greenhouses where the line's team packs
+		farms = team_farms(doc.team)
+		if farms:
+			houses = [h for h in houses if h["farm"] in farms]
 		split = suggest(variety, stems, houses, forecast)
 	rows = [
 		{
@@ -490,6 +524,11 @@ def save_sea_freight_plan(sales_order_item: str, rows: str | list):
 		if gh not in houses:
 			frappe.throw(_("{0} has no running crop cycle of {1}.").format(gh, line.item_code))
 		keep.append({"greenhouse": gh, "farm": houses[gh]["farm"] or None, "stems": stems})
+	from upande_packhouse import allocation_plan as plans
+
+	check_greenhouse_location(
+		line.item_code, [r["greenhouse"] for r in keep], plans.team_for_line(sales_order_item)
+	)
 	name = frappe.db.get_value(PLAN, {"sales_order_item": sales_order_item})
 	doc = frappe.get_doc(PLAN, name) if name else frappe.new_doc(PLAN)
 	doc.update(
