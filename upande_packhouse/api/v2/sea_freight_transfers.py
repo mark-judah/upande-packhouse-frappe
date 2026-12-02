@@ -18,6 +18,7 @@ def get_sea_freight_transfers(date: str | None = None):
 		if frappe.db.has_column("Sales Order", "custom_order_name")
 		else "sft.sales_order"
 	)
+	# nosemgrep: frappe-sql-format-injection -- `order_name` is fixed SQL; the day is bound
 	rows = frappe.db.sql(
 		f"""
 		SELECT sft.name, sft.bucket_id AS bucket, sft.status, sft.sales_order,
