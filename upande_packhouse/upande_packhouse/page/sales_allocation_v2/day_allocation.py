@@ -2645,7 +2645,13 @@ def apply_downgrades(
 			continue
 		if line.parent not in free:
 			view = {}
-			for i in sa.get_sales_order_items_with_buckets(line.parent, location, selected_farms=farms) or []:
+			# the step offered these buckets whatever their cut stage (_window_lines): read them the same way
+			for i in (
+				sa.get_sales_order_items_with_buckets(
+					line.parent, location, selected_farms=farms, bypass_cut_stage=1
+				)
+				or []
+			):
 				for b in i.get("batches") or []:
 					view[(b["bucket_id"], i["item_code"], b.get("stem_length") or "")] = flt(
 						b.get("available_qty")

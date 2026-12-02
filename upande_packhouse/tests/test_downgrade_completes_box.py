@@ -102,7 +102,7 @@ class UnitTestDowngradeCompletesBox(UnitTestCase):
 			patch.object(da.frappe, "get_all", return_value=["Amber"]),
 			patch.object(da, "_slots_of_rows", return_value={}),
 			patch.object(da.frappe.db, "get_value", return_value=line),
-			patch.object(da.sa, "get_sales_order_items_with_buckets", return_value=view),
+			patch.object(da.sa, "get_sales_order_items_with_buckets", return_value=view) as view_of,
 			patch.object(da, "_left_on_buckets", return_value={("L82", "Giselle", "72cm"): 70}),
 			patch.object(da.sa, "_required_stems_for_so_item", return_value=50),
 			patch.object(da, "_held_stems", return_value=0),
@@ -126,6 +126,8 @@ class UnitTestDowngradeCompletesBox(UnitTestCase):
 				],
 			)
 		add.assert_called_once()
+		# the step offered the bucket whatever its cut stage: apply reads it the same way
+		self.assertEqual(view_of.call_args.kwargs.get("bypass_cut_stage"), 1)
 		more.assert_called_once()
 		self.assertEqual(more.call_args.args[3], {"SO-T"})
 		self.assertEqual(out["downgraded"], 50)
