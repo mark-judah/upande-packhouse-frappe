@@ -705,7 +705,8 @@
     $("pg-group").hidden = S.orderKind === "seafreight";
     paintWeek();
     paintDate();
-    $("pg-farm").closest("label").hidden = ["people", "unconfirmed", "checks", "nonmoving"].includes(S.mode);
+    // sea freight orders are planned at their own sales farm (a Karen order on Karen's plan): the farm is chosen
+    $("pg-farm").closest("label").hidden = ["people", "unconfirmed", "checks", "nonmoving"].includes(S.mode) && S.orderKind !== "seafreight";
     PH.$$("#pg-modes button").forEach((x) => x.classList.toggle("is-on", x.dataset.value === (tabOf[S.mode] || S.mode)));
   }
   // the plan's two panes fill the window below the header, so only they scroll
@@ -739,7 +740,14 @@
   };
   new MutationObserver(sfPickers).observe(document.getElementById("pg-detail"), { childList: true, subtree: true });
   document.addEventListener("change", (e) => { const g = e.target.closest && e.target.closest(".pg-gh-row"); if (g) S.sfGh[g.dataset.soi] = g.value; });
-  $("pg-okind").addEventListener("change", (e) => { S.orderKind = e.target.value; S.pick = null; poolCache = {}; paintMode(); load(); });
+  const homeFarm = document.getElementById("pg-farm").value || "";
+  $("pg-okind").addEventListener("change", (e) => {
+    const wasSea = S.orderKind === "seafreight";
+    S.orderKind = e.target.value; S.pick = null; poolCache = {};
+    // leaving sea freight: the plan goes back to the default sales farm, where the farm cannot be chosen
+    if (wasSea && S.orderKind !== "seafreight" && ["unconfirmed", "checks", "nonmoving"].includes(S.mode)) { S.farm = homeFarm; $("pg-farm").value = homeFarm; }
+    paintMode(); load();
+  });
   function setMode() {
     paintMode();
     requestAnimationFrame(fitGrid);
