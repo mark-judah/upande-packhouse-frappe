@@ -14,7 +14,7 @@
     <label class="apx-pill">Sales farm<select id="pg-farm" aria-label="Sales farm">{% for f in sales_farms %}<option value="{{ f }}"{% if f == default_farm %} selected{% endif %}>{{ f }}</option>{% endfor %}</select></label>
     <label class="apx-pill" id="pg-date-wrap"><span id="pg-date-lbl">Delivery</span><input type="date" id="pg-date" aria-label="Delivery date"></label>
     <label class="apx-pill" id="pg-week-wrap">Week<select id="pg-week" aria-label="Week"></select></label>
-    <label class="apx-pill" id="pg-okind-wrap">Orders<select id="pg-okind" aria-label="Orders"><option value="">Export</option><option value="qualityb">Quality B</option><option value="seafreight">Sea freight</option></select></label>
+    <label class="apx-pill" id="pg-okind-wrap">Orders<select id="pg-okind" aria-label="Orders" autocomplete="off"><option value="">Export</option><option value="qualityb">Quality B</option><option value="seafreight">Sea freight</option></select></label>
     <label class="apx-pill" id="pg-sumteam-wrap" hidden>Team<select id="pg-sumteam" aria-label="Team"><option value="">All teams</option></select></label>
     <label class="apx-pill" id="pg-sumq-wrap" hidden><input type="search" id="pg-sumq" placeholder="Customer, order, variety, mix" aria-label="Search customers, orders, varieties and mixes" autocomplete="off"></label>
   </div>
@@ -624,12 +624,14 @@
   // the week opens on the default delivery date's week (tomorrow's), not on next week
   const defaultDate = $("pg-head").dataset.defaultDate;
   // the page opens on one delivery day, two days from today (the server's default), picked in the date box
-  const st = PH.state({ date: defaultDate, tab: "unconfirmed", week: realDate(defaultDate) ? isoWeek(parseYmd(defaultDate)) : nextWeek, day: realDate(defaultDate) ? "1" : "" });
+  const st = PH.state({ date: defaultDate, tab: "unconfirmed", kind: "", week: realDate(defaultDate) ? isoWeek(parseYmd(defaultDate)) : nextWeek, day: realDate(defaultDate) ? "1" : "" });
   // a link from before: ?week=day was one delivery day
   const oldDay = st.get("week") === "day";
   // the week always holds the delivery date shown beside it
   const firstWeek = realDate(st.get("date")) ? isoWeek(parseYmd(st.get("date"))) : /^\d{4}-W\d{2}$/.test(st.get("week") || "") ? st.get("week") : nextWeek;
-  const S = { mode: ["confirmed", "teams", "nonmoving", "checks", "sequence", "summary", "crops", "people", "workforce"].includes(st.get("tab")) ? st.get("tab") : "unconfirmed", date: st.get("date"), farm: document.getElementById("pg-farm").value || "", view: "all", group: "order", pick: null, tab: "pg-t-exact", teams: [], week: firstWeek, day: oldDay || st.get("day") === "1", sfOpts: {}, sfGh: {} };
+  const S = { mode: ["confirmed", "teams", "nonmoving", "checks", "sequence", "summary", "crops", "people", "workforce"].includes(st.get("tab")) ? st.get("tab") : "unconfirmed", date: st.get("date"), farm: document.getElementById("pg-farm").value || "", view: "all", group: "order", pick: null, tab: "pg-t-exact", teams: [], week: firstWeek, day: oldDay || st.get("day") === "1", sfOpts: {}, sfGh: {}, orderKind: ["qualityb", "seafreight"].includes(st.get("kind")) ? st.get("kind") : "" };
+  // the Orders filter is kept in the link: a reload asks for the orders the box shows
+  $("pg-okind").value = S.orderKind;
   // Plan & checks and the summary plan the week chosen, or one delivery day of it once a date is picked.
   const weekScope = () => !S.day;
   const inWeek = () => WEEK_MODES.includes(S.mode) && weekScope();
@@ -739,7 +741,7 @@
   };
   new MutationObserver(sfPickers).observe(document.getElementById("pg-detail"), { childList: true, subtree: true });
   document.addEventListener("change", (e) => { const g = e.target.closest && e.target.closest(".pg-gh-row"); if (g) S.sfGh[g.dataset.soi] = g.value; });
-  $("pg-okind").addEventListener("change", (e) => { S.orderKind = e.target.value; S.pick = null; poolCache = {}; paintMode(); load(); });
+  $("pg-okind").addEventListener("change", (e) => { S.orderKind = e.target.value; st.set({ kind: S.orderKind }); S.pick = null; poolCache = {}; paintMode(); load(); });
   function setMode() {
     paintMode();
     requestAnimationFrame(fitGrid);
