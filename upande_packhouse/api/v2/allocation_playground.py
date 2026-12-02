@@ -2450,6 +2450,15 @@ def confirm_lines(
 		if want > 0 and chosen.get(soi):
 			from upande_packhouse.api.v2.sea_freight_plan import check_greenhouse_location
 
+			# a sea freight line's greenhouses never cut more than the order has left
+			cut = sum(flt(v) for v in chosen[soi].values())
+			if cut > room + 0.0001:
+				frappe.throw(
+					_(
+						"{0} {1}: the greenhouses add up to {2} stems, but only {3} are left to confirm on the order."
+					).format(ln.parent, ln.item_code, int(cut), int(room))
+				)
+
 			check_greenhouse_location(ln.item_code, chosen[soi], line_team)
 		sales_farm = home.get(line_team) or farm
 		own = _own_farms(sales_farm)

@@ -1155,15 +1155,29 @@
       const x = o.lines.find((y) => y.soi === tr.dataset.soi);
       const total = () => (stems ? Math.max(0, Math.round(+stems.value || 0)) : Math.round((x && x.left) || 0));
       const allowed = () => { const f = teamFarms(team && team.value); return all.filter((g) => !f || !g.farm || f.includes(g.farm)); };
-      const fit = () => {
-        const ok = allowed(), names = new Set(ok.map((g) => g.name)), sp = sfSplit(total(), ok);
-        ghs.forEach((i) => { const on = names.has(i.dataset.gh); i.disabled = !on; i.value = on ? sp[i.dataset.gh] || 0 : 0; });
+      // the greenhouses typed in keep their stems (never more than the line has left); the rest of the line goes
+      // to the others, by forecast
+      const typed = new Set();
+      const val = (i) => Math.max(0, Math.round(+i.value || 0));
+      const fit = (edited) => {
+        const ok = allowed(), names = new Set(ok.map((g) => g.name)), left = total();
+        [...typed].forEach((g) => { if (!names.has(g)) typed.delete(g); });
+        if (edited && names.has(edited.dataset.gh)) typed.add(edited.dataset.gh);
+        let kept = ghs.filter((i) => typed.has(i.dataset.gh) && i !== edited).reduce((a, i) => a + val(i), 0);
+        if (kept > left) { ghs.forEach((i) => { if (typed.has(i.dataset.gh) && i !== edited) i.value = 0; }); typed.clear(); kept = 0; if (edited) typed.add(edited.dataset.gh); }
+        if (edited && typed.has(edited.dataset.gh)) { edited.value = Math.min(val(edited), left - kept); kept += val(edited); }
+        const sp = sfSplit(Math.max(0, left - kept), ok.filter((g) => !typed.has(g.name)));
+        ghs.forEach((i) => {
+          const on = names.has(i.dataset.gh);
+          i.disabled = !on;
+          i.max = left;
+          if (!on) i.value = 0;
+          else if (!typed.has(i.dataset.gh)) i.value = sp[i.dataset.gh] || 0;
+        });
       };
-      if (stems) {
-        stems.addEventListener("change", fit);
-        ghs.forEach((i) => i.addEventListener("input", () => { stems.value = ghs.reduce((a, g) => a + Math.max(0, Math.round(+g.value || 0)), 0); }));
-      }
-      if (team) team.addEventListener("change", fit);
+      if (stems) stems.addEventListener("change", () => { typed.clear(); fit(); });
+      ghs.forEach((i) => i.addEventListener("input", () => fit(i)));
+      if (team) team.addEventListener("change", () => { typed.clear(); fit(); });
       fit();
     });
     PH.$$("#pg-detail tr[data-soi]").forEach((tr) => {

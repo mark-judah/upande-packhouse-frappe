@@ -524,6 +524,12 @@ def save_sea_freight_plan(sales_order_item: str, rows: str | list):
 		if gh not in houses:
 			frappe.throw(_("{0} has no running crop cycle of {1}.").format(gh, line.item_code))
 		keep.append({"greenhouse": gh, "farm": houses[gh]["farm"] or None, "stems": stems})
+	ordered = flt(line.custom_total_stems) or flt(line.stock_qty)
+	cut = sum(r["stems"] for r in keep)
+	if ordered and cut > ordered + 0.0001:
+		frappe.throw(
+			_("The greenhouses add up to {0} stems, but the line orders {1}.").format(int(cut), int(ordered))
+		)
 	from upande_packhouse import allocation_plan as plans
 
 	check_greenhouse_location(
