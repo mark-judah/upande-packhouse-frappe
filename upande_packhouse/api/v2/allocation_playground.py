@@ -464,7 +464,16 @@ def _lines(day, to=None):
 		pipeline.attach_pipeline(lines)
 		return lines
 
-	key = ("lines", str(day), str(to or day), kind)
+	# an order made, changed or cancelled for those days is read at once, not a minute later
+	count, last = _memo(
+		("lines_stamp", str(day), str(to or day)),
+		lambda: frappe.db.sql(
+			"""SELECT COUNT(*), MAX(modified) FROM `tabSales Order`
+			   WHERE delivery_date BETWEEN %s AND %s AND docstatus < 2""",
+			(str(day), str(to or day)),
+		)[0],
+	)
+	key = ("lines", str(day), str(to or day), kind, count, str(last or ""))
 	return list(_memo(key, lambda: _shared(key, read)))
 
 
