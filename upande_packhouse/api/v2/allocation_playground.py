@@ -935,11 +935,11 @@ def get_board(
 		week, days = _week(week)
 	else:
 		days = [_day(delivery_date)]
-	# a passed or closed delivery day takes no more confirmations: its orders and lines leave the lists
+	# a passed or closed delivery day takes no more confirmations: in a week its orders and lines leave the lists;
+	# a day picked on its own still shows them (confirm_lines refuses a passed day)
 	closed = _closed_days(days, farm)
 	all_days = days
 	days = [d for d in days if d not in closed] or days
-	nothing_open = all(d in closed for d in days)
 	day = days[0]
 	# Stock that has reached the shelf since the last visit takes over from the expected harvest -- held for the
 	# lines, so only when a planner opens the board, never for anyone else who can read it.
@@ -1019,12 +1019,7 @@ def get_board(
 		pools = [p for p in pools if p["lines_planned"] < p["lines"]]
 		if view != "all":
 			pools = [p for p in pools if p["status"] != "ok"]
-	if nothing_open:
-		pools = []
-		kpis.update(
-			{k: 0 for k in ("lines", "lines_planned", "stems_left", "short", "use_first", "non_moving")}
-		)
-	lines_now = [] if nothing_open else (_week_lines(days, farm) if week else _lines_for(day, farm))
+	lines_now = _week_lines(days, farm) if week else _lines_for(day, farm)
 	return {
 		"success": True,
 		"delivery_date": day,

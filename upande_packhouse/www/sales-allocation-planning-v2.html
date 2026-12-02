@@ -664,10 +664,8 @@
     // a whole week is planned: the box stays empty, so picking any day -- the one it held too -- plans that day
     inp.value = WEEK_MODES.includes(S.mode) && weekScope() ? "" : procMode() && realDate(S.date) ? procDay(S.date) : S.date || "";
     if (inp._showDate) inp._showDate();
-    // a delivery day that has passed cannot be planned any more: the calendar starts today. Any later day can be
-    // picked, the week's or another's: the date picked chooses its week
-    const now = ymd(new Date());
-    const range = WEEK_MODES.includes(S.mode) ? [now, ""] : ["", ""];
+    // any day can be picked, a past one too (it is looked at, not confirmed): the date picked chooses its week
+    const range = ["", ""];
     // the calendar may not be built yet: it reads the range when it is
     if (inp._limit) inp._limit(...range); else inp._range = range;
   }
