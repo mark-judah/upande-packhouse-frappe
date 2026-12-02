@@ -106,6 +106,16 @@ def bootstrap():
 		"inline_reprint_max": lp_batch.INLINE_REPRINT_MAX,
 		"can_write": bool(frappe.has_permission("Label Batch", "create")),
 		"trolley_last": lp_codes.trolley_last(),
+		# company logos offered as a one-click image in the label designer
+		"company_logos": [
+			{"company": r.name, "logo": r.company_logo}
+			for r in frappe.get_all(
+				"Company",
+				filters={"company_logo": ["is", "set"]},
+				fields=["name", "company_logo"],
+				order_by="name asc",
+			)
+		],
 	}
 
 
@@ -481,6 +491,7 @@ def save_template(
 		frappe.throw(_("Give the template a name."))
 	d = render.normalize_design(_loads(design, None), label_type)
 	d.pop("_unknown_fields", None)
+	render.load_images(d)  # a saved template must not point at a missing image
 	if frappe.db.exists("Label Template", template_name):
 		doc = frappe.get_doc("Label Template", template_name)
 		if doc.label_type != label_type:

@@ -97,6 +97,152 @@ class TestLabelManager(IntegrationTestCase):
 		self.assertEqual(d["lines"][0]["size"], 200)
 		self.assertEqual(d["_unknown_fields"], ["nope"])
 
+	def test_images_are_clamped_and_single_image_migrates(self):
+		d = render.normalize_design(
+			{"image": {"file": "/files/x.png", "x": -5, "y": 0, "w": 999, "h": 0, "fit": "nope"}}, "bunch"
+		)
+		self.assertEqual(len(d["images"]), 1)
+		im = d["images"][0]
+		self.assertEqual(im["file"], "/files/x.png")
+		self.assertEqual((im["x"], im["w"], im["h"], im["fit"]), (0, 400, 1, "contain"))
+		self.assertEqual(im["crop"], {"x": 0, "y": 0, "w": 1, "h": 1})
+		self.assertEqual(im["opacity"], 100)
+		self.assertEqual(render.normalize_design(None, "bunch")["images"], [])
+		layers = [{"file": f"/files/{i}.png"} for i in range(10)]
+		self.assertEqual(len(render.normalize_design({"images": layers}, "bunch")["images"]), 6)
+
+	def test_crop_and_opacity_are_clamped(self):
+		im = render.normalize_design(
+			{"images": [{"file": "/files/x.png", "opacity": 140, "crop": {"x": 0.9, "y": 0.9, "w": 0.5, "h": 0.5}}]},
+			"bunch",
+		)["images"][0]
+		self.assertEqual(im["opacity"], 100)
+		self.assertAlmostEqual(im["crop"]["w"], 0.1)
+		self.assertAlmostEqual(im["crop"]["h"], 0.1)
+		self.assertLessEqual(im["crop"]["x"] + im["crop"]["w"], 1.0001)
+		self.assertLessEqual(im["crop"]["y"] + im["crop"]["h"], 1.0001)
+
+	def test_image_fit_geometry(self):
+		image = {"w": 200, "h": 100}
+		box = {"x": 10, "y": 10, "w": 40, "h": 40, "fit": "contain"}
+		self.assertEqual(render.image_box_rect(box, image), (10, 20, 40, 20))
+		self.assertEqual(render.image_box_rect(dict(box, fit="stretch"), image), (10, 10, 40, 40))
+		self.assertEqual(render.image_box_rect(dict(box, fit="cover"), image), (-10, 10, 80, 40))
+
+	def _logo_file(self, colour=(200, 30, 30)):
+		import io
+
+		from PIL import Image
+
+		buf = io.BytesIO()
+		Image.new("RGB", (40, 20), colour).save(buf, format="PNG")
+		f = frappe.get_doc(
+			{
+				"doctype": "File",
+				"file_name": f"zz label test logo {frappe.generate_hash(length=6)}.png",
+				"content": buf.getvalue(),
+				"is_private": 0,
+			}
+		).insert(ignore_permissions=True)
+		self.addCleanup(
+			lambda: frappe.delete_doc("File", f.name, ignore_permissions=True, force=True)
+			if frappe.db.exists("File", f.name)
+			else None
+		)
+		return f.file_url
+
+	def test_image_is_drawn_in_the_pdf(self):
+		url = self._logo_file()
+		d = render.normalize_design(
+			{"image": {"file": url, "x": 2, "y": 2, "w": 20, "h": 10, "fit": "contain"}}, "bunch"
+		)
+		pdf = render.render_pdf(d, {}, [dict(lp_types.TYPES["bunch"]["sample"])], "bunch")
+		doc = pymupdf.open(stream=pdf, filetype="pdf")
+		images = doc[0].get_images(full=True)
+		self.assertEqual(len(images), 1)
+		self.assertEqual((images[0][2], images[0][3]), (40, 20))
+		box = doc[0].get_image_info()[0]["bbox"]
+		self.assertAlmostEqual(box[2] - box[0], 20 * render.MM, places=1)
+		self.assertAlmostEqual(box[3] - box[1], 10 * render.MM, places=1)
+
+	def test_crop_changes_the_embedded_pixels(self):
+		url = self._logo_file()
+		d = render.normalize_design(
+			{"images": [{"file": url, "x": 2, "y": 2, "w": 20, "h": 10, "crop": {"x": 0.5, "y": 0, "w": 0.5, "h": 1}}]},
+			"bunch",
+		)
+		pdf = render.render_pdf(d, {}, [dict(lp_types.TYPES["bunch"]["sample"])], "bunch")
+		images = pymupdf.open(stream=pdf, filetype="pdf")[0].get_images(full=True)
+		self.assertEqual((images[0][2], images[0][3]), (20, 20))
+
+	def test_multiple_images_are_drawn_back_to_front(self):
+		back, front = self._logo_file((10, 10, 10)), self._logo_file((250, 250, 250))
+		d = render.normalize_design(
+			{"images": [{"file": back}, {"file": front}]}, "bunch"
+		)
+		pdf = render.render_pdf(d, {}, [dict(lp_types.TYPES["bunch"]["sample"])], "bunch")
+		page = pymupdf.open(stream=pdf, filetype="pdf")[0]
+		self.assertEqual(len(page.get_images(full=True)), 2)
+		content = page.read_contents()
+		self.assertLess(content.index(b"/Im0 Do"), content.index(b"/Im1 Do"))
+
+	def test_missing_image_is_refused(self):
+		d = render.normalize_design({"image": {"file": "/files/zz no such label image.png"}}, "bunch")
+		with self.assertRaises(frappe.ValidationError):
+			render.load_images(d)
+		with self.assertRaises(frappe.ValidationError):
+			render.load_images(
+				render.normalize_design({"image": {"file": "https://example.com/x.png"}}, "bunch")
+			)
+
+	def test_image_outside_the_label_warns(self):
+		url = self._logo_file()
+		d = render.normalize_design(
+			{"image": {"file": url, "x": 140, "y": 2, "w": 30, "h": 10}}, "bunch"
+		)
+		geo = render.solve(d, [dict(lp_types.TYPES["bunch"]["sample"])], "bunch")
+		self.assertTrue(any("outside the label" in w for w in geo["warnings"]))
+
+	def test_create_refuses_a_bad_image_before_reserving(self):
+		key = frappe.generate_hash(length=12)
+		with self.assertRaises(frappe.ValidationError):
+			self._create(design={"image": {"file": "/files/zz no such label image.png"}}, key=key)
+		self.assertFalse(frappe.db.exists("Label Batch", {"request_key": key}))
+
+	def test_number_format(self):
+		self.assertEqual(render.format_number({"prefix": "No. ", "pad": 4}, 7), "No. 0007")
+		self.assertEqual(render.format_number({"prefix": "#", "pad": 0}, 12), "#12")
+		self.assertEqual(render.format_number({"suffix": " of 50"}, 3), "3 of 50")
+
+	def test_number_is_printed(self):
+		d = render.normalize_design(
+			{"number": {"enabled": 1, "x": 5, "y": 5, "size": 12, "prefix": "No. ", "pad": 3}}, "bunch"
+		)
+		ctx = dict(lp_types.TYPES["bunch"]["sample"], number=7)
+		page = pymupdf.open(stream=render.render_pdf(d, {}, [ctx], "bunch"), filetype="pdf")[0]
+		self.assertIn("No. 007", page.get_text())
+		plain = render.normalize_design(None, "bunch")
+		page = pymupdf.open(stream=render.render_pdf(plain, {}, [ctx], "bunch"), filetype="pdf")[0]
+		self.assertNotIn("007", page.get_text())
+
+	def test_batch_labels_are_numbered_in_order(self):
+		b = self._create()
+		doc = frappe.get_doc("Label Batch", b["name"])
+		self.assertEqual([c["number"] for c in lp_batch._labels_for(doc, 1, 5)], [1, 2, 3, 4, 5])
+
+	def test_reprint_keeps_the_original_number(self):
+		import base64
+
+		design = render.normalize_design(
+			{"number": {"enabled": 1, "x": 5, "y": 5, "size": 12, "prefix": "No. ", "pad": 4}}, "bunch"
+		)
+		b = self._create(design=design)
+		codes = frappe.get_all("Label Code", {"batch": b["name"]}, pluck="code", order_by="seq asc")
+		self.assertEqual(len(codes), 5)
+		out = lp_batch.reprint("bunch", [codes[1]], design, {}, None, frappe.generate_hash(length=12))
+		page = pymupdf.open(stream=base64.b64decode(out["pdf"]), filetype="pdf")[0]
+		self.assertIn("No. 0002", page.get_text())
+
 	def test_text_size_is_honoured_and_clamped_with_a_warning(self):
 		sample = [lp_types.TYPES["bunch"]["sample"]]
 		d = render.normalize_design({"base_pt": 12}, "bunch")
@@ -293,6 +439,22 @@ class TestLabelManager(IntegrationTestCase):
 	def test_the_six_standard_templates_exist(self):
 		rows = lm._template_rows() if lm._ensure_templates() is None else []
 		self.assertEqual({r["label_type"] for r in rows if r["is_default"]}, set(lp_types.TYPES))
+
+	def test_sample_designs_ship_and_are_idempotent(self):
+		from upande_packhouse.label_samples import ensure_sample_label_templates, sample_designs
+
+		names = [name for name, _t, _d in sample_designs("/files/x.png")]
+		ensure_sample_label_templates()
+		self.assertEqual(ensure_sample_label_templates(), [])
+		for name in names:
+			self.assertTrue(frappe.db.exists("Label Template", name), name)
+
+	def test_template_save_refuses_a_missing_image(self):
+		with self.assertRaises(frappe.ValidationError):
+			lm.save_template(
+				"bunch", "ZZ missing image", {"image": {"file": "/files/zz no such label image.png"}}, 0
+			)
+		self.assertFalse(frappe.db.exists("Label Template", "ZZ missing image"))
 
 	def test_template_save_default_and_delete_round_trip(self):
 		design = render.normalize_design({"base_pt": 14}, "bunch")

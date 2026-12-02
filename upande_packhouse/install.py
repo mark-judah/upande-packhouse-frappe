@@ -126,6 +126,7 @@ def warm_stock_visibility():
 def _run():
 	from upande_packhouse.allocation_indexes import ensure_allocation_indexes
 	from upande_packhouse.allocation_plan import ensure_indexes, setup_settings
+	from upande_packhouse.label_samples import ensure_sample_label_templates
 
 	for step in (
 		ensure_dashboard_links,
@@ -135,6 +136,7 @@ def _run():
 		setup_settings,
 		ensure_indexes,
 		ensure_allocation_indexes,
+		ensure_sample_label_templates,
 		warm_stock_visibility,
 	):
 		try:

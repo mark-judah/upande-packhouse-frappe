@@ -115,6 +115,30 @@ button.ll-chip:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 .ll-line__opts{display:flex;flex-wrap:wrap;gap:var(--sp-3) var(--sp-4);align-items:center}
 .ll-line__opts label.ll-num{display:flex;align-items:center;gap:var(--sp-2)}
 .ll-line__opts .ph-table-input{width:76px;min-width:0}
+.ll-img{display:flex;align-items:center;gap:var(--sp-3);padding:var(--sp-3);border:1px solid var(--hairline-2);border-radius:var(--r-md);background:var(--surface)}
+.ll-img__thumb{width:120px;height:64px;object-fit:contain;background:var(--tint);border-radius:var(--r-sm)}
+.ll-img__meta{display:flex;flex-direction:column;gap:2px;min-width:0}
+.ll-img__name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ll-layers{display:flex;flex-direction:column;gap:var(--sp-2)}
+.ll-layer{display:flex;align-items:center;gap:var(--sp-2);padding:var(--sp-2);border:1px solid var(--hairline-2);border-radius:var(--r-md);background:var(--surface);cursor:pointer}
+.ll-layer.is-on{border-color:var(--ink);background:var(--tint)}
+.ll-layer__thumb{width:44px;height:32px;object-fit:contain;background:var(--tint);border-radius:var(--r-sm);flex:0 0 auto}
+.ll-layer__meta{display:flex;flex-direction:column;min-width:0;flex:1}
+.ll-layer__meta b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
+.ll-layer__meta span{font-size:11px;color:var(--ink-mute)}
+.ll-crop__stage{position:relative;display:inline-block;max-width:100%;overflow:hidden;line-height:0;background:var(--tint);border-radius:var(--r-md)}
+.ll-crop__stage img{display:block;max-width:100%;max-height:60vh;width:auto;height:auto;user-select:none;-webkit-user-drag:none}
+.ll-crop__box{position:absolute;border:2px dashed #fff;cursor:move;touch-action:none;
+  box-shadow:0 0 0 1px #000, inset 0 0 0 1px #000, 0 0 0 9999px rgba(0,0,0,.55)}
+.ll-crop__grid{position:absolute;inset:0;pointer-events:none;opacity:.95;filter:drop-shadow(0 0 1px #fff);
+  background-image:
+    repeating-linear-gradient(to right, transparent 0, transparent calc(33.333% - 1px), rgba(0,0,0,.85) calc(33.333% - 1px), rgba(0,0,0,.85) 33.333%),
+    repeating-linear-gradient(to bottom, transparent 0, transparent calc(33.333% - 1px), rgba(0,0,0,.85) calc(33.333% - 1px), rgba(0,0,0,.85) 33.333%)}
+.ll-crop__box i{position:absolute;width:14px;height:14px;background:#fff;border:2px solid #000;border-radius:2px;box-shadow:0 0 0 1px #fff}
+.ll-crop__box i[data-h=nw]{left:-9px;top:-9px;cursor:nwse-resize}
+.ll-crop__box i[data-h=ne]{right:-9px;top:-9px;cursor:nesw-resize}
+.ll-crop__box i[data-h=sw]{left:-9px;bottom:-9px;cursor:nesw-resize}
+.ll-crop__box i[data-h=se]{right:-9px;bottom:-9px;cursor:nwse-resize}
 .ll-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .ll-hist-acts{display:flex;gap:var(--sp-2);flex-wrap:wrap}
 @media (max-width:1100px){
@@ -958,7 +982,7 @@ button.ll-chip:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
   function setPath(o, p, v) { const ks = p.split("."); let c = o; for (let i = 0; i < ks.length - 1; i++) c = c[ks[i]]; c[ks[ks.length - 1]] = v; }
   const EC = [["L", "Low", "7% damage tolerated - smallest code"], ["M", "Medium", "15% damage tolerated"], ["Q", "Quartile", "25% damage tolerated - the usual choice"], ["H", "High", "30% damage tolerated - biggest code"]];
   const POS = [["left", "Text on the left"], ["right", "Text on the right"], ["top", "Text above"], ["bottom", "Text below"]];
-  let dz = null;
+  let dz = null, imgSel = 0;
   const FIELD = { code: "Code", number: "Number", variety: "Variety", bunch_size: "Bunch size", stem_length: "Stem length", farm: "Farm", farm_code: "Farm code", prefix: "Prefix", main: "Main code", row: "Row", pos: "Position", level: "Level" };
   const fieldName = (f) => FIELD[f] || f.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
   /* a line's text is stored as "TROLLEY {number}"; the editor shows it as parts - field pills and typed text - so the braces never reach the user */
@@ -968,6 +992,7 @@ button.ll-chip:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
   function openDesigner() {
     const t = curType();
     if (dz) return;
+    imgSel = 0;
     dz = PH.modal({ title: tLabel(t) + " label design", sub: "Changes show in the preview straight away. Save them as a template to keep them.", drawer: true, size: "lg", body: "", onClose: () => { dz = null; paintCtl(); schedulePreview(0); } });
     dzRender(); schedulePreview(0);
     dz.body.addEventListener("input", dzInput);
@@ -975,6 +1000,52 @@ button.ll-chip:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
     dz.body.addEventListener("click", dzClick);
   }
   const pills = (path, items, cur) => `<div class="ph-pills" data-pp="${path}" role="group">${items.map(([v, l]) => `<button type="button" data-value="${esc(v)}" class="${String(cur) === String(v) ? "is-on" : ""}">${esc(l)}</button>`).join("")}</div>`;
+  const imgName = (u) => String(u || "").split("/").pop().split("?")[0];
+  function numberState(d) {
+    if (!d.number) d.number = { enabled: false, x: d.margin, y: Math.max(d.margin, d.page.h - d.margin - 3.5), size: 10, bold: true, align: "left", prefix: "", suffix: "", pad: 0 };
+    return d.number;
+  }
+  function dzNumber(d) {
+    const n = numberState(d);
+    return `<label class="ph-check"><input type="checkbox" data-num="enabled"${n.enabled ? " checked" : ""}> Number each label</label>
+      ${n.enabled ? `<div class="ph-form ph-form--2 ll-mt">
+        <div class="ph-field"><label>Left (mm)</label><input class="ph-control" type="number" min="0" max="400" step="0.5" data-p="number.x" value="${n.x}"></div>
+        <div class="ph-field"><label>Top (mm)</label><input class="ph-control" type="number" min="0" max="400" step="0.5" data-p="number.y" value="${n.y}"></div>
+        <div class="ph-field"><label>Size (pt)</label><input class="ph-control" type="number" min="4" max="200" step="0.5" data-p="number.size" value="${n.size}"></div>
+        <div class="ph-field"><label>Align</label>${pills("number.align", [["left", "Left"], ["center", "Centre"], ["right", "Right"]], n.align)}</div>
+        <div class="ph-field"><label>Prefix</label><input class="ph-control" maxlength="20" data-numtext="prefix" value="${esc(n.prefix)}"></div>
+        <div class="ph-field"><label>Suffix</label><input class="ph-control" maxlength="20" data-numtext="suffix" value="${esc(n.suffix)}"></div>
+        <div class="ph-field"><label>Digits (zero-padded)</label><input class="ph-control" type="number" min="0" max="12" step="1" data-p="number.pad" value="${n.pad}"></div>
+        <div class="ph-field ph-field--full"><label class="ph-check"><input type="checkbox" data-num="bold"${n.bold ? " checked" : ""}> Bold</label></div>
+      </div><div class="ph-field__hint">Labels are numbered in print order; a reprint keeps the label's original number.</div>` : ""}`;
+  }
+  function dzImages(d) {
+    imgSel = Math.max(0, Math.min(imgSel, (d.images || []).length - 1));
+    const list = imagesState(d);
+    imgSel = Math.max(0, Math.min(imgSel, list.length - 1));
+    const rows = list.map((im, i) => `<div class="ll-layer${i === imgSel ? " is-on" : ""}" data-layer="${i}">
+      <img class="ll-layer__thumb" src="${esc(im.file)}" alt="">
+      <div class="ll-layer__meta"><b>${esc(imgName(im.file))}</b><span>${esc(im.x)} × ${esc(im.y)} mm · ${esc(im.w)} × ${esc(im.h)} mm · ${esc(im.fit)}${im.opacity < 100 ? " · " + esc(im.opacity) + "%" : ""}</span></div>
+      <button class="ph-iconbtn ph-iconbtn--flat ph-iconbtn--sm" type="button" data-im="down" data-i="${i}" title="Send backward"${i === 0 ? " disabled" : ""}>↓</button>
+      <button class="ph-iconbtn ph-iconbtn--flat ph-iconbtn--sm" type="button" data-im="up" data-i="${i}" title="Bring forward"${i === list.length - 1 ? " disabled" : ""}>↑</button>
+    </div>`).join("");
+    const im = list[imgSel];
+    return `<div class="ll-gap"><button class="ph-btn ph-btn--sm" type="button" data-im="upload">${PH.icon("upload", 14)} Add image</button>
+      ${(boot.company_logos || []).map((x, i) => `<button class="ph-btn ph-btn--sm ph-btn--ghost" type="button" data-im="logo" data-i="${i}">Use ${esc(x.company)} logo</button>`).join("")}</div>
+      ${list.length ? `<div class="ll-layers ll-mt">${rows}</div>` : '<div class="ph-field__hint ll-mt">Add a logo or a full-label background; images print behind the QR and text.</div>'}
+      ${im ? `<div class="ll-mt">
+        <div class="ph-form ph-form--2">
+          <div class="ph-field"><label>Width (mm)</label><input class="ph-control" type="number" min="1" max="400" step="0.5" data-p="images.${imgSel}.w" value="${im.w}"></div>
+          <div class="ph-field"><label>Height (mm)</label><input class="ph-control" type="number" min="1" max="400" step="0.5" data-p="images.${imgSel}.h" value="${im.h}"></div>
+          <div class="ph-field"><label>Left (mm)</label><input class="ph-control" type="number" min="0" max="400" step="0.5" data-p="images.${imgSel}.x" value="${im.x}"></div>
+          <div class="ph-field"><label>Top (mm)</label><input class="ph-control" type="number" min="0" max="400" step="0.5" data-p="images.${imgSel}.y" value="${im.y}"></div>
+          <div class="ph-field"><label>Opacity (%)</label><input class="ph-control" type="number" min="0" max="100" step="1" data-p="images.${imgSel}.opacity" value="${im.opacity}"></div>
+          <div class="ph-field"><label>Crop</label><button class="ph-btn ph-btn--sm" type="button" data-im="crop">Crop…</button></div>
+        </div>
+        <div class="ph-field ll-mt"><label>Fit</label>${pills("images." + imgSel + ".fit", [["contain", "Contain"], ["cover", "Cover"], ["stretch", "Stretch"]], im.fit)}</div>
+        <div class="ll-gap ll-mt"><button class="ph-btn ph-btn--sm" type="button" data-im="back">Send to back</button><button class="ph-btn ph-btn--sm" type="button" data-im="front">Bring to front</button><button class="ph-btn ph-btn--sm" type="button" data-im="fit">Fit to label</button><button class="ph-btn ph-btn--sm ph-btn--ghost" type="button" data-im="center">Centre</button><button class="ph-btn ph-btn--sm ph-btn--ghost" type="button" data-im="replace">Replace…</button><button class="ph-btn ph-btn--sm ph-btn--danger" type="button" data-im="remove">Remove</button></div>
+      </div>` : ""}`;
+  }
   function dzRender() {
     if (!dz) return;
     const t = curType(), d = D[t].design, fields = boot.types[t].fields;
@@ -996,6 +1067,8 @@ button.ll-chip:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
         <div class="ph-field"><label for="dz-q">QR size (mm)</label><input class="ph-control" id="dz-q" type="number" min="0" max="300" step="0.5" data-p="qr.size" value="${d.qr.size || ""}" placeholder="Auto"><div class="ph-field__hint">Leave empty to let the label decide.</div></div>
         <div class="ph-field"><label>Error correction</label>${pills("qr.ec", EC.map((x) => [x[0], x[1]]), d.qr.ec)}<div class="ph-field__hint" id="dz-ec">${esc(EC.find((x) => x[0] === d.qr.ec)[2])}</div></div>
       </div>
+      <h3 class="ph-section-title ll-h">Images</h3>
+      ${dzImages(d)}
       <h3 class="ph-section-title ll-h">Text beside the QR</h3>
       <div class="ph-field"><label>Position of the text</label>${pills("layout.text_position", POS, d.layout.text_position)}</div>
       <div class="ph-form ph-form--2 ll-mt">
@@ -1009,7 +1082,9 @@ button.ll-chip:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
       <h3 class="ph-section-title ll-h">Text lines</h3>
       <div id="dz-lines"></div>
       <button type="button" class="ph-btn ph-btn--sm" data-addline${d.lines.length >= 8 ? " disabled" : ""}>${PH.icon("plus", 14)} Add a line</button>
-      <div class="ph-field__hint ll-mt">Add fields with the buttons under each line; the label fills them in for every code. Size "auto" fits the longest value across the whole batch, so every label lines up.</div></div></div>`;
+      <div class="ph-field__hint ll-mt">Add fields with the buttons under each line; the label fills them in for every code. Size "auto" fits the longest value across the whole batch, so every label lines up.</div>
+      <h3 class="ph-section-title ll-h">Numbering</h3>
+      ${dzNumber(d)}</div></div>`;
     dzTpl(); dzLines();
     dz.body.scrollTop = scroll;
     if (lastPrev) paintPrev(lastPrev);
@@ -1051,6 +1126,16 @@ button.ll-chip:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
       else go();
       return;
     }
+    if (el.dataset.num) {
+      const n = numberState(d);
+      n[el.dataset.num] = el.checked;
+      if (el.dataset.num === "enabled") dzRender();
+      return dzChanged();
+    }
+    if (el.dataset.numtext && e.type === "input") {
+      numberState(d)[el.dataset.numtext] = el.value;
+      return dzChanged();
+    }
     if (el.dataset.p && e.type === "input") {
       const v = el.value === "" ? 0 : parseFloat(el.value);
       if (!isNaN(v)) { setPath(d, el.dataset.p, v); const pr = PH.$$(".ph-pills[data-pp=preset] button", dz.body); const m = Object.keys(boot.presets).find((k) => boot.presets[k].w === d.page.w && boot.presets[k].h === d.page.h); pr.forEach((b) => b.classList.toggle("is-on", b.dataset.value === m)); dzChanged(); }
@@ -1065,6 +1150,143 @@ button.ll-chip:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
         dzChanged();
       } else if (el.dataset.lc && e.type === "change") { ln[el.dataset.lc] = el.checked; dzChanged(); }
     }
+  }
+  let imFileInput = null, imgReplace = null;
+  function imagesState(d) {
+    if (!Array.isArray(d.images)) {
+      d.images = [];
+      if (d.image && d.image.file) d.images.push(Object.assign({ x: d.margin, y: d.margin, w: Math.max(1, d.page.w - 2 * d.margin), h: Math.max(1, d.page.h - 2 * d.margin), fit: "contain", crop: { x: 0, y: 0, w: 1, h: 1 }, opacity: 100 }, d.image));
+      delete d.image;
+    }
+    return d.images;
+  }
+  function newImage(url, iw, ih) {
+    const d = D[curType()].design, m = d.margin, availW = Math.max(1, d.page.w - 2 * m), availH = Math.max(1, d.page.h - 2 * m);
+    let h = availH, w = h * (iw / ih || 1);
+    if (w > availW) { w = availW; h = w * (ih / iw || 1); }
+    return { file: url, x: m, y: m, w: +w.toFixed(1), h: +h.toFixed(1), fit: "contain", crop: { x: 0, y: 0, w: 1, h: 1 }, opacity: 100 };
+  }
+  function imageAction(a, idx) {
+    const t = curType(), d = D[t].design, list = imagesState(d);
+    imgSel = Math.max(0, Math.min(imgSel, list.length - 1));
+    const im = list[imgSel];
+    if (a === "upload") return chooseImage(null);
+    if (a === "replace") return chooseImage(imgSel);
+    if (a === "logo") { const c = (boot.company_logos || [])[+idx]; if (c) applyImage(c.logo, null); return; }
+    if (!im) return;
+    if (a === "remove") { list.splice(imgSel, 1); imgSel = Math.max(0, Math.min(imgSel, list.length - 1)); dzRender(); dzChanged(); return; }
+    if (a === "crop") return openCrop(imgSel);
+    if (a === "back") { list.splice(imgSel, 1); list.unshift(im); imgSel = 0; dzRender(); dzChanged(); return; }
+    if (a === "front") { list.splice(imgSel, 1); list.push(im); imgSel = list.length - 1; dzRender(); dzChanged(); return; }
+    if (a === "up" || a === "down") {
+      const i = +idx, j = a === "up" ? i + 1 : i - 1;
+      if (j < 0 || j >= list.length) return;
+      [list[i], list[j]] = [list[j], list[i]];
+      if (imgSel === i) imgSel = j; else if (imgSel === j) imgSel = i;
+      dzRender(); dzChanged(); return;
+    }
+    if (a === "fit") { const m = d.margin; im.x = m; im.y = m; im.w = Math.max(1, d.page.w - 2 * m); im.h = Math.max(1, d.page.h - 2 * m); im.fit = "contain"; dzRender(); dzChanged(); return; }
+    if (a === "center") { im.x = Math.max(0, (d.page.w - im.w) / 2); im.y = Math.max(0, (d.page.h - im.h) / 2); dzRender(); dzChanged(); return; }
+  }
+  function chooseImage(replaceAt) {
+    imgReplace = replaceAt;
+    if (!imFileInput) {
+      imFileInput = document.createElement("input");
+      imFileInput.type = "file";
+      imFileInput.accept = "image/png,image/jpeg";
+      imFileInput.hidden = true;
+      document.body.appendChild(imFileInput);
+      imFileInput.addEventListener("change", () => {
+        const f = imFileInput.files && imFileInput.files[0];
+        if (f) uploadImage(f);
+        imFileInput.value = "";
+      });
+    }
+    imFileInput.click();
+  }
+  function uploadImage(file) {
+    if (!/^image\/(png|jpe?g)$/i.test(file.type)) return PH.toast("Choose a PNG or JPEG image", "bad");
+    const fd = new FormData();
+    fd.append("file", file, file.name);
+    fd.append("is_private", "0");
+    fd.append("folder", "Home");
+    PH.toast("Uploading " + file.name + "…");
+    fetch("/api/method/upload_file", {
+      method: "POST",
+      headers: { "X-Frappe-CSRF-Token": (window.frappe && frappe.csrf_token) || "", Accept: "application/json" },
+      body: fd,
+    })
+      .then((r) => r.json().then((j) => ({ ok: r.ok, j })))
+      .then(({ ok, j }) => {
+        if (ok && j.message && j.message.file_url) { applyImage(j.message.file_url, imgReplace); PH.toast("Image uploaded", "good"); }
+        else PH.toast(PH.serverError(j) || "Upload failed", "bad");
+      })
+      .catch(() => PH.toast("Upload failed — could not reach the server", "bad"))
+      .finally(() => { imgReplace = null; });
+  }
+  function applyImage(url, replaceAt) {
+    const t = curType(), d = D[t].design, list = imagesState(d), img = new Image();
+    img.onload = () => {
+      const iw = img.naturalWidth || 1, ih = img.naturalHeight || 1;
+      if (replaceAt != null && list[replaceAt]) {
+        list[replaceAt].file = url; list[replaceAt].crop = { x: 0, y: 0, w: 1, h: 1 }; imgSel = replaceAt;
+      } else {
+        list.push(newImage(url, iw, ih)); imgSel = list.length - 1;
+      }
+      dzRender(); dzChanged();
+    };
+    img.onerror = () => {
+      if (replaceAt != null && list[replaceAt]) list[replaceAt].file = url;
+      else { list.push(newImage(url, 1, 1)); imgSel = list.length - 1; }
+      dzRender(); dzChanged();
+    };
+    img.src = url;
+  }
+  function openCrop(idx) {
+    const d = D[curType()].design, entry = (imagesState(d) || [])[idx];
+    if (!entry) return;
+    const body = document.createElement("div");
+    body.style.textAlign = "center";
+    body.innerHTML = `<div class="ll-crop__stage"><img alt=""><div class="ll-crop__box"><div class="ll-crop__grid"></div><i data-h="nw"></i><i data-h="ne"></i><i data-h="sw"></i><i data-h="se"></i></div></div>
+      <div class="ph-field__hint ll-mt" style="text-align:left">Drag the box to move the crop; drag a corner to resize. Only the box prints.</div>`;
+    let cur = Object.assign({ x: 0, y: 0, w: 1, h: 1 }, entry.crop || {});
+    const stage = body.querySelector(".ll-crop__stage"), img = stage.querySelector("img"), box = stage.querySelector(".ll-crop__box");
+    const place = () => {
+      box.style.left = (cur.x * 100) + "%"; box.style.top = (cur.y * 100) + "%";
+      box.style.width = (cur.w * 100) + "%"; box.style.height = (cur.h * 100) + "%";
+    };
+    const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    let drag = null;
+    box.addEventListener("pointerdown", (e) => {
+      drag = { h: e.target.dataset.h || "move", sx: e.clientX, sy: e.clientY, rect: stage.getBoundingClientRect(), start: Object.assign({}, cur) };
+      box.setPointerCapture(e.pointerId);
+      e.preventDefault();
+    });
+    box.addEventListener("pointermove", (e) => {
+      if (!drag) return;
+      const dx = (e.clientX - drag.sx) / drag.rect.width, dy = (e.clientY - drag.sy) / drag.rect.height, s = drag.start;
+      if (drag.h === "move") {
+        cur.x = clamp(s.x + dx, 0, 1 - s.w); cur.y = clamp(s.y + dy, 0, 1 - s.h);
+      } else {
+        let x1 = s.x, y1 = s.y, x2 = s.x + s.w, y2 = s.y + s.h;
+        if (drag.h.includes("w")) x1 = clamp(s.x + dx, 0, x2 - 0.05);
+        if (drag.h.includes("e")) x2 = clamp(s.x + s.w + dx, x1 + 0.05, 1);
+        if (drag.h.includes("n")) y1 = clamp(s.y + dy, 0, y2 - 0.05);
+        if (drag.h.includes("s")) y2 = clamp(s.y + s.h + dy, y1 + 0.05, 1);
+        cur = { x: x1, y: y1, w: x2 - x1, h: y2 - y1 };
+      }
+      place();
+    });
+    const end = () => { drag = null; };
+    box.addEventListener("pointerup", end);
+    box.addEventListener("pointercancel", end);
+    img.onload = place;
+    img.src = entry.file;
+    PH.modal({ title: "Crop " + imgName(entry.file), sub: "The rest of the image is left out", size: "lg", body, actions: [
+      { label: "Reset", onClick: () => { cur = { x: 0, y: 0, w: 1, h: 1 }; place(); return false; } },
+      { label: "Cancel" },
+      { label: "Apply", primary: true, onClick: () => { entry.crop = { x: +cur.x.toFixed(4), y: +cur.y.toFixed(4), w: +cur.w.toFixed(4), h: +cur.h.toFixed(4) }; dzRender(); dzChanged(); } },
+    ] });
   }
   function dzClick(e) {
     const t = curType(), d = D[t].design, el = e.target;
@@ -1093,6 +1315,10 @@ button.ll-chip:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
       }
       return;
     }
+    const im = el.closest("[data-im]");
+    if (im) { imageAction(im.dataset.im, im.dataset.i); return; }
+    const layer = el.closest("[data-layer]");
+    if (layer) { imgSel = +layer.dataset.layer; dzRender(); return; }
     const tb = el.closest("[data-t]");
     if (tb) dzTplAction(tb.dataset.t);
   }
