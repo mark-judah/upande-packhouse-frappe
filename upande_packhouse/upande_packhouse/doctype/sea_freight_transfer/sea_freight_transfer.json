@@ -1,0 +1,198 @@
+{
+ "actions": [],
+ "autoname": "SFT-.YYYY.-.#####",
+ "creation": "2026-12-02 23:30:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "bucket_id",
+  "status",
+  "sales_order",
+  "sales_order_item",
+  "variety",
+  "stems",
+  "column_break_1",
+  "from_farm",
+  "to_farm",
+  "receiving_entry",
+  "section_break_1",
+  "loaded_at",
+  "loaded_by",
+  "column_break_2",
+  "arrived_at",
+  "arrived_by",
+  "arrival_entries"
+ ],
+ "fields": [
+  {
+   "fieldname": "bucket_id",
+   "fieldtype": "Data",
+   "label": "Bucket",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Loaded\nArrived",
+   "default": "Loaded",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "sales_order",
+   "fieldtype": "Link",
+   "label": "Sales Order",
+   "options": "Sales Order",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "sales_order_item",
+   "fieldtype": "Data",
+   "label": "Sales Order Item",
+   "read_only": 1
+  },
+  {
+   "fieldname": "variety",
+   "fieldtype": "Data",
+   "label": "Variety",
+   "read_only": 1
+  },
+  {
+   "fieldname": "stems",
+   "fieldtype": "Float",
+   "label": "Stems",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_1",
+   "fieldtype": "Column Break",
+   "label": ""
+  },
+  {
+   "fieldname": "from_farm",
+   "fieldtype": "Link",
+   "label": "From Farm",
+   "options": "Farm",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "to_farm",
+   "fieldtype": "Link",
+   "label": "To Farm",
+   "options": "Farm",
+   "in_standard_filter": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "receiving_entry",
+   "fieldtype": "Link",
+   "label": "Receiving Entry",
+   "options": "Stock Entry",
+   "read_only": 1
+  },
+  {
+   "fieldname": "section_break_1",
+   "fieldtype": "Section Break",
+   "label": ""
+  },
+  {
+   "fieldname": "loaded_at",
+   "fieldtype": "Datetime",
+   "label": "Loaded At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "loaded_by",
+   "fieldtype": "Link",
+   "label": "Loaded By",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "column_break_2",
+   "fieldtype": "Column Break",
+   "label": ""
+  },
+  {
+   "fieldname": "arrived_at",
+   "fieldtype": "Datetime",
+   "label": "Arrived At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "arrived_by",
+   "fieldtype": "Link",
+   "label": "Arrived By",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "arrival_entries",
+   "fieldtype": "Small Text",
+   "label": "Arrival Entries",
+   "read_only": 1
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-02 23:30:00.000000",
+ "modified_by": "Administrator",
+ "module": "Upande Packhouse",
+ "name": "Sea Freight Transfer",
+ "naming_rule": "Expression (old style)",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "share": 1,
+   "write": 1,
+   "role": "System Manager"
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "share": 1,
+   "write": 1,
+   "role": "Assistant Packhouse Manager"
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "role": "Sales Manager"
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "role": "Stock User"
+  },
+  {
+   "read": 1,
+   "report": 1,
+   "role": "Sales User"
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "bucket_id",
+ "track_changes": 1
+}

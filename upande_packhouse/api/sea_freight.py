@@ -119,7 +119,7 @@ _TAGGED_SQL = """
 	SELECT se.custom_sea_freight_order AS sales_order, se.custom_sea_freight_item AS so_item,
 	       se.custom_bucket_id AS bucket, sed.item_code, SUM(sed.qty) AS stems,
 	       MAX(COALESCE(NULLIF(sed.t_warehouse, ''), se.to_warehouse)) AS warehouse,
-	       MAX(se.custom_greenhouse) AS greenhouse,
+	       MAX(se.custom_greenhouse) AS greenhouse, MAX(se.farm) AS farm,
 	       {received} AS received_by_entry
 	FROM `tabStock Entry` se
 	JOIN `tabStock Entry Detail` sed ON sed.parent = se.name
@@ -166,6 +166,199 @@ def _pick_lists(orders):
 		row["names"].append(o.name)
 		row["packed_stems"] += int(packed.get(o.name, 0))
 	return out
+
+
+def _hubs(sales_orders):
+	"""{sales order: the sales farm its remote buckets go to}: the planned team's sales farm (order_hubs)."""
+	from upande_packhouse.api.remote_transfer.transfer_scheduling import order_hubs
+
+	return order_hubs(sales_orders) if sales_orders else {}
+
+
+def _transfers(sales_orders):
+	"""{(bucket, sales order): {name, status}}: each bucket's latest Sea Freight Transfer for its order."""
+	if not sales_orders or not frappe.db.table_exists("Sea Freight Transfer"):
+		return {}
+	out = {}
+	for t in frappe.get_all(
+		"Sea Freight Transfer",
+		filters={"sales_order": ["in", list(sales_orders)]},
+		fields=["name", "bucket_id", "sales_order", "status"],
+		order_by="creation asc",
+	):
+		out[(t.bucket_id, t.sales_order)] = t
+	return out
+
+
+def _bucket_receipt(bucket_id):
+	"""The bucket's latest receipt at its farm, if it is of a sea freight harvest: {entry, farm, sales_order,
+	so_item, items: [{item_code, qty, warehouse, stem_length}]}; else None."""
+	from upande_packhouse.api.v2.cold_room import RECEIPT_TYPES
+
+	last = frappe.get_all(
+		"Stock Entry",
+		filters={
+			"custom_bucket_id": bucket_id,
+			"docstatus": 1,
+			"stock_entry_type": ["in", ("Harvesting", *RECEIPT_TYPES)],
+		},
+		fields=[
+			"name",
+			"stock_entry_type",
+			"farm",
+			"custom_stem_length",
+			"custom_sea_freight_order",
+			"creation",
+		],
+		order_by="creation desc",
+		limit=1,
+	)
+	if not last or last[0].stock_entry_type == "Harvesting":
+		return None
+	r = last[0]
+	tag = (
+		frappe.db.get_value(
+			"Stock Entry",
+			{"custom_receiving_entry": r.name, "docstatus": 1, "custom_sea_freight_order": ["is", "set"]},
+			["custom_sea_freight_order", "custom_sea_freight_item"],
+			as_dict=True,
+		)
+		or frappe._dict()
+	)
+	so = r.custom_sea_freight_order or tag.custom_sea_freight_order
+	if not so:
+		return None
+	so_item = (
+		frappe.db.get_value("Stock Entry", r.name, "custom_sea_freight_item") or tag.custom_sea_freight_item
+	)
+	items = frappe.get_all(
+		"Stock Entry Detail",
+		filters={"parent": r.name},
+		fields=["item_code", "qty", "t_warehouse", "custom_stem_length"],
+		order_by="idx asc",
+	)
+	return frappe._dict(
+		entry=r.name,
+		farm=r.farm,
+		sales_order=so,
+		so_item=so_item,
+		lines=[
+			frappe._dict(
+				item_code=i.item_code,
+				qty=float(i.qty or 0),
+				warehouse=i.t_warehouse,
+				stem_length=i.custom_stem_length or r.custom_stem_length,
+			)
+			for i in items
+		],
+	)
+
+
+def _open_transfer(bucket_id, receipt):
+	return frappe.db.get_value(
+		"Sea Freight Transfer",
+		{"bucket_id": bucket_id, "receiving_entry": receipt},
+		["name", "status", "from_farm", "to_farm"],
+		as_dict=True,
+	)
+
+
+@frappe.whitelist(methods=["POST"])
+def load(bucket_id: str, farm: str | None = None):
+	"""Step 4: a sea freight bucket received at a remote farm is scanned onto the truck to its order's sales
+	farm. Never shelved: the Sea Freight Transfer is what carries it to the hub."""
+	bucket_id = (bucket_id or "").strip()
+	if not bucket_id:
+		frappe.throw(_("Scan a bucket."))
+	frappe.db.sql("SELECT name FROM `tabBucket QR Code` WHERE name = %s FOR UPDATE", bucket_id)
+	rc = _bucket_receipt(bucket_id)
+	if not rc:
+		if sea_freight_order_of(bucket_id):
+			frappe.throw(_("Bucket {0} is not received yet. Receive it first.").format(bucket_id))
+		frappe.throw(_("Bucket {0} is not on a sea freight order.").format(bucket_id))
+	if farm and rc.farm and farm.lower() != rc.farm.lower():
+		frappe.throw(_("Bucket {0} was received at {1}, not {2}.").format(bucket_id, rc.farm, farm))
+	hub = _hubs([rc.sales_order]).get(rc.sales_order)
+	if not hub:
+		frappe.throw(_("No sales farm for {0}: set Remote Transfer Sales Farms.").format(rc.sales_order))
+	if (rc.farm or "").lower() == hub.lower():
+		frappe.throw(_("Bucket {0} is already at {1}: nothing to transfer.").format(bucket_id, hub))
+	done = _open_transfer(bucket_id, rc.entry)
+	if done:
+		frappe.throw(_("Bucket {0} is already {1}.").format(bucket_id, done.status.lower()))
+	doc = frappe.get_doc(
+		{
+			"doctype": "Sea Freight Transfer",
+			"bucket_id": bucket_id,
+			"status": "Loaded",
+			"sales_order": rc.sales_order,
+			"sales_order_item": rc.so_item,
+			"variety": ", ".join(dict.fromkeys(i.item_code for i in rc.lines)),
+			"stems": sum(i.qty for i in rc.lines),
+			"from_farm": rc.farm,
+			"to_farm": hub,
+			"receiving_entry": rc.entry,
+			"loaded_at": now_datetime(),
+			"loaded_by": frappe.session.user,
+		}
+	).insert(ignore_permissions=True)
+	return {"transfer": doc.name, "bucket": bucket_id, "sales_order": rc.sales_order, "to_farm": hub}
+
+
+@frappe.whitelist(methods=["POST"])
+def arrive(bucket_id: str, farm: str | None = None):
+	"""Step 5: a sea freight bucket off the truck is scanned in at its sales farm. Its stems move from the remote
+	farm's receiving cold store to the sales farm's (the Remote Transfers leg shelving posts for air orders);
+	never shelved. A bucket received at the sales farm itself has nothing to move."""
+	from upande_packhouse import stock_movement as sm
+
+	bucket_id = (bucket_id or "").strip()
+	if not bucket_id:
+		frappe.throw(_("Scan a bucket."))
+	frappe.db.sql("SELECT name FROM `tabBucket QR Code` WHERE name = %s FOR UPDATE", bucket_id)
+	rc = _bucket_receipt(bucket_id)
+	if not rc:
+		if sea_freight_order_of(bucket_id):
+			frappe.throw(_("Bucket {0} is not received at its farm yet.").format(bucket_id))
+		frappe.throw(_("Bucket {0} is not on a sea freight order.").format(bucket_id))
+	hub = _hubs([rc.sales_order]).get(rc.sales_order)
+	if farm and hub and farm.lower() != hub.lower():
+		frappe.throw(_("Bucket {0} goes to {1}, not {2}.").format(bucket_id, hub, farm))
+	if not hub or (rc.farm or "").lower() == hub.lower():
+		return {"bucket": bucket_id, "sales_order": rc.sales_order, "moved": False, "arrived": True}
+	t = _open_transfer(bucket_id, rc.entry)
+	if not t:
+		frappe.throw(_("Bucket {0} was not loaded at {1}. Load it there first.").format(bucket_id, rc.farm))
+	if t.status == "Arrived":
+		return {"bucket": bucket_id, "sales_order": rc.sales_order, "moved": False, "arrived": True}
+	bu = frappe.db.get_value("Stock Entry", rc.entry, "business_unit") or "Roses"
+	posted = []
+	for i in rc.lines:
+		if not i.warehouse:
+			continue
+		here = sm.bucket_balance(bucket_id, i.item_code, i.warehouse, current_cycle=True)
+		if here <= sm.QTY_TOLERANCE:
+			continue
+		posted += sm.post_arrival(
+			bucket_id=bucket_id,
+			item_code=i.item_code,
+			qty=here,
+			source_warehouse=i.warehouse,
+			business_unit=bu,
+			farm=hub,
+			stem_length=i.stem_length,
+		).get("posted", [])
+	frappe.db.set_value(
+		"Sea Freight Transfer",
+		t.name,
+		{
+			"status": "Arrived",
+			"arrived_at": now_datetime(),
+			"arrived_by": frappe.session.user,
+			"arrival_entries": ", ".join(p["entry"] for p in posted if p.get("entry")),
+		},
+	)
+	return {"bucket": bucket_id, "sales_order": rc.sales_order, "moved": bool(posted), "arrived": True}
 
 
 @frappe.whitelist(methods=["GET"])
@@ -253,6 +446,8 @@ def orders():
 	)
 	buckets = _tagged_buckets(names)
 	opls = _pick_lists(names)
+	hubs = _hubs(names)
+	transfers = _transfers(names)
 	received_orders = {s.name for s in sos if s.get("custom_sea_freight_received")}
 
 	harvested, received, by_bucket = {}, {}, {}
@@ -261,6 +456,9 @@ def orders():
 		harvested[b.so_item] = harvested.get(b.so_item, 0) + stems
 		if b.sales_order in received_orders or b.received_by_entry:
 			received[b.so_item] = received.get(b.so_item, 0) + stems
+		hub = hubs.get(b.sales_order) or ""
+		moved = transfers.get((b.bucket, b.sales_order)) or {}
+		remote = bool(b.farm and hub and b.farm.lower() != hub.lower())
 		by_bucket.setdefault(b.sales_order, []).append(
 			{
 				"bucket": b.bucket,
@@ -268,6 +466,11 @@ def orders():
 				"sales_order_item": b.so_item,
 				"stems": stems,
 				"greenhouse": b.greenhouse or "",
+				"farm": b.farm or "",
+				"hub": hub,
+				"remote": remote,
+				"loaded": bool(moved),
+				"arrived": moved.get("status") == "Arrived",
 			}
 		)
 
@@ -338,6 +541,21 @@ def receive(sales_order: str, buckets: str | list | None = None):
 	missing = sorted(expected_ids - scanned)
 	if missing:
 		frappe.throw(_("Still to scan: {0}").format(", ".join(missing)))
+	# a remote farm's bucket is in only once it has arrived at the sales farm (step 5)
+	hub = _hubs([sales_order]).get(sales_order) or ""
+	moved = _transfers([sales_order])
+	on_the_way = sorted(
+		{
+			b.bucket
+			for b in expected
+			if b.farm
+			and hub
+			and b.farm.lower() != hub.lower()
+			and (moved.get((b.bucket, sales_order)) or {}).get("status") != "Arrived"
+		}
+	)
+	if on_the_way:
+		frappe.throw(_("Not arrived at {0} yet: {1}").format(hub, ", ".join(on_the_way)))
 
 	lengths = {i.name: i.custom_length for i in so.items}
 	allocations = [
