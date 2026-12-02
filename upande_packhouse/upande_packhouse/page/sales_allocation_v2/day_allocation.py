@@ -1811,7 +1811,7 @@ def _downgrade_options(lines, proposed, taken):
 	longer stems (they would sit on a box that never closes), and what they would have taken goes to the lines
 	after them. Read again until no box is left out."""
 	skip = set()
-	for _ in range(6):
+	for _pass in range(6):
 		out = _downgrade_offers(lines, proposed, taken, skip)
 		dead = _boxes_left_open(lines, proposed, out) - skip
 		if not dead:
