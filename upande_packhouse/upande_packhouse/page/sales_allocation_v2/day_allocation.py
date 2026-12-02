@@ -1807,6 +1807,63 @@ def _own_pending_by_bucket(sales_orders):
 
 
 def _downgrade_options(lines, proposed, taken):
+	"""_downgrade_offers, leaving out every mixed box the downgrades still cannot complete: its lines get no
+	longer stems (they would sit on a box that never closes), and what they would have taken goes to the lines
+	after them. Read again until no box is left out."""
+	skip = set()
+	for _ in range(6):
+		out = _downgrade_offers(lines, proposed, taken, skip)
+		dead = _boxes_left_open(lines, proposed, out) - skip
+		if not dead:
+			return out
+		skip |= dead
+	return [o for o in out if o["sales_order_item"] not in skip]
+
+
+def _boxes_left_open(lines, proposed, offers):
+	"""{sales_order_item} of the mixed boxes that the offered downgrades add no complete box to: each slot
+	counted with what it holds, the stems its own length (or a longer one it may take without a reason) has
+	free, and the downgrades offered to it."""
+	dg = defaultdict(float)
+	for o in offers:
+		dg[o["sales_order_item"]] += flt(o["stems"])
+	out = set()
+	for _so, (_order, items) in lines.items():
+		groups = defaultdict(list)
+		for item in items:
+			groups[_box_key(item)].append(item)
+		for members in groups.values():
+			members = [m for m in members if _per_box(m) > 0]
+			if not _is_box(members) or not any(dg.get(m["sales_order_item"]) for m in members):
+				continue
+
+			def have(m):
+				return flt(m.get("total_allocated_qty")) + flt(proposed.get(m["sales_order_item"], 0))
+
+			def can(m):
+				own = sum(
+					flt(b.get("available_qty"))
+					for b in m.get("batches") or []
+					if b.get("length_status") != "downgrade" or _downgrade_ok(m, b)
+				)
+				return min(
+					max(0.0, _left(m) - flt(proposed.get(m["sales_order_item"], 0))),
+					own + dg.get(m["sales_order_item"], 0),
+				)
+
+			held = possible = None
+			for u in _units(members):
+				per = sum(_per_box(m) for m in u)
+				h = int(sum(have(m) for m in u) / per + 1e-6)
+				p_ = int(sum(have(m) + can(m) for m in u) / per + 1e-6)
+				held = h if held is None else min(held, h)
+				possible = p_ if possible is None else min(possible, p_)
+			if possible is not None and possible <= held:
+				out |= {m["sales_order_item"] for m in members}
+	return out
+
+
+def _downgrade_offers(lines, proposed, taken, skip=()):
 	"""Every line still short after both passes that longer stems on the shelves could fill: [{sales_order,
 	order_name, customer, sales_order_item, variety, ordered_length, length, stems, buckets: [{bucket_id,
 	qty}], shorts: [{order_name, stems}]}]. `shorts`: the orders that ordered that longer length themselves
@@ -1848,6 +1905,8 @@ def _downgrade_options(lines, proposed, taken):
 		key=lambda x: -(sa._parse_cm(x[1].get("required_length")) or 0),
 	)
 	for order, item in ranked:
+		if item["sales_order_item"] in skip:
+			continue
 		left = _left(item) - proposed.get(item["sales_order_item"], 0)
 		if left <= 1e-9:
 			continue
