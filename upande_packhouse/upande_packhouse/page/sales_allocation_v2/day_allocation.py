@@ -4194,13 +4194,13 @@ def _spec_varieties_read(spec):
 	rows = frappe.get_all(
 		"Spec Approved Variety",
 		filters={"parent": spec, "parenttype": "Specifications"},
-		fields=["variety", "is_primary", "idx"],
+		fields=["variety", "is_primary", "idx", "colour"],
 		order_by="is_primary desc, idx asc",
 	)
 	return [
 		{
 			"variety": r.variety,
-			"color": frappe.get_cached_value("Item", r.variety, "custom_color") or "",
+			"color": r.colour or frappe.get_cached_value("Item", r.variety, "custom_color") or "",
 			"primary": cint(r.is_primary),
 		}
 		for r in rows
@@ -4259,6 +4259,7 @@ def get_shortage_substitutes(sales_order_item: str, location: str, on_top: int |
 		same_crop,
 	)
 	varieties = [r.variety for r in approved]
+	slot = {}
 	# the specification's varieties of the ordered variety's colour only; with none of that colour, the spec's
 	# varieties of a colour no other line of the order on that spec carries (the slot the ordered variety stands in for)
 	if source == "spec" and color and varieties:
@@ -4283,6 +4284,8 @@ def get_shortage_substitutes(sales_order_item: str, location: str, on_top: int |
 			)
 			if r.colour
 		}
+		# the line stands in the colour its own spec row gives it
+		color = slot.get(ln.item_code) or color
 		same = [v for v in varieties if colour_of.get(v) == color or slot.get(v) == color]
 		if [v for v in same if v != ln.item_code]:
 			varieties = same
@@ -4296,9 +4299,9 @@ def get_shortage_substitutes(sales_order_item: str, location: str, on_top: int |
 				},
 				pluck="item_code",
 			)
-			taken = {frappe.get_cached_value("Item", v, "custom_color") or "" for v in others} | {
-				colour_of.get(v) for v in others if v in colour_of
-			}
+			taken = {
+				slot.get(v) or frappe.get_cached_value("Item", v, "custom_color") or "" for v in others
+			} | {colour_of.get(v) for v in others if v in colour_of and v not in slot}
 			varieties = same + [
 				v for v in varieties if v not in same and v not in others and colour_of.get(v) not in taken
 			]
@@ -4337,7 +4340,7 @@ def get_shortage_substitutes(sales_order_item: str, location: str, on_top: int |
 		{
 			"variety": v,
 			"primary": v in primary,
-			"color": frappe.get_cached_value("Item", v, "custom_color"),
+			"color": slot.get(v) or frappe.get_cached_value("Item", v, "custom_color"),
 			**a,
 		}
 		for v, a in free_by_variety(varieties).items()

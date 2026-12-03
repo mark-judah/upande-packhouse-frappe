@@ -121,3 +121,16 @@ class UnitTestAddOnTop(UnitTestCase):
 	def test_without_on_top_a_line_that_fills_itself_is_refused(self):
 		with self.assertRaises(frappe.ValidationError):
 			self._add(1250)
+
+
+class TestSpecRowColourShown(UnitTestCase):
+	def test_spec_varieties_carry_the_row_colour(self):
+		from unittest.mock import patch
+
+		from upande_packhouse.upande_packhouse.page.sales_allocation_v2 import day_allocation as da
+
+		rows = [frappe._dict(variety="Wendy Kristy", is_primary=0, idx=5, colour="Cerise")]
+		with patch.object(da.frappe, "get_all", return_value=rows), patch.object(
+			da.frappe, "get_cached_value", return_value="Pink Bi"
+		):
+			self.assertEqual(da._spec_varieties_read("S")[0]["color"], "Cerise")
