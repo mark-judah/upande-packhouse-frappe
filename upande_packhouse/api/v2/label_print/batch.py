@@ -94,6 +94,13 @@ def meta_from_code(label_type, code):
 	return {}
 
 
+def _with_numbers(ctxs):
+	"""Preview contexts are numbered 1..n like a fresh batch."""
+	for i, ctx in enumerate(ctxs, start=1):
+		ctx["number"] = i
+	return ctxs
+
+
 def sample_ctxs(label_type, spec):
 	"""Real-looking labels for the preview, without reserving anything."""
 	try:
@@ -106,16 +113,20 @@ def sample_ctxs(label_type, spec):
 				# a length only when the batch prints one
 				base["stem_length"] = r.get("stem_length") or ""
 				out.append(base)
-			return out or [dict(lp_types.TYPES["bunch"]["sample"])]
+			return _with_numbers(out or [dict(lp_types.TYPES["bunch"]["sample"])])
 		if label_type == "shelf" or label_type == "sf_shelf":
-			return [ctx_of(i["code"], i["meta"]) for i in lp_codes._shelf_items(spec, label_type)][:2000]
+			return _with_numbers(
+				[ctx_of(i["code"], i["meta"]) for i in lp_codes._shelf_items(spec, label_type)][:2000]
+			)
 		if label_type == "trolley":
-			return [ctx_of(i["code"], i["meta"]) for i in lp_codes._trolley_items(spec)][:2000]
+			return _with_numbers([ctx_of(i["code"], i["meta"]) for i in lp_codes._trolley_items(spec)][:2000])
 		if label_type == "staging":
-			return [ctx_of(i["code"], i["meta"]) for i in lp_codes._staging_items(spec)][:2000]
+			return _with_numbers(
+				[ctx_of(i["code"], i["meta"]) for i in lp_codes._staging_items(spec)][:2000]
+			)
 	except frappe.ValidationError:
 		frappe.local.message_log = []
-	return [dict(lp_types.TYPES[label_type]["sample"])]
+	return _with_numbers([dict(lp_types.TYPES[label_type]["sample"])])
 
 
 def _find_batch(request_key):
@@ -191,6 +202,7 @@ def create_batch(label_type, spec, design, layout, template, request_key):
 	design = render.normalize_design(design, label_type)
 	if design["_unknown_fields"]:
 		frappe.throw(_("Unknown field(s) in the design: {0}").format(", ".join(design["_unknown_fields"])))
+	render.load_images(design)  # refuse a missing/unreadable image before reserving any codes
 	layout = normalize_layout(layout)
 
 	try:
@@ -250,24 +262,36 @@ def _chunk_dir(name):
 	return frappe.get_site_path("private", "files", "label_print", name)
 
 
+def _numbered(ctx, seq, fallback):
+	ctx["number"] = seq or fallback
+	return ctx
+
+
 def _labels_for(b, start, end):
 	"""Contexts for label positions start..end (1-based, inclusive)."""
 	listed = json.loads(b.spec or "{}").get("codes")
 	if b.kind == "New" and not listed:
 		rows = frappe.db.sql(
-			"select code, meta from `tabLabel Code` where batch=%s and seq between %s and %s order by seq",
+			"select code, meta, seq from `tabLabel Code` where batch=%s and seq between %s and %s order by seq",
 			(b.name, start, end),
 		)
-		return [ctx_of(c, m) for c, m in rows]
+		return [
+			_numbered(ctx_of(c, m), seq, start + i) for i, (c, m, seq) in enumerate(rows)
+		]
 	codes = json.loads(b.spec)["codes"][start - 1 : end]
 	by = {
 		r[0].upper(): r
 		for r in frappe.db.sql(
-			"select code, meta from `tabLabel Code` where ref in %s",
+			"select code, meta, seq from `tabLabel Code` where ref in %s",
 			([f"{b.label_type}:{c}" for c in codes],),
 		)
 	}
-	return [ctx_of(by[c.upper()][0], by[c.upper()][1]) for c in codes if c.upper() in by]
+	out = []
+	for i, c in enumerate(codes):
+		r = by.get(c.upper())
+		if r:
+			out.append(_numbered(ctx_of(r[0], r[1]), r[2], start + i))
+	return out
 
 
 def _set(name, **vals):
@@ -284,9 +308,10 @@ def run_batch(batch, max_chunks=None):
 	_set(batch, status="Rendering", heartbeat=now_datetime(), error="", started=b.started or now_datetime())
 	frappe.db.commit()  # nosemgrep: frappe-manual-commit
 	try:
-		design = json.loads(b.design)
+		design = render.normalize_design(json.loads(b.design), b.label_type)
 		layout = json.loads(b.layout)
 		geo = layout.pop("_geo")
+		images = render.load_images(design)  # once for every chunk of this run
 		size = cint(b.chunk_size) or _chunk_size(design, layout)
 		n_chunks = math.ceil(b.total / size)
 		os.makedirs(_chunk_dir(batch), exist_ok=True)
@@ -298,7 +323,7 @@ def run_batch(batch, max_chunks=None):
 				frappe.throw(
 					_("Chunk {0} is missing {1} label(s).").format(idx + 1, end - start + 1 - len(ctxs))
 				)
-			data = render.render_pdf(design, layout, ctxs, b.label_type, geo)
+			data = render.render_pdf(design, layout, ctxs, b.label_type, geo, images)
 			path = os.path.join(_chunk_dir(batch), f"c{idx:05d}.pdf")
 			with open(path + ".tmp", "wb") as f:
 				f.write(data)
@@ -436,7 +461,7 @@ def resolve(label_type, wanted):
 	rows = {}
 	for part in lp_codes._chunks(wanted, 2000):
 		for r in frappe.db.sql(
-			"select code, meta, status, print_count, last_printed from `tabLabel Code` where ref in %s",
+			"select code, meta, seq, status, print_count, last_printed from `tabLabel Code` where ref in %s",
 			([refs[c] for c in part],),
 			as_dict=True,
 		):
@@ -453,7 +478,7 @@ def resolve(label_type, wanted):
 		_adopt(label_type, legacy, adopt)
 		for part in lp_codes._chunks(adopt, 2000):
 			for r in frappe.db.sql(
-				"select code, meta, status, print_count, last_printed from `tabLabel Code` where ref in %s",
+				"select code, meta, seq, status, print_count, last_printed from `tabLabel Code` where ref in %s",
 				([refs[c] for c in part],),
 				as_dict=True,
 			):
@@ -463,6 +488,7 @@ def resolve(label_type, wanted):
 		dict(
 			code=rows[c.upper()].code,
 			meta=json.loads(rows[c.upper()].meta or "{}"),
+			seq=rows[c.upper()].seq or 0,
 			status=rows[c.upper()].status,
 			print_count=rows[c.upper()].print_count,
 			last_printed=rows[c.upper()].last_printed,
@@ -521,6 +547,7 @@ def reprint(label_type, wanted, design, layout, template, request_key, reason=""
 		s = summary(name, duplicate=True)
 		return {"batch": s, "pdf": None}
 	design = render.normalize_design(design, label_type)
+	render.load_images(design)  # refuse a missing/unreadable image before creating the batch
 	layout = normalize_layout(layout)
 	found, missing = resolve(label_type, wanted)
 	if missing:
@@ -532,7 +559,9 @@ def reprint(label_type, wanted, design, layout, template, request_key, reason=""
 	if len(found) > lp_codes.MAX_BATCH:
 		frappe.throw(_("Too many labels in one reprint."))
 	items = [{"code": f["code"]} for f in found]
-	ctxs = [ctx_of(f["code"], f["meta"]) for f in found]
+	ctxs = []
+	for i, f in enumerate(found, start=1):
+		ctxs.append(_numbered(ctx_of(f["code"], f["meta"]), f.get("seq") or 0, i))
 	geo = render.solve(design, ctxs, label_type)
 	spec = {"codes": [f["code"] for f in found], "reason": (reason or "")[:140]}
 	doc = _new_batch_doc("Reprint", label_type, request_key, template, design, layout, spec, items, geo)

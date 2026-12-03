@@ -33,7 +33,7 @@ from upande_packhouse.api.v2.core import stock
 
 OUT_LABEL = {
 	"Issued to Sales Order": "Issued to an order",
-	"Offline Issuing": "Removed via app",
+	"Offline Issuing": "Issued Offline (Via App)",
 	"Issued from Coldstore": "Issued from the cold store",
 	"Transferred (Trolley/Truck)": "Taken for transfer (trolley or truck)",
 	"Transferred (Shelf-to-Shelf)": "Moved to another shelf",
@@ -51,12 +51,11 @@ EXIT_ENTRIES = {
 	"Discard": "Discarded",
 	"Issuing From Cold Store": "Issued from the cold store",
 	"Issue From The Cold Store": "Issued from the cold store",
-	"Offline Issuing": "Removed via app",
+	"Offline Issuing": "Issued Offline (Via App)",
 }
 CHUNK = 500
 S2S_SECONDS = 30
 RESHELVE_HOURS = 24
-WHY_ROLES = {"System Manager", "Packhouse Manager", "Stock Manager"}  # who sees the reconciliation detail
 PULL_TOLERANCE = timedelta(seconds=3)  # a lot is closed a moment after its last draw
 
 
@@ -129,11 +128,9 @@ def get_ledger(farm: str | None = None, day: str | None = None):
 			res["moves"].sort(key=lambda m: (m["t"], m["k"] != "i"))
 		out.update(res, discard_days=age)
 		out["live"] = None
-		out["can_see_why"] = bool(WHY_ROLES & set(frappe.get_roles()))
 		if d == getdate(today()):
 			out["live"] = {"stems": sum(float(r.stems or 0) for r in stock.bucket_rows(farms=scope))}
-			if out["can_see_why"]:
-				out["gap"] = _gap(scope, res, now, age)
+			out["gap"] = _gap(scope, res, now, age)
 		return out
 	except frappe.PermissionError:
 		raise

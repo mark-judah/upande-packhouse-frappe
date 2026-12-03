@@ -41,3 +41,35 @@ ending in `}` as "scan complete".
 ## Templates
 
 Stored in the `Label Template` doctype (design as JSON); the six `Standard ...` templates are created on first use.
+Five sample designs ship with the app (`upande_packhouse/label_samples.py`): two branded loop tags,
+a watermark loop tag, a branded bunch label and a branded shelf label, all with numbering where useful.
+`ensure_sample_label_templates` runs from `install.after_migrate`, creates only missing names (site
+edits and deletions are kept), and uses the first readable `Company.company_logo`; without a company
+logo the designs are still created, just without image layers.
+
+## Images
+
+A design may carry up to six image layers in its `images` list, back to front:
+`{"file": "/files/logo.png", "x": 2, "y": 2, "w": 56.5, "h": 16, "fit": "contain",
+"crop": {"x": 0, "y": 0, "w": 1, "h": 1}, "opacity": 100}`.
+`x`, `y`, `w`, `h` are mm from the top-left of the label; `fit` is `contain`
+(keep the whole image, letterbox), `cover` (fill the box and crop) or `stretch`;
+`crop` keeps only that fraction of the source (the designer's crop box);
+`opacity` below 100 fades the layer towards white, for a watermark.
+The layers print first, behind the QR, text and number, in list order. Only
+site files (`/files/...`, `/private/files/...`) with a `File` row are accepted;
+PNG and JPEG are supported, transparency is flattened onto white, EXIF rotation
+is applied, and the longest side is capped at 2400 px. The designer offers an
+upload button, one-click company logos from `Company.company_logo`, drag-to-crop,
+opacity, and send-to-back/bring-to-front.
+
+## Numbering
+
+A design may print a number on every label:
+`{"enabled": 1, "x": 5, "y": 5, "size": 10, "bold": true, "align": "left",
+"prefix": "No. ", "suffix": "", "pad": 4}`.
+Labels are numbered in print order (1..n) using the `Label Code.seq` written
+with the batch, so a reprint keeps the label's original number. The number is
+drawn at `x`/`y` (mm, top-left), at a fixed point size; `align` anchors it
+left/centre/right at `x`.
+
