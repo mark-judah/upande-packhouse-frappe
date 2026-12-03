@@ -21,7 +21,6 @@
   </div>
 </div>
 <section class="pg-checktiles" id="pg-kpis" hidden></section>
-<section class="pg-tiles pg-tiles--2 pg-plantiles" id="pg-plantiles" hidden></section>
 
 <div id="pg-unconf">
 <div class="pg-grid">
@@ -32,7 +31,10 @@
     <input id="pg-search" class="ph-input" type="search" placeholder="Search order, customer or variety" aria-label="Search order, customer or variety" autocomplete="off" style="width:100%;margin-top:8px">
     <div id="pg-list"></div>
   </aside>
-  <section class="pg-detail" id="pg-detail"></section>
+  <div class="pg-right">
+    <section class="pg-tiles pg-tiles--2 pg-plantiles" id="pg-plantiles" hidden></section>
+    <section class="pg-detail" id="pg-detail"></section>
+  </div>
 </div>
 </div>
 
@@ -369,14 +371,17 @@
   .apx-flag{font-size:11px;padding:2px 8px;border-radius:999px;background:var(--ax-ground);color:var(--ax-ink3)}
   .apx .pg-grid{display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start}
   .apx .pg-grid>.apx-aside{flex:1 1 300px;min-width:0;position:sticky;top:16px;max-height:calc(100vh - 32px);overflow-y:auto}
-  .apx .pg-grid>.pg-detail{flex:999 1 720px;min-width:0;display:flex;flex-direction:column;gap:16px;background:transparent;box-shadow:none;padding:0;max-height:none;position:static;overflow:visible}
+  .apx .pg-grid>.pg-right{flex:999 1 720px;min-width:0;display:flex;flex-direction:column;gap:16px}
+  .apx .pg-right>.pg-detail{min-width:0;display:flex;flex-direction:column;gap:16px;background:transparent;box-shadow:none;padding:0;max-height:none;position:static;overflow:visible}
   html.pg-noscroll,html.pg-noscroll body,html.pg-noscroll .ph-main{overflow:hidden}
   /* as in Sales Allocation: the page stays put, the list and the open order or variety scroll on their own */
   @media (min-width:981px){
     .apx .pg-grid{flex-wrap:nowrap;align-items:stretch;height:var(--pg-h,calc(100vh - 220px));min-height:360px}
     .apx .pg-grid>.apx-aside{position:static;max-height:none;display:flex;flex-direction:column;overflow:hidden}
     .apx .pg-grid>.apx-aside>#pg-list{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;margin-top:8px}
-    .apx .pg-grid>.pg-detail{overflow-y:auto;overscroll-behavior:contain;min-height:0}
+    .apx .pg-grid>.pg-right{min-height:0}
+    .apx .pg-right>.pg-plantiles{flex:none}
+    .apx .pg-right>.pg-detail{flex:1;overflow-y:auto;overscroll-behavior:contain;min-height:0}
     .apx .pg-pane{height:var(--pg-h,calc(100vh - 220px));min-height:360px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;padding-bottom:16px;box-sizing:border-box}
   }
   .apx-vhead{padding:24px}
@@ -411,7 +416,7 @@
   #pg-detail .apx-tablecard{min-width:100%;width:max-content;box-sizing:border-box}
   /* an open order: the whole panel scrolls, its header with the table, column titles kept in view */
   @media (min-width:981px){
-    .apx .pg-grid>.pg-detail:has(#pg-o-all)>*{flex:none}
+    .apx .pg-right>.pg-detail:has(#pg-o-all)>*{flex:none}
   }
   #pg-detail .apx-tablecard thead th{position:sticky;top:0;z-index:3;background:#fff;box-shadow:inset 0 -1px 0 rgba(10,10,10,.08)}
   .apx-table{width:100%;border-collapse:collapse;font-size:13px;min-width:1100px}
@@ -459,7 +464,7 @@
   .apx #pg-sum .pg-tiles{grid-template-columns:repeat(7,minmax(0,1fr))}
   @media (max-width:1280px){.apx #pg-sum .pg-tiles{grid-template-columns:repeat(4,minmax(0,1fr))}}
   @media (max-width:980px){.apx #pg-sum .pg-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
-  .apx .pg-plantiles{gap:16px;margin:0 0 16px}
+  .apx .pg-plantiles{gap:16px;margin:0}
   .apx .pg-plantiles .pg-tile{background:#fff;border-radius:16px;padding:14px 20px;gap:4px;min-width:0;box-sizing:border-box}
   .apx .pg-plantiles .pg-tile b{font-size:26px;line-height:1.2}
   .apx .pg-plantiles .pg-tile__row{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
