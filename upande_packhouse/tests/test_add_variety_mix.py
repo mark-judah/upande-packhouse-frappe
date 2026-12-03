@@ -279,3 +279,30 @@ class UnitTestSlotPackingGuide(UnitTestCase):
 			sum(r["stems"] for box in rows.values() for r in box if r["variety"] == "Furiosa"), 35
 		)
 		self.assertEqual({r["variety"]: r["stems"] for r in rows[2]}, {"Furiosa": 15, "Red Calypso": 5})
+
+
+class TestStraightLineSharesItsBox(UnitTestCase):
+	def test_the_line_becomes_the_orders_next_mixed_box(self):
+		from unittest.mock import patch
+
+		import frappe
+
+		from upande_packhouse.upande_packhouse.page.sales_allocation_v2 import day_allocation as da
+
+		row = frappe._dict(
+			parent="SO-1",
+			stock_qty=200,
+			custom_number_of_boxes=1,
+			custom_mix_name=None,
+			custom_line=None,
+			item_name="Bellalinda Cerise",
+		)
+		with patch.object(da.frappe.db, "get_value", return_value=row), patch.object(
+			da.frappe.db, "sql_list", return_value=["1", "3", "x"]
+		), patch.object(da.frappe.db, "set_value") as setv:
+			da._make_shared_box("SOI-1")
+		vals = setv.call_args[0][2]
+		self.assertEqual(vals["custom_mixed_box"], 1)
+		self.assertEqual(vals["custom_mix_group"], "4")
+		self.assertEqual(vals["custom_mix_name"], "Bellalinda Cerise")
+		self.assertEqual(vals["custom_packrate_mixed_box"], 200)

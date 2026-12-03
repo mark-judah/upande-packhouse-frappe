@@ -4425,6 +4425,20 @@ def get_shortage_substitutes(sales_order_item: str, location: str, on_top: int |
 	if share_step:
 		add_stems = max(add_stems, min(gap, share_room))
 		add_mode, step = "share", share_step
+	# a straight line can share its box too: it keeps what it holds and has free, the added variety fills the rest
+	# of the box in whole bunches beside it (the two lines become one box of two varieties)
+	splittable = not (cint(ln.custom_mixed_box) or cint(ln.custom_mixed_bunch))
+	bunch = flt(ln.conversion_factor) or 1
+	own_gap = max(0.0, flt(ln.stock_qty) - held - own_free)
+	if splittable and own_gap > 1e-9:
+		want_share = math.ceil(own_gap / bunch - 1e-9) * bunch
+		for o in options + color_options:
+			by_share = min(want_share, math.floor(o["free"] / bunch + 1e-9) * bunch)
+			# only a share that completes the boxes (they are held once full); taking the whole line is a substitute
+			if own_gap - 1e-9 <= by_share < flt(ln.stock_qty) - held - 1e-9:
+				o["adds"], o["mode"] = by_share, "box_share"
+		if any(o.get("mode") == "box_share" for o in options + color_options):
+			add_stems = max(add_stems, want_share)
 	return {
 		"source": source,
 		# the line's specification, shown on the substitute dialog, with every variety it approves
@@ -4446,7 +4460,7 @@ def get_shortage_substitutes(sales_order_item: str, location: str, on_top: int |
 		"per_bunch": flt(ln.conversion_factor) or 1,
 		"add_mode": add_mode,
 		"add_step": step,
-		"splittable": not (cint(ln.custom_mixed_box) or cint(ln.custom_mixed_bunch)),
+		"splittable": splittable,
 		"add_stems": add_stems,
 		"options": options,
 		# the same colour in the item group's family, spec or no spec
@@ -4621,6 +4635,8 @@ def add_variety(
 		return _add_remainder(sales_order_item, location, variety, sub, opt, cint(bypass_cut_stage))
 	if sub["add_stems"] <= 1e-9:
 		frappe.throw(_("{0} can fill this line itself.").format(sub["variety"]))
+	if opt.get("mode") == "box_share":
+		return _add_box_share(sales_order_item, location, variety, sub, opt["adds"], cint(bypass_cut_stage))
 	# only what the variety has on the shelves, in whole boxes: the rest stays on the line's own variety
 	give = opt["adds"]
 	if give <= 1e-9:
@@ -4630,6 +4646,67 @@ def add_variety(
 			)
 		)
 	return split_substitute(sales_order_item, location, [{"variety": variety, "stems": give}])
+
+
+def _add_box_share(sales_order_item, location, variety, sub, give, bypass=0):
+	"""A straight line short of stems shares its boxes with another variety: it keeps what it holds and has free,
+	`variety` takes `give` stems (whole bunches) beside it, spread evenly over its boxes. Both are held at once."""
+	stems = flt(sub["needed"])
+	so = frappe.db.get_value("Sales Order Item", sales_order_item, "parent")
+	keep = min(stems - give, flt(sub["held"]) + flt(sub["own_free"]))
+	short = max(0.0, stems - keep - give)
+	if short > 1e-9:
+		summary = _(
+			"Added {0} {1} stems to {2}, which required {3}: {2} fills {4}, {0} adds all {1} it has free; "
+			"{5} stems are still short."
+		).format(variety, _num(give), sub["variety"], _num(stems), _num(keep), _num(short))
+	else:
+		summary = _(
+			"Added {0} {1} stems to {2}, which required {3}: {2} fills {4}, {0} fills the remaining {1}."
+		).format(variety, _num(give), sub["variety"], _num(stems), _num(keep))
+	was, frappe.flags.sa2_one_commit = frappe.flags.get("sa2_one_commit"), True
+	try:
+		_make_shared_box(sales_order_item)
+		out = _share_spread(sales_order_item, location, variety, give)
+		lines = [sales_order_item] + ([out["later"]] if out.get("later") else [])
+		lines += [p["sales_order_item"] for p in out["parts"]]
+		out["proposed"] = _hold_lines(location, so, lines, bypass)
+	except Exception:
+		frappe.db.rollback()
+		raise
+	finally:
+		frappe.flags.sa2_one_commit = was
+	_split_commit()
+	out["adds"] = give
+	out["summary"] = summary
+	return out
+
+
+def _make_shared_box(sales_order_item):
+	"""A straight line turned into a mixed box of its own (the order's next mix group), so a variety added beside
+	it packs in the same boxes."""
+	row = frappe.db.get_value(
+		"Sales Order Item",
+		sales_order_item,
+		["parent", "stock_qty", "custom_number_of_boxes", "custom_mix_name", "custom_line", "item_name"],
+		as_dict=True,
+	)
+	groups = frappe.db.sql_list(
+		"SELECT custom_mix_group FROM `tabSales Order Item` WHERE parent = %s AND IFNULL(custom_mix_group, '') != ''",
+		row.parent,
+	)
+	nxt = max([cint(g) for g in groups if str(g).strip().isdigit()] or [0]) + 1
+	frappe.db.set_value(
+		"Sales Order Item",
+		sales_order_item,
+		{
+			"custom_mixed_box": 1,
+			"custom_mix_group": str(nxt),
+			"custom_mix_name": row.custom_mix_name or row.custom_line or row.item_name,
+			"custom_packrate_mixed_box": flt(row.stock_qty) / (cint(row.custom_number_of_boxes) or 1),
+		},
+		update_modified=False,
+	)
 
 
 def _add_remainder(sales_order_item, location, variety, sub, opt, bypass=0):
@@ -4780,6 +4857,7 @@ def _share_spread(sales_order_item, location, variety, give):
 	return {
 		"kept": flt(frappe.db.get_value("Sales Order Item", sales_order_item, "stock_qty")),
 		"parts": parts,
+		"later": later,
 	}
 
 
