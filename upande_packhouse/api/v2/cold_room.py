@@ -51,7 +51,7 @@ ONWARD_TYPES = (
 	"Packing",
 	"Dispatch",
 )
-AGE_EDGES = (1, 2, 3, 5, 7, 14, 30)
+AGE_EDGES = (1, 2, 3, 4, 5, 6, 7)  # Day 0 ... Day 6, then Day 7+
 FLOW_DAYS = 5  # "received, not shelved" window when the page has no date range (Stock Visibility's too)
 
 
@@ -450,3 +450,44 @@ def get_cold_room_buckets(
 	except Exception:
 		frappe.log_error(frappe.get_traceback(), "Cold Room v2: get_cold_room_buckets")
 		return {"success": False, "error": "Could not load cold room buckets. The error was logged."}
+
+
+@frappe.whitelist()
+def get_bucket_location(bucket_id: str, variety: str | None = None, stem_length: str | None = None):
+	"""Where one bucket is now: the shelves holding it and the cold room (warehouse) its stock sits in."""
+	try:
+		params = {"b": bucket_id, "v": variety or "", "l": stem_length or ""}
+		shelves = frappe.db.sql(
+			"""SELECT s.name AS shelf, s.farm, si.variety, si.stem_length, SUM(si.stem_qty) AS stems,
+			          MIN(COALESCE(si.harvest_date, DATE(si.date_added))) AS harvest_date, MIN(si.date_added) AS shelved_at,
+			          DATEDIFF(CURDATE(), MIN(COALESCE(si.harvest_date, DATE(si.date_added)))) AS age_days
+			   FROM `tabShelf Item` si INNER JOIN `tabShelf` s ON s.name = si.parent
+			   WHERE si.bucket_id = %(b)s AND si.stem_qty > 0
+			     AND (%(v)s = '' OR si.variety = %(v)s) AND (%(l)s = '' OR IFNULL(si.stem_length, '') = %(l)s)
+			   GROUP BY s.name, s.farm, si.variety, si.stem_length
+			   ORDER BY s.name""",
+			params,
+			as_dict=True,
+		)
+		room = frappe.db.sql(
+			"""SELECT sed.t_warehouse, se.stock_entry_type, se.posting_date
+			   FROM `tabStock Entry` se INNER JOIN `tabStock Entry Detail` sed ON sed.parent = se.name
+			   WHERE se.custom_bucket_id = %(b)s AND se.docstatus = 1 AND IFNULL(sed.t_warehouse, '') != ''
+			     AND (%(v)s = '' OR sed.item_code = %(v)s)
+			   ORDER BY se.posting_date DESC, se.posting_time DESC, se.creation DESC
+			   LIMIT 1""",
+			params,
+			as_dict=True,
+		)
+		r = room[0] if room else {}
+		return {
+			"success": True,
+			"bucket_id": bucket_id,
+			"cold_room": r.get("t_warehouse"),
+			"moved_by": r.get("stock_entry_type"),
+			"moved_on": str(r["posting_date"]) if r.get("posting_date") else None,
+			"shelves": [_clean(x) for x in shelves],
+		}
+	except Exception:
+		frappe.log_error(frappe.get_traceback(), "Cold Room v2: get_bucket_location")
+		return {"success": False, "error": "Could not load the bucket's location. The error was logged."}

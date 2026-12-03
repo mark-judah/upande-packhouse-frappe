@@ -239,6 +239,24 @@ class TestKpisAndPressure(IntegrationTestCase):
 			)  # fmt: skip
 			self.assertAlmostEqual(got, band["stems"], places=3)
 
+	def test_age_chart_is_day_0_to_day_6_then_day_7_plus(self):
+		bands = self.out["age_bands"]
+		self.assertEqual([b["from_days"] for b in bands], list(range(8)))
+		self.assertEqual([b["to_days"] for b in bands], [*range(1, 8), None])
+		self.assertAlmostEqual(sum(b["stems"] for b in bands), self.out["totals"]["stems"], places=3)
+
+	def test_bucket_opens_on_its_shelves_and_cold_room(self):
+		rows = cold_room.get_cold_room_buckets()["age"]
+		if not rows:
+			self.skipTest("no shelf stock on this site")
+		r = rows[0]
+		m = cold_room.get_bucket_location(r["bucket_id"], r["variety"], r["stem_length"] or "")
+		self.assertTrue(m["success"])
+		self.assertEqual({x["shelf"] for x in m["shelves"]}, set(r["shelf"].split(", ")))
+		self.assertAlmostEqual(sum(x["stems"] for x in m["shelves"]), r["stems"], places=3)
+		if m["cold_room"]:
+			self.assertTrue(frappe.db.exists("Warehouse", m["cold_room"]))
+
 	def test_buckets_endpoint_only_returns_what_the_page_uses(self):
 		b = cold_room.get_cold_room_buckets()
 		for k in ("discard_shelved", "requested_not_issued"):
