@@ -2598,9 +2598,14 @@ def allocate_orders(
 	return {"stems": added, "orders": n}
 
 
-def _allocate_more(location, delivery_start, delivery_end, want, farms, bypass=False):
+def _allocate_more(location, delivery_start, delivery_end, want, farms, bypass=False, given=None):
 	"""Plan these orders again on top of what they hold waiting release, adding to their proposal: a mixed
-	box a downgrade or another variety has just made fillable gets its other lines. (stems added, orders)."""
+	box a downgrade or another variety has just made fillable gets its other lines. `given` {sales order:
+	rows}: rows a person chose (downgrades with their reason), planned as already held and saved with the
+	rest of their box -- saved alone first, a box they do not complete by themselves was dropped (only
+	complete boxes are held) before its other lines were planned. (stems added, orders)."""
+	given = {so: rows for so, rows in (given or {}).items() if rows}
+	want = set(want or ()) | set(given)
 	if not want:
 		return 0.0, 0
 	orders = [o for o in _orders(location, delivery_start, delivery_end) if o.name in want]
@@ -2608,10 +2613,15 @@ def _allocate_more(location, delivery_start, delivery_end, want, farms, bypass=F
 	for so in want - {o.name for o in orders}:
 		day = str(frappe.db.get_value("Sales Order", so, "delivery_date") or "")
 		orders += [o for o in _orders(location, day, day) if o.name == so]
-	prior = defaultdict(float)
+	prior, taken = defaultdict(float), {}
 	for o in orders:
 		for soi in frappe.get_all("Sales Order Item", filters={"parent": o.name}, pluck="name"):
 			prior[soi] = _pending_stems(soi)
+	for rows in given.values():
+		for r in rows:
+			prior[r["sales_order_item"]] += flt(r["qty"])
+			key = (r["bucket_id"], r["item_code"], r.get("stem_length") or "")
+			taken[key] = taken.get(key, 0.0) + flt(r["qty"])
 	out, _errors, _lines, _taken = _plan_day(
 		location,
 		delivery_start,
@@ -2621,12 +2631,16 @@ def _allocate_more(location, delivery_start, delivery_end, want, farms, bypass=F
 		(),
 		orders,
 		prior=prior,
+		taken=taken,
 		bypass_orders=want if bypass else (),
 	)
-	added = 0.0
-	for o in out:
-		added += _add_checked(location, o["sales_order"], o["allocations"], farms)
-	return added, len(out)
+	planned = {o["sales_order"]: o["allocations"] for o in out}
+	added, n = 0.0, 0
+	for so in list(dict.fromkeys([*given, *planned])):
+		got = _add_checked(location, so, list(given.get(so) or []) + list(planned.get(so) or []), farms)
+		added += got
+		n += 1 if got > 0 else 0
+	return added, n
 
 
 @frappe.whitelist()
@@ -2758,27 +2772,23 @@ def apply_downgrades(
 		for r, cut in off:
 			used[(r["bucket_id"], r["item_code"], r["stem_length"])] -= cut
 		added += sum(flt(r["qty"]) for r in by_order[so])
-	for so, rows in by_order.items():
-		if not rows:
-			continue
-		_add_pending(location, so, rows, {}, source="Allocate all")
 	# Allocate all left out every mixed box it could not fill whole: the downgrade fills the short line, and
-	# the box's other lines are planned now on top of it, or the box stays empty
-	more, _n = _allocate_more(
+	# the box's other lines are planned on top of it and saved with it, or the box stays empty
+	held, n = _allocate_more(
 		location,
 		delivery_start,
 		delivery_end,
-		{so for so, rows in by_order.items() if rows},
+		set(),
 		farms,
 		cint(bypass_cut_stage),
+		given=by_order,
 	)
 	frappe.db.commit()  # nosemgrep
 	p = _proposal(location, delivery_start, delivery_end)
 	return {
-		"stems": added + more,
+		"stems": held,
 		"downgraded": added,
-		"completed": more,
-		"orders": len(by_order),
+		"orders": n,
 		"proposal": _summary(p),
 	}
 
@@ -2929,13 +2939,11 @@ def _plan_orders(location, farms, progress, skip, orders, bypass, prior, taken, 
 		for item in items:
 			groups.setdefault(_box_key(item), []).append(item)
 		for members in groups.values():
-			if rules["partial_allocation"] and not _is_box(members):
-				# everything the shelves have for a straight line, complete box or not: it waits release, and
-				# the release takes only the complete boxes (the rest stays allocated for the next one)
-				adds = {it["sales_order_item"]: _left(it) for it in members if ok(it)}
-			elif rules["partial_allocation"]:
-				# a mixed box or bunch: as many complete boxes as the shelves fill, every line of each box
-				# picked together -- lines sharing a variety share its buckets box by box
+			if rules["partial_allocation"]:
+				# as many complete boxes as the shelves fill (the last part box when it completes the line): only
+				# complete boxes are held (_save_pending), so stems short of a box stay free for the orders after
+				# this one. A mixed box or bunch picks every line of each box together -- lines sharing a variety
+				# share its buckets box by box
 				adds = _box_adds(members, mine, ok)
 			else:
 				adds = _whole_boxes(members, mine, ok)

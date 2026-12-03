@@ -87,9 +87,10 @@ class UnitTestBoxSharedVariety(UnitTestCase):
 		aqua["batches"] = [_bucket("AQ1", 5000)]
 		self.assertEqual(self._plan([furiosa_box, aqua]), [])
 
-	def test_a_straight_line_keeps_everything_the_shelves_have(self):
+	def test_a_straight_line_takes_its_complete_boxes(self):
+		# only complete boxes are held (_save_pending): the 50 stems short of a third box stay on the shelf
 		straight = _line("S1", "Aqua", 100, 3)
 		straight.update(custom_mixed_box=0, custom_mix_group="", custom_mix_name="", custom_packrate=100)
 		straight["batches"] = [_bucket("AQ1", 250)]
 		out = self._plan([straight])
-		self.assertEqual(out[0]["allocations"][0]["qty"], 240)
+		self.assertEqual(out[0]["allocations"][0]["qty"], 200)
