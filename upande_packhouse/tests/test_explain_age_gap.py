@@ -31,3 +31,20 @@ class TestAgeGap(TestCase):
 		rows = [_row("A5", "Kapkolia", 5), _row("C5", "Elsewhere", 5)]
 		gap = _age_gap(rows, {"A5"}, {"Kapkolia": 4.0}, 6)
 		self.assertEqual(gap["buckets"], [])
+
+
+class TestHoldingOrders(TestCase):
+	def test_rows_get_the_orders_holding_their_bucket_and_length(self):
+		from unittest.mock import patch
+
+		from upande_packhouse.upande_packhouse.page.sales_allocation_v2 import sales_allocation_v2 as sa
+
+		held = [
+			frappe._dict(bucket_id="B1", length="62cm", sales_order="SO-1", this_line=0, customer="C", delivery_date=None, stems=100),
+			frappe._dict(bucket_id="B1", length="72cm", sales_order="SO-2", this_line=1, customer="C", delivery_date=None, stems=50),
+		]
+		rows = [{"bucket": "B1", "length": "62cm", "stems": 100}]
+		with patch.object(sa.frappe.db, "sql", return_value=held):
+			sa._add_holding_orders(rows, "LINE")
+		self.assertEqual([o["sales_order"] for o in rows[0]["orders"]], ["SO-1"])
+		self.assertEqual(rows[0]["orders"][0]["this_line"], 0)

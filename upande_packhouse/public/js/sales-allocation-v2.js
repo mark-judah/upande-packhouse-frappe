@@ -551,6 +551,10 @@ frappe.pages["sales-allocation-v2"].add_styles = function () {
         .ax-det summary { cursor: pointer; color: var(--ink-mute); font-weight: 600; font-size: 11px; }
         .ax-det > div { margin: 3px 0 0 4px; }
         .ax-det span { color: var(--bad); font-weight: 600; margin-left: 4px; }
+        .ax-det em { font-style: normal; color: var(--ink-mute); margin-left: 4px; }
+        .ax-o { margin: 2px 0 0 14px; font-size: 11.5px; color: var(--ink-mute); }
+        .ax-o a { color: var(--ink-4); font-weight: 600; }
+        .ax-o span { color: var(--ink-4); }
         .ax-bad { margin-top: 10px; padding: 9px 12px; border-radius: 10px; background: var(--bad-soft); color: var(--bad); font: 600 12px var(--sans); }
         .ax-gap { margin-top: 14px; padding: 10px 12px; border-radius: 10px; background: var(--warn-soft); font: 400 12px var(--sans); color: var(--ink); }
         .ax-gap__head { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; }
@@ -2523,16 +2527,32 @@ frappe.pages["sales-allocation-v2"]._show_bucket_rules = function (so_item) {
 				.map((s) => {
 					const buckets = s.buckets || [];
 					const detail = buckets.length
-						? `<details class="ax-det"><summary>${fmt(
+						? `<details class="ax-det" open><summary>${fmt(
 								buckets.length + (s.more || 0)
 						  )} bucket${
 								buckets.length + (s.more || 0) === 1 ? "" : "s"
 						  }</summary>${buckets
 								.map(
 									(b) =>
-										`<div><b>${esc(b.bucket)}</b> ${esc(b.length)} · ${esc(
-											b.farm || ""
-										)} <span>${fmt(b.stems)}</span></div>`
+										`<div class="ax-b"><div><b>${esc(b.bucket)}</b> ${esc(
+											b.length
+										)} · ${esc(b.farm || "")}${
+											b.note ? ` <em>${esc(b.note)}</em>` : ""
+										}<span>${fmt(b.stems)}</span></div>${(b.orders || [])
+											.map(
+												(o) =>
+													`<div class="ax-o"><a href="/app/sales-order/${encodeURIComponent(
+														o.sales_order
+													)}" target="_blank">${esc(o.sales_order)}</a> ${esc(
+														o.customer || ""
+													)}${o.this_line ? " · " + __("this line") : ""}${
+														o.delivery_date
+															? " · " +
+															  esc(frappe.datetime.str_to_user(o.delivery_date))
+															: ""
+													}<span>${fmt(o.stems)}</span></div>`
+											)
+											.join("")}</div>`
 								)
 								.join("")}${
 								s.more ? `<div class="ax-more">+ ${fmt(s.more)} more</div>` : ""

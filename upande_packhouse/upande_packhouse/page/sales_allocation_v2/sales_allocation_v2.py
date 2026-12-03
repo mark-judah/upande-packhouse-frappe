@@ -2226,6 +2226,38 @@ def _funnel_step(n, before, removed, rows):
 
 
 
+def _add_holding_orders(rows, sales_order_item):
+	"""The orders whose live allocations hold each bucket, on the 'Allocated to orders' rows."""
+	if not rows:
+		return
+	held = frappe.db.sql(
+		"""SELECT bas.bucket_id, IFNULL(bas.stem_length, '') AS length, ba.sales_order,
+		          ba.sales_order_item = %(line)s AS this_line, so.customer_name AS customer, so.delivery_date,
+		          SUM(ba.quantity_allocated) AS stems
+		   FROM `tabBucket Allocations` ba
+		   JOIN `tabBucket Allocation Status` bas ON bas.name = ba.parent
+		   LEFT JOIN `tabSales Order` so ON so.name = ba.sales_order
+		   WHERE bas.bucket_id IN %(buckets)s AND ba.cancelled = 0 AND IFNULL(ba.issued, 0) = 0
+		   GROUP BY bas.bucket_id, bas.stem_length, ba.sales_order, this_line, so.customer_name, so.delivery_date
+		   HAVING stems > 0
+		   ORDER BY so.delivery_date, ba.sales_order""",
+		{"buckets": tuple({r["bucket"] for r in rows}), "line": sales_order_item},
+		as_dict=True,
+	)
+	for r in rows:
+		r["orders"] = [
+			{
+				"sales_order": h.sales_order,
+				"customer": h.customer,
+				"delivery_date": str(h.delivery_date or ""),
+				"stems": flt(h.stems),
+				"this_line": cint(h.this_line),
+			}
+			for h in held
+			if h.bucket_id == r["bucket"] and (not h.length or not r["length"] or h.length == r["length"])
+		]
+
+
 def _age_gap(everything, held_buckets, max_age_of, discard_age):
 	"""Buckets the farms do not use although they are not due for discard yet: older than the farm's max
 	allocation age, younger than the discard age."""
@@ -2366,7 +2398,7 @@ def explain_available(
 			orphan = base["orphan_removed"]
 			alloc = max(0.0, qty - base["available"] - orphan)
 			if alloc:
-				gone[11].append(dict(row, stems=alloc, note="of %s on the bucket" % qty))
+				gone[11].append(dict(row, stems=alloc, note="of %g on the bucket" % qty))
 			if orphan:
 				gone[12].append(dict(row, stems=orphan, note="pick row with no allocation"))
 			if v["pending"]:
@@ -2387,6 +2419,7 @@ def explain_available(
 				)
 				if v["final"] < conversion:
 					remnant += v["final"]
+	_add_holding_orders(gone[11], sales_order_item)
 	farm_config = _get_production_config()["farm_config"]
 	max_age_of = {
 		f: flt(farm_config.get(f, {}).get("max_allocation_age", discard_age)) for f in sorted(location_farms)
