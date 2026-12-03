@@ -233,3 +233,193 @@ def _record(bucket_id, variety, length, stems, shelves, opls, why, sales_order, 
 			)
 		except Exception:
 			pass
+
+
+# ------------------------------------------------------------------ Stock Visibility release (nothing deleted)
+
+#: a released pick row or shelf row keeps everything it had; its parent gets this suffix, so it is no longer on its
+#: pick list or shelf for any screen, and taking the suffix off puts it back
+DETACHED = "~released"
+
+
+def _harvested_after(bucket_id, since):
+	return bool(
+		since
+		and frappe.db.sql(
+			"""SELECT 1 FROM `tabStock Entry` WHERE stock_entry_type = 'Harvesting' AND docstatus != 2
+			   AND custom_bucket_id = %s AND creation > %s LIMIT 1""",
+			(bucket_id, since),
+		)
+	)
+
+
+def _source_shelves(soi, bucket_id):
+	"""The farm shelves the line's pick rows were to move the bucket from."""
+	return [
+		s
+		for s in frappe.db.sql_list(
+			"""SELECT DISTINCT IFNULL(shelf, '') FROM `tabPick List Item`
+			   WHERE parenttype = 'Order Pick List' AND sales_order_item = %s AND bucket = %s
+			     AND IFNULL(issued, 0) = 0 AND IFNULL(shelved, 0) = 0""",
+			(soi, bucket_id),
+		)
+		if s
+	]
+
+
+def _save_bas(bas):
+	bas.flags.ignore_links = True
+	bas.flags.ignore_validate = True
+	bas.flags.ignore_mandatory = True
+	bas.save(ignore_permissions=True)
+
+
+def _cancel_allocation(soi, bucket_id, length):
+	"""The line's unissued allocation rows of the bucket at this length are cancelled (kept, flagged)."""
+	from upande_packhouse.upande_packhouse.page.sales_allocation.sales_allocation import (
+		recompute_bas_quantities,
+	)
+
+	n = 0
+	for name in frappe.get_all(
+		"Bucket Allocation Status", filters={"bucket_id": bucket_id, "stem_length": length}, pluck="name"
+	):
+		bas = frappe.get_doc("Bucket Allocation Status", name, for_update=True)
+		changed = False
+		for row in bas.bucket_allocations:
+			if row.sales_order_item == soi and not row.cancelled and not row.issued:
+				row.cancelled = 1
+				changed = True
+				n += 1
+		if changed:
+			if not recompute_bas_quantities(bas):
+				bas.in_transit = 0
+			_save_bas(bas)
+	return n
+
+
+def _detach_pick_rows(soi, bucket_id):
+	"""The line's unissued pick rows of the bucket leave their pick lists, whole: [(pick list, row, stems)]."""
+	from upande_packhouse.upande_packhouse.page.sales_allocation.sales_allocation import _reindex_opl_rows
+
+	rows = frappe.db.sql(
+		"""SELECT name, parent, stock_qty FROM `tabPick List Item`
+		   WHERE parenttype = 'Order Pick List' AND sales_order_item = %s AND bucket = %s
+		     AND IFNULL(issued, 0) = 0 AND IFNULL(issued_offline, 0) = 0 AND parent NOT LIKE %s""",
+		(soi, bucket_id, "%" + DETACHED),
+		as_dict=True,
+	)
+	for r in rows:
+		frappe.db.sql(
+			"UPDATE `tabPick List Item` SET parent = %s WHERE name = %s", (r.parent + DETACHED, r.name)
+		)
+	for opl in {r.parent for r in rows}:
+		_reindex_opl_rows(opl)
+	return [(r.parent, r.name, flt(r.stock_qty)) for r in rows]
+
+
+def _detach_shelf_item(shelf_item, shelf):
+	"""A bucket row leaves its shelf, whole, closing its Shelving Log like the issue flow does."""
+	log = frappe.db.get_value("Shelving Log", {"shelf_item": shelf_item, "reason": "Shelved"}, "name")
+	if log:
+		frappe.db.set_value(
+			"Shelving Log", log, {"reason": STEP, "removed_on": now_datetime()}, update_modified=False
+		)
+	frappe.db.sql("UPDATE `tabShelf Item` SET parent = %s WHERE name = %s", (shelf + DETACHED, shelf_item))
+	frappe.db.set_value("Shelf", shelf, "modified", now_datetime(), update_modified=False)
+
+
+def _shelf_qty_to_bas(bucket_id, variety, length):
+	from upande_packhouse.upande_packhouse.page.sales_allocation.sales_allocation import (
+		recompute_bas_quantities,
+	)
+
+	left = sum(flt(r.stem_qty) for r in _shelves(bucket_id, variety, length))
+	for name in frappe.get_all(
+		"Bucket Allocation Status",
+		filters={"bucket_id": bucket_id, "item_code": variety, "stem_length": length},
+		pluck="name",
+	):
+		bas = frappe.get_doc("Bucket Allocation Status", name, for_update=True)
+		if not recompute_bas_quantities(bas, shelf_qty=left):
+			bas.in_transit = 0
+		if not left:
+			bas.shelf_location = ""
+		_save_bas(bas)
+
+
+def _off_shelf(bucket_id, variety, length, stems):
+	"""The released stems leave the bucket's shelf rows: a row is lowered, or detached once nothing is left on it."""
+	left = flt(stems)
+	for r in _shelves(bucket_id, variety, length):
+		if left <= 1e-9:
+			break
+		take = min(left, flt(r.stem_qty))
+		left -= take
+		if flt(r.stem_qty) - take <= 1e-9:
+			_detach_shelf_item(r.name, r.shelf)
+		else:
+			frappe.db.set_value(
+				"Shelf Item", r.name, "stem_qty", flt(r.stem_qty) - take, update_modified=False
+			)
+	_shelf_qty_to_bas(bucket_id, variety, length)
+
+
+def _off_source_shelves(bucket_id, variety, length, sources):
+	"""A transfer's bucket leaves the shelves it was to move from, whole -- unless another live pick list is still
+	sending it from there."""
+	if frappe.db.sql(
+		"""SELECT 1 FROM `tabPick List Item` pli JOIN `tabOrder Pick List` o ON o.name = pli.parent AND o.docstatus < 2
+		   WHERE pli.parenttype = 'Order Pick List' AND pli.bucket = %s AND IFNULL(pli.issued, 0) = 0
+		     AND IFNULL(pli.shelved, 0) = 0
+		     AND (pli.awaiting_transfer = 1 OR pli.loaded_in_trolley = 1 OR pli.in_transit = 1) LIMIT 1""",
+		bucket_id,
+	):
+		return
+	for r in _shelves(bucket_id, variety, length):
+		if not sources or r.shelf in sources:
+			_detach_shelf_item(r.name, r.shelf)
+	_shelf_qty_to_bas(bucket_id, variety, length)
+
+
+def release_detached(sales_order_item, bucket_id, stem_length, why, transfer=False):
+	"""Stock Visibility's Release of a stale allocation or transfer, deleting nothing: the line's allocation rows
+	of the bucket are cancelled, its unissued pick rows are detached from their pick lists, the stems leave the
+	shelf (a shelf row left empty is detached), and the bucket is recorded as a Bucket Reuse Anomaly. A bucket
+	harvested again keeps its shelf row (it holds the new harvest). The stock ledger is not touched.
+	Returns {"success", "message"}."""
+	stem_length = stem_length or ""
+	line = frappe.db.get_value("Sales Order Item", sales_order_item, ["parent", "item_code"], as_dict=True)
+	variety = _held_variety(bucket_id, sales_order_item, stem_length) or (line.item_code if line else None)
+	stems, since = _outstanding(bucket_id, sales_order_item, stem_length)
+	reused = _harvested_after(bucket_id, since)
+	shelves = _shelves(bucket_id, variety, stem_length)
+	sources = _source_shelves(sales_order_item, bucket_id) if transfer else []
+	sales_order = line.parent if line else _order_of(bucket_id, sales_order_item)
+
+	cancelled = _cancel_allocation(sales_order_item, bucket_id, stem_length)
+	detached = _detach_pick_rows(sales_order_item, bucket_id)
+	if line and (cancelled or detached):
+		from upande_packhouse.allocation_plan import resync_fulfilment
+
+		resync_fulfilment(sales_order_item)
+	if not stems:
+		stems = sum(q for _o, _r, q in detached)
+	if reused:
+		pass
+	elif transfer:
+		_off_source_shelves(bucket_id, variety, stem_length, sources)
+	else:
+		_off_shelf(bucket_id, variety, stem_length, stems)
+	opls = sorted({o for o, _r, _q in detached})
+	for opl in opls:
+		rows = [f"{r} ({int(q)} stems)" for o, r, q in detached if o == opl]
+		frappe.get_doc("Order Pick List", opl).add_comment(
+			"Info",
+			"Released from Stock Visibility ({0}): bucket {1} rows {2} moved to {3}.".format(
+				why, bucket_id, ", ".join(rows), opl + DETACHED
+			),
+		)
+	_record(bucket_id, variety, stem_length, stems, shelves, opls, why, sales_order, STEP)
+	frappe.db.commit()  # nosemgrep: frappe-manual-commit -- each release stands on its own
+	return {"success": True}
