@@ -1,0 +1,84 @@
+"""Substitute on a spec line: a spec variety of another colour that no other line of the order carries stands
+in for the ordered variety (FLAMINGO UK's BRIGHT MIX: Madam Cerise ordered, the spec's Wendy Kristy is Pink Bi).
+Same-colour spec varieties still come first and alone when there are any."""
+
+from unittest.mock import patch
+
+import frappe
+from frappe.tests import UnitTestCase
+
+from upande_packhouse.api.v2 import allocation_playground as pg
+from upande_packhouse.upande_packhouse.page.sales_allocation_v2 import day_allocation as da
+
+COLOUR = {
+	"Madam Red": "Red",
+	"Copacabana": "Orange",
+	"Onfire": "Orange",
+	"Green Dragon": "Green",
+	"Madam Cerise": "Cerise",
+	"Wendy Kristy": "Pink Bi",
+	"Alicia": "Cerise",
+}
+LINE = frappe._dict(
+	parent="SO-T",
+	item_code="Madam Cerise",
+	custom_length="52cm",
+	custom_line="BRIGHT MIX",
+	item_group="Standard Roses",
+	stock_qty=1400,
+	custom_number_of_boxes=10,
+	conversion_factor=7,
+	custom_mixed_box=0,
+	custom_mixed_bunch=1,
+)
+
+
+def _offered(spec):
+	looked = []
+
+	def stock_of(farms, names):
+		looked.append(list(names))
+		return []
+
+	def get_all(doctype, filters=None, fields=None, pluck=None, **kw):
+		if doctype == "Sales Order Item":
+			return ["Madam Red", "Copacabana", "Green Dragon"]
+		return []
+
+	approved = [frappe._dict(variety=v, is_primary=1) for v in spec]
+	with (
+		patch.object(da, "_sub_memo", return_value=None),
+		patch.object(da.frappe.db, "get_value", side_effect=[LINE, "FLAMINGO UK"]),
+		patch.object(da.sa, "_get_production_config", return_value={"farms_by_location": {"K": ["K"]}}),
+		patch.object(da.sa, "_cumulative_allocated_stems", return_value=0),
+		patch.object(da.frappe, "get_cached_value", side_effect=lambda dt, n, f: COLOUR.get(n, "")),
+		patch.object(da, "_crops", return_value={}),
+		patch.object(da.sa, "approved_varieties_for", return_value=("spec", approved)),
+		patch.object(
+			da,
+			"_item_info",
+			side_effect=lambda items=None, groups=None: {v: {"color": COLOUR[v]} for v in items or []},
+		),
+		patch.object(da.frappe, "get_all", side_effect=get_all),
+		patch.object(da, "_stock_of", side_effect=stock_of),
+		patch.object(pg, "amber_from_days", return_value=5),
+		patch.object(da, "_waiting_release", return_value=set()),
+		patch.object(da, "_group_family", return_value=([], "")),
+		patch.object(da, "_owned_elsewhere", return_value=set()),
+		patch.object(da, "_add_stems", return_value=0),
+		patch.object(da, "_pending_stems", return_value=0),
+		patch.object(da, "_spec_varieties", return_value=[]),
+		patch.object(da, "_option_specs", return_value=[]),
+	):
+		da.get_shortage_substitutes("soi-1", "K")
+	return looked[0]
+
+
+class UnitTestSpecSlotSubstitutes(UnitTestCase):
+	def test_the_spec_variety_of_the_unordered_colour_is_offered(self):
+		spec = ["Madam Red", "Copacabana", "Green Dragon", "Madam Cerise", "Wendy Kristy", "Onfire"]
+		self.assertEqual(_offered(spec), ["Madam Cerise", "Wendy Kristy"])
+
+	def test_a_same_colour_spec_variety_is_offered_alone(self):
+		spec = ["Madam Red", "Madam Cerise", "Alicia", "Wendy Kristy"]
+		self.assertEqual(_offered(spec), ["Madam Cerise", "Alicia"])

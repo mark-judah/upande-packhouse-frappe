@@ -4257,18 +4257,34 @@ def get_shortage_substitutes(sales_order_item: str, location: str):
 		same_crop,
 	)
 	varieties = [r.variety for r in approved]
-	# the specification's varieties of the ordered variety's colour only
+	# the specification's varieties of the ordered variety's colour only; with none of that colour, the spec's
+	# varieties of a colour no other line of the order carries (the slot the ordered variety stands in for)
 	if source == "spec" and color and varieties:
 		info = _item_info(items=varieties)
 		if info is not None:
-			varieties = [v for v in varieties if (info.get(v) or {}).get("color") == color]
+			colour_of = {v: (info.get(v) or {}).get("color") or "" for v in varieties}
 		else:
-			same = set(
-				frappe.get_all(
-					"Item", filters={"name": ("in", varieties), "custom_color": color}, pluck="name"
+			colour_of = {
+				i.name: i.custom_color or ""
+				for i in frappe.get_all(
+					"Item", filters={"name": ("in", varieties)}, fields=["name", "custom_color"]
 				)
+			}
+		same = [v for v in varieties if colour_of.get(v) == color]
+		if [v for v in same if v != ln.item_code]:
+			varieties = same
+		else:
+			others = frappe.get_all(
+				"Sales Order Item",
+				filters={"parent": ln.parent, "name": ("!=", sales_order_item)},
+				pluck="item_code",
 			)
-			varieties = [v for v in varieties if v in same]
+			taken = {frappe.get_cached_value("Item", v, "custom_color") or "" for v in others} | {
+				colour_of.get(v) for v in others if v in colour_of
+			}
+			varieties = same + [
+				v for v in varieties if v not in same and v not in others and colour_of.get(v) not in taken
+			]
 	amber = pg.amber_from_days()
 	sales_order = ln.parent
 	waiting = _waiting_release()
