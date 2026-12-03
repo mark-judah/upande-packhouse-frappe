@@ -2524,6 +2524,7 @@ frappe.pages["sales-allocation-v2"]._show_bucket_rules = function (so_item) {
 		callback: (r) => {
 			const x = r.message || {};
 			const rows = (x.steps || [])
+				.filter((s) => s.removed || s.n === 17)
 				.map((s) => {
 					const buckets = s.buckets || [];
 					const detail = buckets.length
@@ -2558,7 +2559,7 @@ frappe.pages["sales-allocation-v2"]._show_bucket_rules = function (so_item) {
 								s.more ? `<div class="ax-more">+ ${fmt(s.more)} more</div>` : ""
 						  }</details>`
 						: "";
-					const cls = (s.removed ? "" : "ax-zero") + (s.n === 17 ? " ax-final" : "");
+					const cls = s.n === 17 ? "ax-final" : "";
 					return `<tr class="${cls}"><td class="ax-n">${s.n}</td><td>${esc(
 						s.rule
 					)}${detail}</td><td class="ax-num ax-rem">${
