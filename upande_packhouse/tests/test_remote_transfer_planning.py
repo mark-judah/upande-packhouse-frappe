@@ -1503,7 +1503,7 @@ class UnitTestOneFarmPerTrip(UnitTestCase):
 
 class UnitTestOneTruckSeveralFarms(UnitTestCase):
 	def test_a_truck_gets_one_trip_per_farm_and_a_refused_farm_does_not_stop_the_rest(self):
-		def add(vehicle, farm, date, hub=None):
+		def add(vehicle, farm, date, hub=None, while_on_road=False):
 			if farm == "Simotwo":
 				return {"status": "error", "reason": "open_trip", "message": "Simotwo still has room"}
 			return {"status": "success", "route": "R1", "run": ["Chepsito", "Kaptumbo"].index(farm) + 1}
