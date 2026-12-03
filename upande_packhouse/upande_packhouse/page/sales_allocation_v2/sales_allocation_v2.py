@@ -2226,7 +2226,7 @@ def _funnel_step(n, before, removed, rows):
 
 
 
-def _add_holding_orders(rows, sales_order_item):
+def _add_holding_orders(rows, sales_order_item, variety):
 	"""The orders whose live allocations hold each bucket, on the 'Allocated to orders' rows."""
 	if not rows:
 		return
@@ -2237,11 +2237,12 @@ def _add_holding_orders(rows, sales_order_item):
 		   FROM `tabBucket Allocations` ba
 		   JOIN `tabBucket Allocation Status` bas ON bas.name = ba.parent
 		   LEFT JOIN `tabSales Order` so ON so.name = ba.sales_order
-		   WHERE bas.bucket_id IN %(buckets)s AND ba.cancelled = 0 AND IFNULL(ba.issued, 0) = 0
+		   WHERE bas.bucket_id IN %(buckets)s AND bas.item_code = %(variety)s
+		     AND ba.cancelled = 0 AND IFNULL(ba.issued, 0) = 0
 		   GROUP BY bas.bucket_id, bas.stem_length, ba.sales_order, this_line, so.customer_name, so.delivery_date
 		   HAVING stems > 0
 		   ORDER BY so.delivery_date, ba.sales_order""",
-		{"buckets": tuple({r["bucket"] for r in rows}), "line": sales_order_item},
+		{"buckets": tuple({r["bucket"] for r in rows}), "line": sales_order_item, "variety": variety},
 		as_dict=True,
 	)
 	for r in rows:
@@ -2340,6 +2341,8 @@ def explain_available(
 		variety,
 		as_dict=True,
 	)
+	# another location's buckets (Karen's for a Ravine order) never belong to this order's stock
+	everything = [r for r in everything if r.farm in location_farms]
 
 	def key(r):
 		return (r.bucket_id, r.stem_length or "", r.shelf)
@@ -2347,9 +2350,7 @@ def explain_available(
 	gone = {n: [] for n in range(1, 17)}
 	for r in everything:
 		row = {"bucket": r.bucket_id, "length": r.stem_length, "farm": r.farm, "stems": flt(r.qty)}
-		if r.farm not in location_farms:
-			gone[1].append(dict(row, note="not a farm of " + (location or "")))
-		elif r.farm not in active:
+		if r.farm not in active:
 			gone[2].append(dict(row, note="remote farm, not ticked" if r.farm else ""))
 		elif key(r) not in tr.get("st_shelf", {}):
 			if r.bucket_id in held_buckets:
@@ -2419,7 +2420,7 @@ def explain_available(
 				)
 				if v["final"] < conversion:
 					remnant += v["final"]
-	_add_holding_orders(gone[11], sales_order_item)
+	_add_holding_orders(gone[11], sales_order_item, variety)
 	farm_config = _get_production_config()["farm_config"]
 	max_age_of = {
 		f: flt(farm_config.get(f, {}).get("max_allocation_age", discard_age)) for f in sorted(location_farms)

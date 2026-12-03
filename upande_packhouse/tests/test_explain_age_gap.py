@@ -45,6 +45,17 @@ class TestHoldingOrders(TestCase):
 		]
 		rows = [{"bucket": "B1", "length": "62cm", "stems": 100}]
 		with patch.object(sa.frappe.db, "sql", return_value=held):
-			sa._add_holding_orders(rows, "LINE")
+			sa._add_holding_orders(rows, "LINE", "Summer Rose")
 		self.assertEqual([o["sales_order"] for o in rows[0]["orders"]], ["SO-1"])
 		self.assertEqual(rows[0]["orders"][0]["this_line"], 0)
+
+
+class TestOnlyLocationFarms(TestCase):
+	def test_explain_reads_only_the_location_farms(self):
+		import inspect
+
+		from upande_packhouse.upande_packhouse.page.sales_allocation_v2 import sales_allocation_v2 as sa
+
+		src = inspect.getsource(sa.explain_available)
+		self.assertIn("everything = [r for r in everything if r.farm in location_farms]", src)
+		self.assertNotIn("not a farm of", src)
