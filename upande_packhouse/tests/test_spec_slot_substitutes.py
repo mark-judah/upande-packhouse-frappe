@@ -33,7 +33,7 @@ LINE = frappe._dict(
 )
 
 
-def _offered(spec):
+def _offered(spec, slots=()):
 	looked = []
 
 	def stock_of(farms, names):
@@ -43,6 +43,8 @@ def _offered(spec):
 	def get_all(doctype, filters=None, fields=None, pluck=None, **kw):
 		if doctype == "Sales Order Item":
 			return ["Madam Red", "Copacabana", "Green Dragon"]
+		if doctype == "Spec Approved Variety":
+			return [frappe._dict(variety=v, colour=c) for v, c in slots]
 		return []
 
 	approved = [frappe._dict(variety=v, is_primary=1) for v in spec]
@@ -82,6 +84,14 @@ class UnitTestSpecSlotSubstitutes(UnitTestCase):
 	def test_a_same_colour_spec_variety_is_offered_alone(self):
 		spec = ["Madam Red", "Madam Cerise", "Alicia", "Wendy Kristy"]
 		self.assertEqual(_offered(spec), ["Madam Cerise", "Alicia"])
+
+
+class UnitTestSpecRowColour(UnitTestCase):
+	def test_a_variety_the_spec_puts_in_the_cerise_slot_is_offered_alone(self):
+		spec = ["Madam Red", "Madam Cerise", "Wendy Kristy", "Alicia", "Onfire"]
+		self.assertEqual(
+			_offered(spec, slots=[("Wendy Kristy", "Cerise")]), ["Madam Cerise", "Wendy Kristy", "Alicia"]
+		)
 
 
 class UnitTestAddOnTop(UnitTestCase):

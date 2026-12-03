@@ -4272,7 +4272,18 @@ def get_shortage_substitutes(sales_order_item: str, location: str, on_top: int |
 					"Item", filters={"name": ("in", varieties)}, fields=["name", "custom_color"]
 				)
 			}
-		same = [v for v in varieties if colour_of.get(v) == color]
+		# a spec row can put a variety of another colour in a colour's slot (Wendy Kristy, Pink Bi, standing in
+		# for Madam Cerise in the Cerise slot)
+		slot = {
+			r.variety: r.colour
+			for r in frappe.get_all(
+				"Spec Approved Variety",
+				filters={"parent": ln.custom_line, "parenttype": "Specifications"},
+				fields=["variety", "colour"],
+			)
+			if r.colour
+		}
+		same = [v for v in varieties if colour_of.get(v) == color or slot.get(v) == color]
 		if [v for v in same if v != ln.item_code]:
 			varieties = same
 		else:
