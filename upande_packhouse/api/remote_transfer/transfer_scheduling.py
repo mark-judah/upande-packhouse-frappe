@@ -4339,13 +4339,15 @@ def _vehicle_capacity(vehicle):
 
 
 def min_load_needed(vehicle):
-	"""The buckets a truck must carry before it may be sent to the hub: all of its
-	capacity. Returns (needed, capacity, pct); needed is 0 (no check) while the truck's
-	capacity is unknown."""
+	"""The buckets a truck must carry before it may be sent to the hub: Production Settings > Minimum
+	Buckets per Trip (a smaller truck: all of its capacity), all of its capacity when that is not set.
+	Returns (needed, capacity, pct); needed is 0 (no check) while the truck's capacity is unknown."""
 	cap = _vehicle_capacity(vehicle) if vehicle else 0
 	if cap <= 0:
 		return 0, 0, 0
-	return cap, cap, 100
+	floor = cint(frappe.get_cached_doc("Production Settings").get("min_buckets_per_trip"))
+	needed = min(floor, cap) if floor > 0 else cap
+	return needed, cap, round(needed * 100 / cap)
 
 
 def _trip_load_count(doc):
@@ -7051,11 +7053,10 @@ def closeTripStop():
 				"message": _missing_message(missing, doc.vehicle, None if f == farm else f),
 			}
 			return
-	# Closing the last stop sends the truck to the hub. Under its minimum load it is
-	# refused until the farm confirms sending it anyway (send_short). An earlier stop
-	# just moves on.
+	# Closing the last stop sends the truck to the hub: under its minimum load it is refused, with no
+	# sending it anyway (send_short from an older app is ignored). An earlier stop just moves on.
 	short_load = None if remaining else below_minimum(doc)
-	if short_load and not cint(fd.get("send_short")):
+	if short_load:
 		frappe.response["message"] = below_minimum_refusal(doc, short_load)
 		return
 	if reason:

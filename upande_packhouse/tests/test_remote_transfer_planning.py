@@ -621,11 +621,30 @@ class UnitTestMinimumTruckLoad(UnitTestCase):
 	def _comments(self, doc):
 		return [c.args[1] for c in doc.add_comment.call_args_list]
 
+	def _min_setting(self, n):
+		return patch.object(tc.frappe, "get_cached_doc", return_value=frappe._dict(min_buckets_per_trip=n))
+
 	def test_threshold_numbers(self):
-		with patch.object(tc, "_vehicle_capacity", return_value=self.CAP):
+		with patch.object(tc, "_vehicle_capacity", return_value=self.CAP), self._min_setting(0):
 			self.assertEqual(tc.min_load_needed("KDG 076V"), (144, 144, 100))
-		with patch.object(tc, "_vehicle_capacity", return_value=0):
+		with patch.object(tc, "_vehicle_capacity", return_value=0), self._min_setting(40):
 			self.assertEqual(tc.min_load_needed("KDG 076V"), (0, 0, 0))
+
+	def test_minimum_buckets_per_trip_setting(self):
+		with patch.object(tc, "_vehicle_capacity", return_value=self.CAP), self._min_setting(72):
+			self.assertEqual(tc.min_load_needed("KDG 076V"), (72, 144, 50))
+		# a truck smaller than the minimum only has to be full
+		with patch.object(tc, "_vehicle_capacity", return_value=60), self._min_setting(72):
+			self.assertEqual(tc.min_load_needed("KDG 076V"), (60, 60, 100))
+
+	def test_the_setting_lets_a_truck_at_the_minimum_go_and_refuses_one_under_it(self):
+		with self._min_setting(72):
+			res = self._close(self._trip(71))
+			self.assertEqual(res["reason"], "below_minimum")
+			self.assertEqual((res["loaded"], res["needed"]), (71, 72))
+			res = self._close(self._trip(72))
+		self.assertEqual(res["status"], "success")
+		self.assertEqual(res["trip_status"], "Dispatched")
 
 	def test_a_checkbox_off_one_short_of_full_is_refused(self):
 		doc = self._trip(143)
@@ -653,15 +672,15 @@ class UnitTestMinimumTruckLoad(UnitTestCase):
 		self.assertEqual(doc.status, "Scheduled")
 		doc.save.assert_not_called()
 
-	def test_confirmed_send_short_sends_the_truck_under_its_minimum(self):
+	def test_send_short_does_not_send_the_truck_under_its_minimum(self):
 		doc = self._trip(12)
 		res = self._call(
 			tc.closeTripStop, doc, {"name": doc.name, "farm": "Torongo", "complete": 1, "send_short": 1}
 		)
-		self.assertEqual(res["status"], "success")
-		self.assertEqual(res["trip_status"], "Dispatched")
-		self.assertEqual(res["below_minimum"], 1)
-		self.assertTrue(any("12 of 144" in c for c in self._comments(doc)))
+		self.assertEqual(res["status"], "error")
+		self.assertEqual(res["reason"], "below_minimum")
+		self.assertEqual(doc.status, "Scheduled")
+		doc.save.assert_not_called()
 
 	def test_d_refused_truck_records_no_bucket_events(self):
 		doc = self._trip(12)
