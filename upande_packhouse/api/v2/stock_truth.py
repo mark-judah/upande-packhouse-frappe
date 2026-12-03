@@ -1278,7 +1278,7 @@ def _transfer_rows():
 	truck = (
 		"IFNULL(pli.loaded_on_truck, 0)" if frappe.db.has_column("Pick List Item", "loaded_on_truck") else "0"
 	)
-	rows = frappe.db.sql(
+	rows = frappe.db.sql(  # nosemgrep: frappe-sql-format-injection -- the f-string hole is fixed SQL, values are bound
 		f"""
 		SELECT pli.name AS pli, pli.parent AS opl, pli.bucket AS bucket_id, pli.item_code AS variety,
 		       IFNULL(pli.stem_length, '') AS length, pli.stock_qty AS qty, NULLIF(pli.farm, '') AS farm,
@@ -1292,7 +1292,7 @@ def _transfer_rows():
 		WHERE pli.parenttype = 'Order Pick List' AND IFNULL(pli.bucket, '') != ''
 		  AND (pli.awaiting_transfer = 1 OR pli.loaded_in_trolley = 1 OR pli.in_transit = 1 OR {truck} = 1)
 		  AND IFNULL(pli.shelved, 0) = 0 AND IFNULL(pli.issued, 0) = 0 AND IFNULL(pli.custom_ready_for_packing, 0) = 0
-		""",  # nosemgrep: the f-string holes are fixed SQL, values are bound
+		""",
 		as_dict=True,
 	)
 	t = getdate(today())
@@ -1496,7 +1496,8 @@ def _clear_in_transit(g):
 		   AND IFNULL(stem_length, '') = %(l)s""",
 		{"b": g["bucket_id"], "i": g["variety"], "l": g["stem_length"] or ""},
 	)
-	frappe.db.commit()
+	# each released group is saved on its own: one that fails later leaves the ones before it released
+	frappe.db.commit()  # nosemgrep
 
 
 def _cancel_issued(g):
