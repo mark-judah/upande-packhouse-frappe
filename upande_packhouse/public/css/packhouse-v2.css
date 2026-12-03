@@ -598,7 +598,7 @@ body:has(.ph-overlay){overflow:hidden}
 .ph-ms__menu::-webkit-scrollbar-track{background:transparent}
 .ph-ms__opt{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:10px;font:500 13px var(--sans);color:var(--ink-3);cursor:pointer;white-space:nowrap}
 .ph-ms__opt:hover{background:rgba(10,10,10,.05)}
-.ph-ms__opt input{accent-color:var(--ink);width:15px;height:15px;margin:0;cursor:pointer}
+.ph-ms__opt input[type=checkbox]{-webkit-appearance:none;appearance:none;flex:none;width:14px;height:14px;margin:0;padding:0;border:1px solid #c0c6cc;border-radius:4px;background:#fff center/10px 10px no-repeat;box-shadow:0 1px 2px rgba(0,0,0,.06);cursor:pointer;transition:background-color .1s,border-color .1s}.ph-ms__opt input[type=checkbox]:checked{background-color:var(--ink,#171717);border-color:var(--ink,#171717);background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 7' fill='none'%3E%3Cpath d='M1 4.00001L2.66667 5.80001L7 1.20001' stroke='white' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}.ph-ms__opt input[type=checkbox]:focus{outline:0}.ph-ms__opt input[type=checkbox]:focus-visible{box-shadow:0 0 0 2px rgba(23,23,23,.15)}.ph-ms__btn:focus{outline:0}.ph-ms__btn:focus-visible{box-shadow:0 0 0 2px rgba(23,23,23,.15)}
 .ph-ms__all{font-weight:600;color:var(--ink)}
 /* the native selects' lists get the same thin scrollbar */
 @supports (appearance:base-select){.ph-select::picker(select){scrollbar-color:rgba(10,10,10,.22) transparent}}

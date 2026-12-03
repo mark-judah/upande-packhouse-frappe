@@ -105,7 +105,15 @@ def sample_designs(logo):
 			dict(
 				loop,
 				images=img,
-				number={"enabled": 1, "x": 62, "y": 2, "size": 12, "align": "left", "prefix": "No. ", "pad": 4},
+				number={
+					"enabled": 1,
+					"x": 62,
+					"y": 2,
+					"size": 12,
+					"align": "left",
+					"prefix": "No. ",
+					"pad": 4,
+				},
 			),
 		),
 		(
@@ -123,7 +131,15 @@ def sample_designs(logo):
 			dict(
 				bunch,
 				images=[_image(logo, x=3, y=3, w=26, h=14)] if logo else [],
-				number={"enabled": 1, "x": 3, "y": 31, "size": 8, "align": "left", "prefix": "No. ", "pad": 4},
+				number={
+					"enabled": 1,
+					"x": 3,
+					"y": 31,
+					"size": 8,
+					"align": "left",
+					"prefix": "No. ",
+					"pad": 4,
+				},
 			),
 		),
 		(
@@ -146,7 +162,15 @@ def sample_designs(logo):
 					{"text": "{main}", "scale": 1.0, "bold": True, "upper": False, "size": 0},
 				],
 				"images": [_image(logo, x=5, y=5, w=50, h=11)] if logo else [],
-				"number": {"enabled": 1, "x": 5, "y": 58, "size": 10, "align": "left", "prefix": "No. ", "pad": 3},
+				"number": {
+					"enabled": 1,
+					"x": 5,
+					"y": 58,
+					"size": 10,
+					"align": "left",
+					"prefix": "No. ",
+					"pad": 3,
+				},
 			},
 		),
 	]

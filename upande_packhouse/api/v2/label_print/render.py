@@ -157,9 +157,7 @@ def _file_image(url, cache):
 		frappe.throw(_("The image must be a file uploaded to this site."))
 	name = frappe.db.get_value("File", {"file_url": url}, "name")
 	if not name:
-		frappe.throw(
-			_("The image {0} was not found. Upload it again in the label designer.").format(url)
-		)
+		frappe.throw(_("The image {0} was not found. Upload it again in the label designer.").format(url))
 	doc = frappe.get_doc("File", name)
 	if not frappe.has_permission("File", "read", doc=doc):
 		frappe.throw(_("You cannot read the image {0}.").format(url))
@@ -204,9 +202,7 @@ def load_images(design):
 		left = min(src.width - 1, max(0, int(round(crop.get("x", 0) * src.width))))
 		top = min(src.height - 1, max(0, int(round(crop.get("y", 0) * src.height))))
 		right = min(src.width, max(left + 1, int(round((crop.get("x", 0) + crop.get("w", 1)) * src.width))))
-		bottom = min(
-			src.height, max(top + 1, int(round((crop.get("y", 0) + crop.get("h", 1)) * src.height)))
-		)
+		bottom = min(src.height, max(top + 1, int(round((crop.get("y", 0) + crop.get("h", 1)) * src.height))))
 		im = src.crop((left, top, right, bottom))
 		opacity = spec.get("opacity", 100)
 		if opacity < 99.5:
@@ -572,7 +568,8 @@ class Pdf:
 		for i, (iw, ih, data) in enumerate(self.images):
 			obj(
 				b"<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceRGB "
-				b"/BitsPerComponent 8 /Filter /FlateDecode /Length %d >>\nstream\n" % (iw, ih, len(data))
+				b"/BitsPerComponent 8 /Filter /FlateDecode /Length %d >>\nstream\n"
+				% (iw, ih, len(data))
 				+ data
 				+ b"\nendstream"
 			)

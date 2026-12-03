@@ -554,8 +554,15 @@ def addFarmTrip():
 	# Only that day's route changes. Returns the route and the new trip's number, so buckets can be planned straight in.
 	# Refused (reason "open_trip", with that trip, its truck and room) while any truck's
 	# trip to the farm has room and hasn't left it: the buckets go on that trip.
+	# A truck out on the road takes it after the trip it is on (appended: that one is untouched).
 	fd = frappe.form_dict
-	res = add_farm_run(fd.get("vehicle"), fd.get("farm"), fd.get("date"), hub=fd.get("sales_farm") or None)
+	res = add_farm_run(
+		fd.get("vehicle"),
+		fd.get("farm"),
+		fd.get("date"),
+		hub=fd.get("sales_farm") or None,
+		while_on_road=True,
+	)
 	if res.get("status") == "success":
 		frappe.db.commit()  # nosemgrep: frappe-manual-commit
 	frappe.response["message"] = res
@@ -683,12 +690,12 @@ def add_farm_run(
 	return res
 
 
-def add_farms_run(vehicle, farms, date=None, hub=None, exclude_trip=None):
+def add_farms_run(vehicle, farms, date=None, hub=None, exclude_trip=None, while_on_road=False):
 	"""One trip collecting at several farms, chosen on purpose: packhouse → each farm in turn →
 	packhouse, at the end of the truck's latest route on `date` (a new all-day route if it has
 	none). Every leg is a road in the Routes (farm distances), farm to farm included. A farm whose
 	open trip still has room is refused (its buckets go on that trip first). Returns {status,
-	route, run, farms} or why not."""
+	route, run, farms} or why not. while_on_road: added even while the truck is out, after its runs."""
 	date = str(frappe.utils.getdate(date or frappe.utils.today()))
 	farms = [f for i, f in enumerate(farms or []) if f and f not in farms[:i]]
 	if not vehicle or len(farms) < 2:
@@ -733,7 +740,7 @@ def add_farms_run(vehicle, farms, date=None, hub=None, exclude_trip=None):
 		limit=1,
 	)
 	if latest and _route_legs(latest[0]) and route_hub_of(latest[0]) != hub:
-		res = _save_route_after(vehicle, date, legs, hub, allow_multi=True)
+		res = _save_route_after(vehicle, date, legs, hub, allow_multi=True, append_only=while_on_road)
 	elif latest:
 		old = frappe.get_all(
 			"Bucket Logistics Route Leg",
@@ -742,10 +749,24 @@ def add_farms_run(vehicle, farms, date=None, hub=None, exclude_trip=None):
 			order_by="idx asc",
 		)
 		res = _save_route(
-			date=date, vehicle=vehicle, leg_names=old + legs, name=latest[0], allow_multi=True, hub=hub
+			date=date,
+			vehicle=vehicle,
+			leg_names=old + legs,
+			name=latest[0],
+			allow_multi=True,
+			hub=hub,
+			append_only=while_on_road,
 		)
 	else:
-		res = _save_route(date=date, vehicle=vehicle, leg_names=legs, new=1, allow_multi=True, hub=hub)
+		res = _save_route(
+			date=date,
+			vehicle=vehicle,
+			leg_names=legs,
+			new=1,
+			allow_multi=True,
+			hub=hub,
+			append_only=while_on_road,
+		)
 	if res.get("status") == "success":
 		res["route"] = res["name"]
 		res["run"] = len(_route_runs_by_name(res["name"]))

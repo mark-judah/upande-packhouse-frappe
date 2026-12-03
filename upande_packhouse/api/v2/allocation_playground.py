@@ -963,6 +963,9 @@ def get_board(
 		"lines": sum(p["lines"] for p in pools),
 		"lines_planned": sum(p["lines_planned"] for p in pools),
 		"stems_left": sum(p["still_to_plan"] for p in pools),
+		"demand": sum(p["ordered"] for p in pools),
+		# allocated, or confirmed for a team (on the shelf or expected)
+		"planned": sum(max(0.0, p["ordered"] - p["still_to_plan"]) for p in pools),
 		"short": sum(p["short"] for p in pools),
 		"use_first": sum(p["getting_old"] for p in pools if p["still_to_plan"] > 0),
 		"non_moving": sum(p["getting_old"] for p in pools),

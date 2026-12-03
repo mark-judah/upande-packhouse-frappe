@@ -519,6 +519,28 @@ def _get_all_confirmed_stems(sales_order):
 # ============================================================
 # PENDING SALES ORDERS
 # ============================================================
+PLANNED_STATUSES = ("Planned", "Reserved", "Partly Fulfilled", "Broken", "Fulfilled")
+
+
+@frappe.whitelist()
+def order_is_planned(sales_order: str, location: str | None = None):
+	"""Whether a Sales Order opened from a link (Sales Order, Order Pick List, Orders & Workflow, Stock Visibility)
+	can be allocated here: Allocation Planning confirmed it for a team, or the location lists unplanned orders.
+	{"planned", "delivery_date"}; an order not planned yet goes to Confirmation & Planning instead."""
+	so = frappe.db.get_value("Sales Order", sales_order, ["delivery_date", "docstatus"], as_dict=True)
+	if not so:
+		return {"planned": False, "delivery_date": None}
+	planned = (location and location in _planning_switches()["unplanned"]) or bool(
+		frappe.db.sql(
+			"""SELECT 1 FROM `tabAllocation Confirmation`
+			   WHERE sales_order = %(so)s AND IFNULL(team, '') != ''
+			     AND (status IN %(live)s OR (status = 'Released' AND release_reason = 'Allocated')) LIMIT 1""",
+			{"so": sales_order, "live": PLANNED_STATUSES},
+		)
+	)
+	return {"planned": bool(planned), "delivery_date": str(so.delivery_date) if so.delivery_date else None}
+
+
 @frappe.whitelist()
 def get_pending_sales_orders(
 	start_date: str | None = None,
@@ -600,7 +622,7 @@ def get_pending_sales_orders(
 		params["planned_confirmations"] = (*allocation_plan.LIVE, "Fulfilled")
 
 	# Only orders Allocation Planning planned (a team confirmed for them), unless the location's sales farm
-	# lists the unplanned ones too. An order opened from its own button (`sales_order`) is always listed.
+	# lists the unplanned ones too -- an order opened from its own button too (order_is_planned sends it to planning).
 	planned_clause = "1 = 1"
 	if location not in planning["unplanned"]:
 		planned_clause = """(EXISTS (
@@ -608,8 +630,6 @@ def get_pending_sales_orders(
                 WHERE _pac.sales_order = so.name AND IFNULL(_pac.team, '') != ''
                   AND (_pac.status IN ('Planned', 'Reserved', 'Partly Fulfilled', 'Broken', 'Fulfilled')
                        OR (_pac.status = 'Released' AND _pac.release_reason = 'Allocated')))"""
-		if sales_order:
-			planned_clause += " OR so.name = %(sales_order)s"
 		planned_clause += ")"
 
 	# Locations stand alone: an order whose farm belongs to a location is allocated there and nowhere
@@ -2205,6 +2225,67 @@ def _funnel_step(n, before, removed, rows):
 	}
 
 
+def _add_holding_orders(rows, sales_order_item, variety):
+	"""The orders whose live allocations hold each bucket, on the 'Allocated to orders' rows."""
+	if not rows:
+		return
+	held = frappe.db.sql(
+		"""SELECT bas.bucket_id, IFNULL(bas.stem_length, '') AS length, ba.sales_order,
+		          ba.sales_order_item = %(line)s AS this_line, so.customer_name AS customer, so.delivery_date,
+		          SUM(ba.quantity_allocated) AS stems
+		   FROM `tabBucket Allocations` ba
+		   JOIN `tabBucket Allocation Status` bas ON bas.name = ba.parent
+		   LEFT JOIN `tabSales Order` so ON so.name = ba.sales_order
+		   WHERE bas.bucket_id IN %(buckets)s AND bas.item_code = %(variety)s
+		     AND ba.cancelled = 0 AND IFNULL(ba.issued, 0) = 0
+		   GROUP BY bas.bucket_id, bas.stem_length, ba.sales_order, this_line, so.customer_name, so.delivery_date
+		   HAVING stems > 0
+		   ORDER BY so.delivery_date, ba.sales_order""",
+		{"buckets": tuple({r["bucket"] for r in rows}), "line": sales_order_item, "variety": variety},
+		as_dict=True,
+	)
+	for r in rows:
+		r["orders"] = [
+			{
+				"sales_order": h.sales_order,
+				"customer": h.customer,
+				"delivery_date": str(h.delivery_date or ""),
+				"stems": flt(h.stems),
+				"this_line": cint(h.this_line),
+			}
+			for h in held
+			if h.bucket_id == r["bucket"] and (not h.length or not r["length"] or h.length == r["length"])
+		]
+
+
+def _age_gap(everything, held_buckets, max_age_of, discard_age):
+	"""Buckets the farms do not use although they are not due for discard yet: older than the farm's max
+	allocation age, younger than the discard age."""
+	rows = sorted(
+		(
+			{
+				"bucket": r.bucket_id,
+				"length": r.stem_length,
+				"farm": r.farm,
+				"stems": flt(r.qty),
+				"age": cint(r.age),
+				"max_age": max_age_of[r.farm],
+			}
+			for r in everything
+			if r.farm in max_age_of
+			and r.bucket_id not in held_buckets
+			and max_age_of[r.farm] < cint(r.age) < flt(discard_age)
+		),
+		key=lambda g: (-g["age"], g["farm"] or "", g["bucket"]),
+	)
+	return {
+		"discard_age": discard_age,
+		"farms": [{"farm": f, "max_age": a} for f, a in max_age_of.items() if a < flt(discard_age)],
+		"buckets": rows,
+		"stems": sum(g["stems"] for g in rows),
+	}
+
+
 @frappe.whitelist()
 def explain_available(
 	sales_order: str,
@@ -2260,6 +2341,8 @@ def explain_available(
 		variety,
 		as_dict=True,
 	)
+	# another location's buckets (Karen's for a Ravine order) never belong to this order's stock
+	everything = [r for r in everything if r.farm in location_farms]
 
 	def key(r):
 		return (r.bucket_id, r.stem_length or "", r.shelf)
@@ -2267,9 +2350,7 @@ def explain_available(
 	gone = {n: [] for n in range(1, 17)}
 	for r in everything:
 		row = {"bucket": r.bucket_id, "length": r.stem_length, "farm": r.farm, "stems": flt(r.qty)}
-		if r.farm not in location_farms:
-			gone[1].append(dict(row, note="not a farm of " + (location or "")))
-		elif r.farm not in active:
+		if r.farm not in active:
 			gone[2].append(dict(row, note="remote farm, not ticked" if r.farm else ""))
 		elif key(r) not in tr.get("st_shelf", {}):
 			if r.bucket_id in held_buckets:
@@ -2318,7 +2399,7 @@ def explain_available(
 			orphan = base["orphan_removed"]
 			alloc = max(0.0, qty - base["available"] - orphan)
 			if alloc:
-				gone[11].append(dict(row, stems=alloc, note="of %s on the bucket" % qty))
+				gone[11].append(dict(row, stems=alloc, note="of %g on the bucket" % qty))
 			if orphan:
 				gone[12].append(dict(row, stems=orphan, note="pick row with no allocation"))
 			if v["pending"]:
@@ -2339,6 +2420,12 @@ def explain_available(
 				)
 				if v["final"] < conversion:
 					remnant += v["final"]
+	_add_holding_orders(gone[11], sales_order_item, variety)
+	farm_config = _get_production_config()["farm_config"]
+	max_age_of = {
+		f: flt(farm_config.get(f, {}).get("max_allocation_age", discard_age)) for f in sorted(location_farms)
+	}
+	age_gap = _age_gap(everything, held_buckets, max_age_of, discard_age)
 	steps = []
 	cur = sum(flt(r.qty) for r in everything)
 	start = cur
@@ -2376,6 +2463,7 @@ def explain_available(
 			"cut_stage": item.get("spec_cut_stage"),
 			"to_allocate": flt(item.get("pending_stock_qty")),
 		},
+		"age_gap": age_gap,
 		"scope": {
 			"location": location,
 			"farms": sorted(active),

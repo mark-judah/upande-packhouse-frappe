@@ -297,7 +297,7 @@
   }
   const ageHtml = (v) => {
     if (v == null) return PH.html`<span class="ph-muted">—</span>`;
-    const d = Math.round(v), label = d === 0 ? "Today" : d + "d";
+    const d = Math.round(v), label = "Day " + d;
     return d >= 7 ? PH.html`<span class="ph-badge ph-badge--bad">${label}</span>` : d >= 3 ? PH.html`<span class="ph-badge ph-badge--warn">${label}</span>` : label;
   };
   const numCol = (key, label, extra) => Object.assign({ key, label, num: true, total: true, format: (v) => PH.fmt.num(v || 0) }, extra || {});
@@ -337,10 +337,21 @@
     host.querySelector("[data-floor-days]").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; pick = b.dataset.day; show(); });
     show();
   }
-  /* Stock rows (one per bucket / variety / length) behind a number, filtered by `pick`, with a variety pick */
+  /* Stock rows (one per bucket / variety / length) behind a number, filtered by `pick`, then drilled variety -> length
+     -> age -> buckets; a level with one choice is passed straight through, a bucket opens where it is */
+  const DAY_LAST = 7;
+  const dayKey = (a) => Math.min(DAY_LAST, Math.max(0, Math.round(a || 0)));
+  const dayLabel = (k) => "Day " + k + (k >= DAY_LAST ? "+" : "");
+  const byNum = (x, y) => (parseFloat(x) || 0) - (parseFloat(y) || 0);
+  const LEVELS = [
+    { label: "Variety", of: (r) => r.variety || "", text: (v) => v || "No variety", sort: (x, y) => y.stems - x.stems || String(x.value).localeCompare(String(y.value)) },
+    { label: "Length", of: (r) => String(r.stem_length || ""), text: (v) => v || "N/A", sort: (x, y) => byNum(x.value, y.value) },
+    { label: "Age", of: (r) => dayKey(r.age_days), text: dayLabel, sort: (x, y) => x.value - y.value },
+  ];
+  const levelCols = (L) => [{ key: "label", label: L.label, cls: "is-strong" }, numCol("stems", "Stems"), numCol("buckets", "Buckets", { total: false }),
+    { key: "avg_age_days", label: "Avg age (d)", num: true, format: (v) => (v == null ? "—" : PH.fmt.qty(v, 1)) }];
   function openStockRows(title, sub, pick, name) {
-    let variety = "";
-    let age = "";
+    let path = [];
     drill(title, sub, "xl", (d) => {
       PH.skeleton(d.body, "rows", 6);
       ensureBuckets().then((b) => {
@@ -350,33 +361,75 @@
           d.sub(sub + " · 0 stems");
           return PH.empty(d.body, "No stems here", "Nothing on the shelves matches.");
         }
-        PH.set(d.body, '<div class="ph-filters" style="margin-bottom:var(--sp-4)"><select class="ph-select" data-variety aria-label="Variety"></select><select class="ph-select" data-age aria-label="Age"></select></div><div data-rows></div>');
-        const sel = d.body.querySelector("[data-variety]");
-        const ageSel = d.body.querySelector("[data-age]");
+        PH.set(d.body, '<div class="ph-pills" data-crumbs style="margin-bottom:var(--sp-4)"></div><div data-rows></div>');
+        const crumbs = d.body.querySelector("[data-crumbs]");
         const host = d.body.querySelector("[data-rows]");
-        // a bucket's age in whole days; Day 0 to Day 15, then one choice for anything older
-        const dayOf = (r) => Math.max(0, Math.round(r.age_days || 0));
-        const ageKey = (r) => (dayOf(r) > 15 ? "16+" : String(dayOf(r)));
-        const AGES = Array.from({ length: 16 }, (_, i) => [String(i), "Day " + i]).concat([["16+", "Over 15 days"]]);
         const show = () => {
-          const varieties = [...new Set(all.map((r) => r.variety).filter(Boolean))].sort();
-          if (variety && !varieties.includes(variety)) variety = "";
-          sel.innerHTML = '<option value="">All varieties</option>' + varieties.map((v) => '<option value="' + PH.esc(v) + '"' + (v === variety ? " selected" : "") + ">" + PH.esc(v) + "</option>").join("");
-          const ofVariety = all.filter((r) => !variety || r.variety === variety);
-          const count = {};
-          ofVariety.forEach((r) => { count[ageKey(r)] = (count[ageKey(r)] || 0) + (r.stems || 0); });
-          ageSel.innerHTML = '<option value="">All ages</option>' + AGES.map(([k, l]) => '<option value="' + k + '"' + (k === age ? " selected" : "") + (count[k] ? "" : " disabled") + ">" + l + (count[k] ? " · " + PH.fmt.num(count[k]) : "") + "</option>").join("");
-          const rows = ofVariety.filter((r) => !age || ageKey(r) === age);
+          let rows = all;
+          const trail = [];
+          let i = 0;
+          for (; i < LEVELS.length; i++) {
+            const L = LEVELS[i];
+            const vals = [...new Set(rows.map(L.of))];
+            const v = i < path.length && vals.includes(path[i]) ? path[i] : vals.length === 1 ? vals[0] : undefined;
+            if (v === undefined) break;
+            trail.push({ i, v, auto: !(i < path.length && path[i] === v) });
+            rows = rows.filter((r) => L.of(r) === v);
+          }
+          path = trail.map((t) => t.v);
+          crumbs.innerHTML = '<button type="button" data-to="0"' + (trail.length ? "" : ' class="is-on"') + ">All</button>"
+            + trail.map((t, j) => '<button type="button" data-to="' + (j + 1) + '"' + (j === trail.length - 1 ? ' class="is-on"' : "") + (t.auto ? " disabled" : "") + ">"
+              + PH.esc(LEVELS[t.i].label + ": " + LEVELS[t.i].text(t.v)) + "</button>").join("");
           const stems = rows.reduce((a, r) => a + (r.stems || 0), 0);
           d.sub(sub + " · " + PH.fmt.num(stems) + " stems in " + PH.fmt.plural(new Set(rows.map((r) => r.bucket_id)).size, "bucket"));
-          lastDrill = { name: name + (variety ? "-" + variety : "") + (age ? "-day-" + age : ""), rows, cols: BUCKET_COLS };
-          PH.table(host, { rows, columns: BUCKET_COLS, pageSize: 100, tall: true });
+          const tag = name + trail.map((t) => "-" + LEVELS[t.i].text(t.v)).join("");
+          if (i < LEVELS.length) {
+            const L = LEVELS[i];
+            const groups = new Map();
+            rows.forEach((r) => {
+              const k = L.of(r);
+              const g = groups.get(k) || { value: k, label: L.text(k), stems: 0, ids: new Set(), aged: 0 };
+              g.stems += r.stems || 0; g.ids.add(r.bucket_id); g.aged += (r.age_days || 0) * (r.stems || 0);
+              groups.set(k, g);
+            });
+            const list = [...groups.values()].map((g) => ({ value: g.value, label: g.label, stems: g.stems, buckets: g.ids.size, avg_age_days: g.stems ? g.aged / g.stems : null })).sort(L.sort);
+            const cols = levelCols(L);
+            lastDrill = { name: tag, rows: list, cols };
+            PH.table(host, { rows: list, columns: cols, pageSize: 100, tall: true, onRowClick: (g) => { path = path.concat([g.value]); show(); } });
+          } else {
+            lastDrill = { name: tag, rows, cols: BUCKET_COLS };
+            PH.table(host, { rows, columns: BUCKET_COLS, pageSize: 100, tall: true, onRowClick: openBucket });
+          }
         };
-        sel.addEventListener("change", () => { variety = sel.value; show(); });
-        ageSel.addEventListener("change", () => { age = ageSel.value; show(); });
+        crumbs.addEventListener("click", (e) => {
+          const btn = e.target.closest("button");
+          if (!btn || btn.disabled) return;
+          path = path.slice(0, +btn.dataset.to);
+          show();
+        });
         show();
       }).catch((e) => PH.error(d.body, e.message));
     });
+  }
+  function openBucket(r) {
+    const body = document.createElement("div");
+    PH.skeleton(body, "rows", 3);
+    PH.modal({ title: "Bucket " + r.bucket_id, sub: [r.variety, r.stem_length || "", PH.fmt.num(r.stems || 0) + " stems", r.age_days == null ? "" : dayLabel(dayKey(r.age_days))].filter(Boolean).join(" · "), body, size: "lg" });
+    PH.call(API + "get_bucket_location", { bucket_id: r.bucket_id, variety: r.variety || "", stem_length: r.stem_length || "" }, { silent: true }).then((m) => {
+      if (!m || m.success === false) return PH.error(body, (m && m.error) || "Could not load the bucket");
+      const sh = m.shelves || [];
+      const kv = (k, v) => "<dt>" + PH.esc(k) + "</dt><dd>" + PH.esc(v == null || v === "" ? "—" : String(v)) + "</dd>";
+      PH.set(body, '<dl class="ph-kv" style="margin-bottom:var(--sp-5)">'
+        + kv("Cold room", m.cold_room) + kv("Shelf", sh.map((x) => x.shelf).join(", ")) + kv("Farm", [...new Set(sh.map((x) => x.farm).filter(Boolean))].join(", "))
+        + kv("Arrived", m.moved_on ? PH.fmt.date(m.moved_on) + (m.moved_by ? " · " + m.moved_by : "") : "")
+        + '</dl><div data-shelves></div>');
+      PH.table(body.querySelector("[data-shelves]"), { rows: sh, pageSize: 20, columns: [
+        { key: "shelf", label: "Shelf", cls: "ph-mono is-strong" }, { key: "farm", label: "Farm" }, { key: "variety", label: "Variety" },
+        { key: "stem_length", label: "Length", format: (v) => v || "N/A" }, numCol("stems", "Stems"),
+        { key: "harvest_date", label: "Harvested", format: (v) => (v ? PH.fmt.date(v) : "—") },
+        { key: "shelved_at", label: "Shelved", format: (v) => (v ? PH.fmt.date(String(v).slice(0, 10)) : "—") },
+        { key: "age_days", label: "Age", num: true, html: ageHtml }] });
+    }).catch((e) => PH.error(body, e.message));
   }
   function openStemsModal() {
     const subOf = () => { const t = (dash && dash.totals) || {}; return PH.fmt.num(t.stems || 0) + " stems · " + PH.fmt.plural(t.buckets || 0, "bucket"); };
@@ -414,7 +467,7 @@
   const openLength = (v) => openStockRows("Length " + (v || "N/A"), "Stem length " + (v || "N/A") + " on shelf", (r) => String(r.stem_length || "") === (v === "N/A" ? "" : String(v || "")), "length-" + v);
   const openFarm = (v) => openStockRows(v, "Shelves of " + v, (r) => r.farm === v, "farm-" + v);
   function openBand(b) {
-    openStockRows("Stock age " + bandLabel(b), "Stems aged " + bandLabel(b), (r) => { const a = r.age_days || 0; return a >= b.from_days && (b.to_days == null || a < b.to_days); }, "age-" + bandLabel(b));
+    openStockRows("Stock age " + bandLabel(b), bandLabel(b), (r) => { const a = r.age_days || 0; return a >= b.from_days && (b.to_days == null || a < b.to_days); }, "age-" + bandLabel(b));
   }
 
   /* ── Cold room capacity: total + one row per cold store (all numbers server-built) ── */
@@ -526,8 +579,8 @@
   }
 
   /* ── Charts ── */
-  const ageColor = (from) => (from < 3 ? PH.statusColor.good : from < 7 ? "#73b3a0" : from < 14 ? PH.statusColor.warn : PH.statusColor.bad);
-  const bandLabel = (b) => (b.to_days == null ? b.from_days + "d+" : b.to_days - b.from_days === 1 ? (b.from_days === 0 ? "Today" : b.from_days + "d") : b.from_days + "–" + (b.to_days - 1) + "d");
+  const ageColor = (from) => (from < 3 ? PH.statusColor.good : from < 5 ? "#73b3a0" : from < 7 ? PH.statusColor.warn : PH.statusColor.bad);
+  const bandLabel = (b) => (b.to_days == null ? "Day " + b.from_days + "+" : b.to_days - b.from_days === 1 ? "Day " + b.from_days : "Day " + b.from_days + "–" + (b.to_days - 1));
   function chartOrEmpty(sel, has, title, cfg) {
     if (!has) return PH.empty(sel, title);
     return PH.chart(sel, cfg).catch((e) => PH.error(sel, e.message));
@@ -541,7 +594,7 @@
       type: "bar", horizontal: true, labels: vs.map((x) => x.variety), series: [{ label: "Stems", data: vs.map((x) => x.stems) }],
       onClick: (i, label) => openVariety(label),
     });
-    const bands = (dash.age_bands || []).filter((b) => b.stems > 0 || b.from_days < 7);
+    const bands = dash.age_bands || [];
     const has = (dash.totals || {}).stems > 0;
     chartOrEmpty("#c-age", has, "No stock age to show", {
       type: "bar", labels: bands.map(bandLabel), series: [{ label: "Stems", data: bands.map((b) => b.stems), colors: bands.map((b) => ageColor(b.from_days)) }],

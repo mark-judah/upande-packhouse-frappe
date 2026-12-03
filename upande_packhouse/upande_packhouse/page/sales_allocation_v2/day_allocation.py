@@ -4194,13 +4194,13 @@ def _spec_varieties_read(spec):
 	rows = frappe.get_all(
 		"Spec Approved Variety",
 		filters={"parent": spec, "parenttype": "Specifications"},
-		fields=["variety", "is_primary", "idx"],
+		fields=["variety", "is_primary", "idx", "colour"],
 		order_by="is_primary desc, idx asc",
 	)
 	return [
 		{
 			"variety": r.variety,
-			"color": frappe.get_cached_value("Item", r.variety, "custom_color") or "",
+			"color": r.colour or frappe.get_cached_value("Item", r.variety, "custom_color") or "",
 			"primary": cint(r.is_primary),
 		}
 		for r in rows
@@ -4209,12 +4209,14 @@ def _spec_varieties_read(spec):
 
 
 @frappe.whitelist()
-def get_shortage_substitutes(sales_order_item: str, location: str):
+def get_shortage_substitutes(sales_order_item: str, location: str, on_top: int | str | None = None):
 	"""Varieties a short line could be changed to, with the stems free for it on this location's shelves at
 	its length (exact) or longer (a downgrade), always of the ordered variety's colour. A line with a
 	specification: only the varieties it approves, its primary first. A line without one: varieties of the
 	same colour in the same crop. Free stock counts
-	whether it is moving or not; non-moving stock (past the amber time) is shown apart and goes first."""
+	whether it is moving or not; non-moving stock (past the amber time) is shown apart and goes first.
+	`on_top`: another variety is added on top of the line's own -- it takes all the line does not hold yet,
+	whatever the line's own variety still has free."""
 	from upande_packhouse.api.v2 import allocation_playground as pg
 
 	memo = _sub_memo()
@@ -4257,18 +4259,52 @@ def get_shortage_substitutes(sales_order_item: str, location: str):
 		same_crop,
 	)
 	varieties = [r.variety for r in approved]
-	# the specification's varieties of the ordered variety's colour only
+	slot = {}
+	# the specification's varieties of the ordered variety's colour only; with none of that colour, the spec's
+	# varieties of a colour no other line of the order on that spec carries (the slot the ordered variety stands in for)
 	if source == "spec" and color and varieties:
 		info = _item_info(items=varieties)
 		if info is not None:
-			varieties = [v for v in varieties if (info.get(v) or {}).get("color") == color]
+			colour_of = {v: (info.get(v) or {}).get("color") or "" for v in varieties}
 		else:
-			same = set(
-				frappe.get_all(
-					"Item", filters={"name": ("in", varieties), "custom_color": color}, pluck="name"
+			colour_of = {
+				i.name: i.custom_color or ""
+				for i in frappe.get_all(
+					"Item", filters={"name": ("in", varieties)}, fields=["name", "custom_color"]
 				)
+			}
+		# a spec row can put a variety of another colour in a colour's slot (Wendy Kristy, Pink Bi, standing in
+		# for Madam Cerise in the Cerise slot)
+		slot = {
+			r.variety: r.colour
+			for r in frappe.get_all(
+				"Spec Approved Variety",
+				filters={"parent": ln.custom_line, "parenttype": "Specifications"},
+				fields=["variety", "colour"],
 			)
-			varieties = [v for v in varieties if v in same]
+			if r.colour
+		}
+		# the line stands in the colour its own spec row gives it
+		color = slot.get(ln.item_code) or color
+		same = [v for v in varieties if colour_of.get(v) == color or slot.get(v) == color]
+		if [v for v in same if v != ln.item_code]:
+			varieties = same
+		else:
+			others = frappe.get_all(
+				"Sales Order Item",
+				filters={
+					"parent": ln.parent,
+					"name": ("!=", sales_order_item),
+					"custom_line": ln.custom_line,
+				},
+				pluck="item_code",
+			)
+			taken = {
+				slot.get(v) or frappe.get_cached_value("Item", v, "custom_color") or "" for v in others
+			} | {colour_of.get(v) for v in others if v in colour_of and v not in slot}
+			varieties = same + [
+				v for v in varieties if v not in same and v not in others and colour_of.get(v) not in taken
+			]
 	amber = pg.amber_from_days()
 	sales_order = ln.parent
 	waiting = _waiting_release()
@@ -4304,7 +4340,7 @@ def get_shortage_substitutes(sales_order_item: str, location: str):
 		{
 			"variety": v,
 			"primary": v in primary,
-			"color": frappe.get_cached_value("Item", v, "custom_color"),
+			"color": slot.get(v) or frappe.get_cached_value("Item", v, "custom_color"),
 			**a,
 		}
 		for v, a in free_by_variety(varieties).items()
@@ -4361,10 +4397,11 @@ def get_shortage_substitutes(sales_order_item: str, location: str):
 	own_free = sum(
 		_free_now(r, own_owned, waiting) for r in own_rows if (sa._parse_cm(r.stem_length) or 0) >= want
 	)
-	add_stems = _add_stems(sales_order_item, ln, allocated, own_free)
+	keeps_free = 0 if cint(on_top) else own_free
+	add_stems = _add_stems(sales_order_item, ln, allocated, keeps_free)
 	add_mode, step = "boxes", box
 	held = allocated + _pending_stems(sales_order_item)
-	gap = flt(ln.stock_qty) - held - own_free
+	gap = flt(ln.stock_qty) - held - keeps_free
 	# a line of a mix can also take another variety in the same boxes, beside it, for as many stems as that
 	# variety has (whole bunches in every box). A line already part on a pick list keeps what is placed: the
 	# other variety takes only what is still short. Each variety takes the way that uses more of its stems:
@@ -4388,6 +4425,20 @@ def get_shortage_substitutes(sales_order_item: str, location: str):
 	if share_step:
 		add_stems = max(add_stems, min(gap, share_room))
 		add_mode, step = "share", share_step
+	# a straight line can share its box too: it keeps what it holds and has free, the added variety fills the rest
+	# of the box in whole bunches beside it (the two lines become one box of two varieties)
+	splittable = not (cint(ln.custom_mixed_box) or cint(ln.custom_mixed_bunch))
+	bunch = flt(ln.conversion_factor) or 1
+	own_gap = max(0.0, flt(ln.stock_qty) - held - own_free)
+	if splittable and own_gap > 1e-9:
+		want_share = math.ceil(own_gap / bunch - 1e-9) * bunch
+		for o in options + color_options:
+			by_share = min(want_share, math.floor(o["free"] / bunch + 1e-9) * bunch)
+			# only a share that completes the boxes (they are held once full); taking the whole line is a substitute
+			if own_gap - 1e-9 <= by_share < flt(ln.stock_qty) - held - 1e-9:
+				o["adds"], o["mode"] = by_share, "box_share"
+		if any(o.get("mode") == "box_share" for o in options + color_options):
+			add_stems = max(add_stems, want_share)
 	return {
 		"source": source,
 		# the line's specification, shown on the substitute dialog, with every variety it approves
@@ -4404,11 +4455,12 @@ def get_shortage_substitutes(sales_order_item: str, location: str):
 		"allocated": allocated,
 		"held": held,
 		"own_free": own_free,
+		"keeps_free": keeps_free,
 		"per_box": flt(ln.stock_qty) / (cint(ln.custom_number_of_boxes) or 1),
 		"per_bunch": flt(ln.conversion_factor) or 1,
 		"add_mode": add_mode,
 		"add_step": step,
-		"splittable": not (cint(ln.custom_mixed_box) or cint(ln.custom_mixed_bunch)),
+		"splittable": splittable,
 		"add_stems": add_stems,
 		"options": options,
 		# the same colour in the item group's family, spec or no spec
@@ -4565,12 +4617,16 @@ def _add_stems(sales_order_item, ln, allocated, own_free):
 @frappe.whitelist(methods=["POST"])
 @guard(roles=ALLOCATORS)
 def add_variety(
-	sales_order_item: str, location: str, variety: str, bypass_cut_stage: int | str | None = None
+	sales_order_item: str,
+	location: str,
+	variety: str,
+	bypass_cut_stage: int | str | None = None,
+	on_top: int | str | None = None,
 ):
 	"""Fill what a short line cannot fill itself with another variety. A straight line: the variety takes the
 	line's remaining boxes as a line of its own. A line in a mix: the variety takes what the line's own variety
 	cannot fill, beside it in the same boxes and bunches, stem for stem; the mix is never split."""
-	sub = get_shortage_substitutes(sales_order_item, location)
+	sub = get_shortage_substitutes(sales_order_item, location, on_top=on_top)
 	opt = next((o for o in sub["options"] + sub.get("color_options", []) if o["variety"] == variety), None)
 	if not opt:
 		frappe.throw(_("{0} is not a substitute for {1} here.").format(variety, sub["variety"]))
@@ -4579,6 +4635,8 @@ def add_variety(
 		return _add_remainder(sales_order_item, location, variety, sub, opt, cint(bypass_cut_stage))
 	if sub["add_stems"] <= 1e-9:
 		frappe.throw(_("{0} can fill this line itself.").format(sub["variety"]))
+	if opt.get("mode") == "box_share":
+		return _add_box_share(sales_order_item, location, variety, sub, opt["adds"], cint(bypass_cut_stage))
 	# only what the variety has on the shelves, in whole boxes: the rest stays on the line's own variety
 	give = opt["adds"]
 	if give <= 1e-9:
@@ -4590,13 +4648,74 @@ def add_variety(
 	return split_substitute(sales_order_item, location, [{"variety": variety, "stems": give}])
 
 
+def _add_box_share(sales_order_item, location, variety, sub, give, bypass=0):
+	"""A straight line short of stems shares its boxes with another variety: it keeps what it holds and has free,
+	`variety` takes `give` stems (whole bunches) beside it, spread evenly over its boxes. Both are held at once."""
+	stems = flt(sub["needed"])
+	so = frappe.db.get_value("Sales Order Item", sales_order_item, "parent")
+	keep = min(stems - give, flt(sub["held"]) + flt(sub["own_free"]))
+	short = max(0.0, stems - keep - give)
+	if short > 1e-9:
+		summary = _(
+			"Added {0} {1} stems to {2}, which required {3}: {2} fills {4}, {0} adds all {1} it has free; "
+			"{5} stems are still short."
+		).format(variety, _num(give), sub["variety"], _num(stems), _num(keep), _num(short))
+	else:
+		summary = _(
+			"Added {0} {1} stems to {2}, which required {3}: {2} fills {4}, {0} fills the remaining {1}."
+		).format(variety, _num(give), sub["variety"], _num(stems), _num(keep))
+	was, frappe.flags.sa2_one_commit = frappe.flags.get("sa2_one_commit"), True
+	try:
+		_make_shared_box(sales_order_item)
+		out = _share_spread(sales_order_item, location, variety, give)
+		lines = [sales_order_item] + ([out["later"]] if out.get("later") else [])
+		lines += [p["sales_order_item"] for p in out["parts"]]
+		out["proposed"] = _hold_lines(location, so, lines, bypass)
+	except Exception:
+		frappe.db.rollback()
+		raise
+	finally:
+		frappe.flags.sa2_one_commit = was
+	_split_commit()
+	out["adds"] = give
+	out["summary"] = summary
+	return out
+
+
+def _make_shared_box(sales_order_item):
+	"""A straight line turned into a mixed box of its own (the order's next mix group), so a variety added beside
+	it packs in the same boxes."""
+	row = frappe.db.get_value(
+		"Sales Order Item",
+		sales_order_item,
+		["parent", "stock_qty", "custom_number_of_boxes", "custom_mix_name", "custom_line", "item_name"],
+		as_dict=True,
+	)
+	groups = frappe.db.sql_list(
+		"SELECT custom_mix_group FROM `tabSales Order Item` WHERE parent = %s AND IFNULL(custom_mix_group, '') != ''",
+		row.parent,
+	)
+	nxt = max([cint(g) for g in groups if str(g).strip().isdigit()] or [0]) + 1
+	frappe.db.set_value(
+		"Sales Order Item",
+		sales_order_item,
+		{
+			"custom_mixed_box": 1,
+			"custom_mix_group": str(nxt),
+			"custom_mix_name": row.custom_mix_name or row.custom_line or row.item_name,
+			"custom_packrate_mixed_box": flt(row.stock_qty) / (cint(row.custom_number_of_boxes) or 1),
+		},
+		update_modified=False,
+	)
+
+
 def _add_remainder(sales_order_item, location, variety, sub, opt, bypass=0):
 	"""A line of a mix: its own variety keeps all it holds and has free, `variety` (the same slot's) takes the rest
 	-- as much of it as `variety` has free -- as a line of the same mix and boxes, packed in the same bunches stem
 	for stem (A + B = the line's stems), and both are held at once. What neither has stays short on the line."""
 	stems = flt(sub["needed"])
 	so = frappe.db.get_value("Sales Order Item", sales_order_item, "parent")
-	keep = min(stems, flt(sub["held"]) + flt(sub["own_free"]))
+	keep = min(stems, flt(sub["held"]) + flt(sub.get("keeps_free", sub["own_free"])))
 	gap = stems - keep
 	if gap <= 1e-9:
 		frappe.throw(_("{0} can fill this line itself.").format(sub["variety"]))
@@ -4738,6 +4857,7 @@ def _share_spread(sales_order_item, location, variety, give):
 	return {
 		"kept": flt(frappe.db.get_value("Sales Order Item", sales_order_item, "stock_qty")),
 		"parts": parts,
+		"later": later,
 	}
 
 

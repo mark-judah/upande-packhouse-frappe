@@ -79,6 +79,29 @@ class TestAgainstStock(IntegrationTestCase):
 		self.assertEqual([s["farm"] for s in a["stores"]], [farm])
 		self.assertEqual(a["total"], b["total"])  # live position: dates do not change it
 
+	def test_stock_is_today_whatever_the_dates(self):
+		"""Stock on the shelves is the position today: a date range that holds none of its harvest dates (the
+		"Today" pill read only stock harvested today) changes no stock number, chart or drilldown."""
+		farm = frappe.db.sql(
+			"""SELECT sh.farm FROM `tabShelf Item` si JOIN `tabShelf` sh ON sh.name = si.parent
+			WHERE si.parenttype = 'Shelf' AND si.stem_qty > 0 AND IFNULL(sh.farm, '') != '' LIMIT 1"""
+		)
+		if not farm:
+			self.skipTest("no shelf stock on this site")
+		farm = farm[0][0]
+		a = cold_room.get_cold_room(farm=farm)
+		b = cold_room.get_cold_room(farm=farm, from_date="2000-01-01", to_date="2000-01-02")
+		self.assertGreater(a["totals"]["stems"], 0)
+		for k in ("age_bands", "by_variety", "by_length", "shelf_rows"):
+			self.assertEqual(a[k], b[k], k)
+		self.assertEqual(a["totals"]["stems"], b["totals"]["stems"])
+		self.assertEqual(a["totals"]["buckets"], b["totals"]["buckets"])
+		self.assertEqual(
+			[(f["farm"], f["stems"]) for f in a["by_farm"]], [(f["farm"], f["stems"]) for f in b["by_farm"]]
+		)
+		rows = cold_room.get_cold_room_buckets(farm=farm, from_date="2000-01-01", to_date="2000-01-02")["age"]
+		self.assertAlmostEqual(sum(r["stems"] for r in rows), a["totals"]["stems"], places=3)
+
 	def test_shelf_list_consistent_with_gauge(self):
 		farm = frappe.db.get_value("Shelf", {"farm": ["is", "set"]}, "farm")
 		if not farm:
@@ -215,6 +238,24 @@ class TestKpisAndPressure(IntegrationTestCase):
 				if (r["age_days"] or 0) >= band["from_days"] and (band["to_days"] is None or (r["age_days"] or 0) < band["to_days"])
 			)  # fmt: skip
 			self.assertAlmostEqual(got, band["stems"], places=3)
+
+	def test_age_chart_is_day_0_to_day_6_then_day_7_plus(self):
+		bands = self.out["age_bands"]
+		self.assertEqual([b["from_days"] for b in bands], list(range(8)))
+		self.assertEqual([b["to_days"] for b in bands], [*range(1, 8), None])
+		self.assertAlmostEqual(sum(b["stems"] for b in bands), self.out["totals"]["stems"], places=3)
+
+	def test_bucket_opens_on_its_shelves_and_cold_room(self):
+		rows = cold_room.get_cold_room_buckets()["age"]
+		if not rows:
+			self.skipTest("no shelf stock on this site")
+		r = rows[0]
+		m = cold_room.get_bucket_location(r["bucket_id"], r["variety"], r["stem_length"] or "")
+		self.assertTrue(m["success"])
+		self.assertEqual({x["shelf"] for x in m["shelves"]}, set(r["shelf"].split(", ")))
+		self.assertAlmostEqual(sum(x["stems"] for x in m["shelves"]), r["stems"], places=3)
+		if m["cold_room"]:
+			self.assertTrue(frappe.db.exists("Warehouse", m["cold_room"]))
 
 	def test_buckets_endpoint_only_returns_what_the_page_uses(self):
 		b = cold_room.get_cold_room_buckets()

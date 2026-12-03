@@ -4338,14 +4338,26 @@ def _vehicle_capacity(vehicle):
 	return int((v.custom_trolley_capacity or 0) * (v.custom_buckets_per_trolley or 0)) if v else 0
 
 
+def _min_buckets_per_trip():
+	"""Production Settings > Minimum Buckets per Trip, 0 when not set -- read as a single value: the doctype is
+	upande_quality's, which may not be installed (or not have the field yet)."""
+	if not frappe.db.exists("DocType", "Production Settings"):
+		return 0
+	if not frappe.get_meta("Production Settings").has_field("min_buckets_per_trip"):
+		return 0
+	return cint(frappe.db.get_single_value("Production Settings", "min_buckets_per_trip", cache=True))
+
+
 def min_load_needed(vehicle):
-	"""The buckets a truck must carry before it may be sent to the hub: all of its
-	capacity. Returns (needed, capacity, pct); needed is 0 (no check) while the truck's
-	capacity is unknown."""
+	"""The buckets a truck must carry before it may be sent to the hub: Production Settings > Minimum
+	Buckets per Trip (a smaller truck: all of its capacity), all of its capacity when that is not set.
+	Returns (needed, capacity, pct); needed is 0 (no check) while the truck's capacity is unknown."""
 	cap = _vehicle_capacity(vehicle) if vehicle else 0
 	if cap <= 0:
 		return 0, 0, 0
-	return cap, cap, 100
+	floor = _min_buckets_per_trip()
+	needed = min(floor, cap) if floor > 0 else cap
+	return needed, cap, round(needed * 100 / cap)
 
 
 def _trip_load_count(doc):
@@ -7051,11 +7063,10 @@ def closeTripStop():
 				"message": _missing_message(missing, doc.vehicle, None if f == farm else f),
 			}
 			return
-	# Closing the last stop sends the truck to the hub. Under its minimum load it is
-	# refused until the farm confirms sending it anyway (send_short). An earlier stop
-	# just moves on.
+	# Closing the last stop sends the truck to the hub: under its minimum load it is refused, with no
+	# sending it anyway (send_short from an older app is ignored). An earlier stop just moves on.
 	short_load = None if remaining else below_minimum(doc)
-	if short_load and not cint(fd.get("send_short")):
+	if short_load:
 		frappe.response["message"] = below_minimum_refusal(doc, short_load)
 		return
 	if reason:

@@ -113,7 +113,11 @@ class TestLabelManager(IntegrationTestCase):
 
 	def test_crop_and_opacity_are_clamped(self):
 		im = render.normalize_design(
-			{"images": [{"file": "/files/x.png", "opacity": 140, "crop": {"x": 0.9, "y": 0.9, "w": 0.5, "h": 0.5}}]},
+			{
+				"images": [
+					{"file": "/files/x.png", "opacity": 140, "crop": {"x": 0.9, "y": 0.9, "w": 0.5, "h": 0.5}}
+				]
+			},
 			"bunch",
 		)["images"][0]
 		self.assertEqual(im["opacity"], 100)
@@ -168,7 +172,18 @@ class TestLabelManager(IntegrationTestCase):
 	def test_crop_changes_the_embedded_pixels(self):
 		url = self._logo_file()
 		d = render.normalize_design(
-			{"images": [{"file": url, "x": 2, "y": 2, "w": 20, "h": 10, "crop": {"x": 0.5, "y": 0, "w": 0.5, "h": 1}}]},
+			{
+				"images": [
+					{
+						"file": url,
+						"x": 2,
+						"y": 2,
+						"w": 20,
+						"h": 10,
+						"crop": {"x": 0.5, "y": 0, "w": 0.5, "h": 1},
+					}
+				]
+			},
 			"bunch",
 		)
 		pdf = render.render_pdf(d, {}, [dict(lp_types.TYPES["bunch"]["sample"])], "bunch")
@@ -177,9 +192,7 @@ class TestLabelManager(IntegrationTestCase):
 
 	def test_multiple_images_are_drawn_back_to_front(self):
 		back, front = self._logo_file((10, 10, 10)), self._logo_file((250, 250, 250))
-		d = render.normalize_design(
-			{"images": [{"file": back}, {"file": front}]}, "bunch"
-		)
+		d = render.normalize_design({"images": [{"file": back}, {"file": front}]}, "bunch")
 		pdf = render.render_pdf(d, {}, [dict(lp_types.TYPES["bunch"]["sample"])], "bunch")
 		page = pymupdf.open(stream=pdf, filetype="pdf")[0]
 		self.assertEqual(len(page.get_images(full=True)), 2)
@@ -197,9 +210,7 @@ class TestLabelManager(IntegrationTestCase):
 
 	def test_image_outside_the_label_warns(self):
 		url = self._logo_file()
-		d = render.normalize_design(
-			{"image": {"file": url, "x": 140, "y": 2, "w": 30, "h": 10}}, "bunch"
-		)
+		d = render.normalize_design({"image": {"file": url, "x": 140, "y": 2, "w": 30, "h": 10}}, "bunch")
 		geo = render.solve(d, [dict(lp_types.TYPES["bunch"]["sample"])], "bunch")
 		self.assertTrue(any("outside the label" in w for w in geo["warnings"]))
 

@@ -121,9 +121,7 @@ def sample_ctxs(label_type, spec):
 		if label_type == "trolley":
 			return _with_numbers([ctx_of(i["code"], i["meta"]) for i in lp_codes._trolley_items(spec)][:2000])
 		if label_type == "staging":
-			return _with_numbers(
-				[ctx_of(i["code"], i["meta"]) for i in lp_codes._staging_items(spec)][:2000]
-			)
+			return _with_numbers([ctx_of(i["code"], i["meta"]) for i in lp_codes._staging_items(spec)][:2000])
 	except frappe.ValidationError:
 		frappe.local.message_log = []
 	return _with_numbers([dict(lp_types.TYPES[label_type]["sample"])])
@@ -275,9 +273,7 @@ def _labels_for(b, start, end):
 			"select code, meta, seq from `tabLabel Code` where batch=%s and seq between %s and %s order by seq",
 			(b.name, start, end),
 		)
-		return [
-			_numbered(ctx_of(c, m), seq, start + i) for i, (c, m, seq) in enumerate(rows)
-		]
+		return [_numbered(ctx_of(c, m), seq, start + i) for i, (c, m, seq) in enumerate(rows)]
 	codes = json.loads(b.spec)["codes"][start - 1 : end]
 	by = {
 		r[0].upper(): r

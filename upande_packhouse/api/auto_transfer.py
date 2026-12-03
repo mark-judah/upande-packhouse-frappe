@@ -474,7 +474,10 @@ def getFarmNeeds(date: str | None = None):
 def addTruckForFarm(farm: str, vehicle: str, date: str | None = None, sales_farm: str | None = None):
 	"""Send `vehicle` to `farm` today for `date`'s scheduled buckets: a trip (sales farm → farm → sales
 	farm) on its route for today (made when it has none), then the scheduled orders are planned onto it."""
-	res = truck_routes.add_farm_run(vehicle, farm, frappe.utils.today(), hub=sales_farm or None)
+	# a truck out on the road takes the trip after the one it is on (appended: that one is untouched)
+	res = truck_routes.add_farm_run(
+		vehicle, farm, frappe.utils.today(), hub=sales_farm or None, while_on_road=True
+	)
 	if res.get("status") != "success":
 		return res
 	frappe.db.commit()  # nosemgrep: frappe-manual-commit
@@ -531,7 +534,7 @@ def addTruckForFarms(
 		return out
 	# combine: one trip via every farm, back to the sales farm, instead of a trip per farm
 	if frappe.utils.cint(combine) and len(farms) > 1:
-		res = truck_routes.add_farms_run(vehicle, farms, today, hub=sales_farm or None)
+		res = truck_routes.add_farms_run(vehicle, farms, today, hub=sales_farm or None, while_on_road=True)
 		if res.get("status") != "success":
 			return {
 				"status": "error",
@@ -546,7 +549,8 @@ def addTruckForFarms(
 		out["refused"] = []
 		return out
 	for farm in farms:
-		res = truck_routes.add_farm_run(vehicle, farm, today, hub=sales_farm or None)
+		# a truck out on the road takes the trips after the one it is on (appended: that one is untouched)
+		res = truck_routes.add_farm_run(vehicle, farm, today, hub=sales_farm or None, while_on_road=True)
 		if res.get("status") == "success":
 			added.append({"vehicle": vehicle, "farm": farm, "run": res.get("run"), "route": res.get("route")})
 		else:

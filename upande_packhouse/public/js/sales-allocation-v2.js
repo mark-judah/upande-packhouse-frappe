@@ -85,13 +85,29 @@ frappe.pages["sales-allocation-v2"]._run_deeplink = function (deeplink) {
 			P.set_date_filter("delivery_start", deeplink.delivery_date);
 			P.set_date_filter("delivery_end", deeplink.delivery_date);
 		}
-		P._pending_select_order = deeplink.sales_order;
-		P._deeplink_item = deeplink.item || null; // open on this variety's line, not the first
-		if (P.selected_location === loc_name) {
-			P.load_sales_orders();
-		} else {
-			P.select_location(loc_name); // itself calls load_sales_orders()
-		}
+		// an order Allocation Planning has not confirmed and planned yet is planned first, not allocated
+		frappe.call({
+			method: "upande_packhouse.upande_packhouse.page.sales_allocation_v2.sales_allocation_v2.order_is_planned",
+			args: { sales_order: deeplink.sales_order, location: loc_name },
+			callback: (r) => {
+				const m = r.message || {};
+				if (!m.planned) {
+					const q = new URLSearchParams({ tab: "unconfirmed", q: deeplink.sales_order });
+					const day = deeplink.delivery_date || m.delivery_date;
+					if (day) q.set("date", day);
+					window.location.href =
+						"/packhouse-dashboard-v2/sales-allocation-planning-v2?" + q.toString();
+					return;
+				}
+				P._pending_select_order = deeplink.sales_order;
+				P._deeplink_item = deeplink.item || null; // open on this variety's line, not the first
+				if (P.selected_location === loc_name) {
+					P.load_sales_orders();
+				} else {
+					P.select_location(loc_name); // itself calls load_sales_orders()
+				}
+			},
+		});
 	};
 	if (P.location_config) {
 		proceed();
@@ -535,7 +551,17 @@ frappe.pages["sales-allocation-v2"].add_styles = function () {
         .ax-det summary { cursor: pointer; color: var(--ink-mute); font-weight: 600; font-size: 11px; }
         .ax-det > div { margin: 3px 0 0 4px; }
         .ax-det span { color: var(--bad); font-weight: 600; margin-left: 4px; }
+        .ax-det em { font-style: normal; color: var(--ink-mute); margin-left: 4px; }
+        .ax-o { margin: 2px 0 0 14px; font-size: 11.5px; color: var(--ink-mute); }
+        .ax-o a { color: var(--ink-4); font-weight: 600; }
+        .ax-o span { color: var(--ink-4); }
         .ax-bad { margin-top: 10px; padding: 9px 12px; border-radius: 10px; background: var(--bad-soft); color: var(--bad); font: 600 12px var(--sans); }
+        .ax-gap { margin-top: 14px; padding: 10px 12px; border-radius: 10px; background: var(--warn-soft); font: 400 12px var(--sans); color: var(--ink); }
+        .ax-gap__head { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; }
+        .ax-gap__head span { color: var(--warn); font-weight: 600; }
+        .ax-gap__limits { display: flex; gap: 10px; flex-wrap: wrap; color: var(--ink-mute); margin-bottom: 6px; }
+        .ax-gap__row { padding: 3px 0; border-top: 1px solid var(--hairline); }
+        .ax-gap__row span { float: right; font-weight: 600; font-variant-numeric: tabular-nums; }
 
         /* ─── Farm + mix filters (single row in detail toolbar) ─── */
         .ufd-sa2 .farm-filter-bar, .ufd-sa2 .mix-filter-bar {
@@ -2455,7 +2481,7 @@ frappe.pages["sales-allocation-v2"]._bind_per_item_filters = function () {
 	// Substitute variety buttons
 	$w.find(".substitute-btn").on("click", function () {
 		const so_item = $(this).data("so-item");
-		P._show_substitute_dialog(so_item);
+		P._show_substitute_dialog(so_item, $(this).hasClass("add-variety-btn"));
 	});
 };
 // ─── WHY AREN'T MORE BUCKETS SHOWING ───
@@ -2498,25 +2524,48 @@ frappe.pages["sales-allocation-v2"]._show_bucket_rules = function (so_item) {
 		callback: (r) => {
 			const x = r.message || {};
 			const rows = (x.steps || [])
+				.filter((s) => s.removed || s.n === 17)
 				.map((s) => {
 					const buckets = s.buckets || [];
 					const detail = buckets.length
-						? `<details class="ax-det"><summary>${fmt(
+						? `<details class="ax-det" open><summary>${fmt(
 								buckets.length + (s.more || 0)
 						  )} bucket${
 								buckets.length + (s.more || 0) === 1 ? "" : "s"
 						  }</summary>${buckets
 								.map(
 									(b) =>
-										`<div><b>${esc(b.bucket)}</b> ${esc(b.length)} · ${esc(
-											b.farm || ""
-										)} <span>${fmt(b.stems)}</span></div>`
+										`<div class="ax-b"><div><b>${esc(b.bucket)}</b> ${esc(
+											b.length
+										)} · ${esc(b.farm || "")}${
+											b.note ? ` <em>${esc(b.note)}</em>` : ""
+										}<span>${fmt(b.stems)}</span></div>${(b.orders || [])
+											.map(
+												(o) =>
+													`<div class="ax-o"><a href="/app/sales-order/${encodeURIComponent(
+														o.sales_order
+													)}" target="_blank">${esc(
+														o.sales_order
+													)}</a> ${esc(o.customer || "")}${
+														o.this_line ? " · " + __("this line") : ""
+													}${
+														o.delivery_date
+															? " · " +
+															  esc(
+																	frappe.datetime.str_to_user(
+																		o.delivery_date
+																	)
+															  )
+															: ""
+													}<span>${fmt(o.stems)}</span></div>`
+											)
+											.join("")}</div>`
 								)
 								.join("")}${
 								s.more ? `<div class="ax-more">+ ${fmt(s.more)} more</div>` : ""
 						  }</details>`
 						: "";
-					const cls = (s.removed ? "" : "ax-zero") + (s.n === 17 ? " ax-final" : "");
+					const cls = s.n === 17 ? "ax-final" : "";
 					return `<tr class="${cls}"><td class="ax-n">${s.n}</td><td>${esc(
 						s.rule
 					)}${detail}</td><td class="ax-num ax-rem">${
@@ -2525,12 +2574,38 @@ frappe.pages["sales-allocation-v2"]._show_bucket_rules = function (so_item) {
 				})
 				.join("");
 			const sc = x.scope || {};
+			const gap = x.age_gap || {};
+			const gapHtml = (gap.buckets || []).length
+				? `<div class="ax-gap"><div class="ax-gap__head"><b>${__(
+						"Older than the max allocation age, before the discard age"
+				  )}</b><span>${fmt((gap.buckets || []).length)} ${__("buckets")} · ${fmt(
+						gap.stems
+				  )} ${__("stems")}</span></div><div class="ax-gap__limits">${(gap.farms || [])
+						.map(
+							(f) =>
+								`<span>${esc(f.farm)}: ${__("max {0} d", [fmt(f.max_age)])} · ${__(
+									"discard {0} d",
+									[fmt(gap.discard_age)]
+								)}</span>`
+						)
+						.join("")}</div>${(gap.buckets || [])
+						.map(
+							(b) =>
+								`<div class="ax-gap__row"><b>${esc(b.bucket)}</b> ${esc(
+									b.length
+								)} · ${esc(b.farm || "")} · ${__("{0} d", [
+									fmt(b.age),
+								])} <span>${fmt(b.stems)}</span></div>`
+						)
+						.join("")}</div>`
+				: "";
 			m.body.innerHTML = `<div class="ax">
 				<div class="ax-sum">${fmt(x.start)} stems on a shelf, ${fmt(x.final)} available (${fmt(
 				x.exact
 			)} exact, ${fmt(x.downgrade)} downgrade)</div>
 				<div class="ax-scope">${esc((sc.farms || []).join(", "))}</div>
 				<table class="ax-tbl"><thead><tr><th></th><th>Rule</th><th class="ax-num">Taken off</th><th class="ax-num">Left</th></tr></thead><tbody>${rows}</tbody></table>
+				${gapHtml}
 				${
 					x.matches_page
 						? ""
@@ -2646,7 +2721,9 @@ frappe.pages["sales-allocation-v2"]._variety_cards = function (line, on_pick) {
 	const location = P.selected_location;
 	if (P._sub_dlg) P._sub_dlg.hide();
 	const d = new frappe.ui.Dialog({
-		title: __("Substitute variety: {0}", [line.item_name || line.variety || ""]),
+		title: line.on_top
+			? __("Add variety: {0}", [line.item_name || line.variety || ""])
+			: __("Substitute variety: {0}", [line.item_name || line.variety || ""]),
 		size: "large",
 		fields: [{ fieldtype: "HTML", fieldname: "body" }],
 	});
@@ -2659,7 +2736,7 @@ frappe.pages["sales-allocation-v2"]._variety_cards = function (line, on_pick) {
 	d.show();
 	frappe.call({
 		method: "upande_packhouse.upande_packhouse.page.sales_allocation_v2.day_allocation.get_shortage_substitutes",
-		args: { sales_order_item: line.sales_order_item, location },
+		args: { sales_order_item: line.sales_order_item, location, on_top: line.on_top ? 1 : 0 },
 		always: () => (P._sub_loading = false),
 		callback: (r) => {
 			if (location !== P.selected_location) return d.hide();
@@ -2746,7 +2823,13 @@ frappe.pages["sales-allocation-v2"]._variety_cards = function (line, on_pick) {
 										Math.floor((o.free || 0) / per_box + 1e-9)
 									);
 									const [bg, fg, txt] =
-										fills >= need
+										o.mode === "box_share"
+											? [
+													"var(--good-soft)",
+													"var(--good)",
+													__("Shares the box"),
+											  ]
+											: fills >= need
 											? [
 													"var(--good-soft)",
 													"var(--good)",
@@ -2788,9 +2871,13 @@ frappe.pages["sales-allocation-v2"]._variety_cards = function (line, on_pick) {
 									meta(o.color, o.free, tab === "color" ? o.group : "")
 								)}</div></div>
 								<div class="vc-acts">${badges.join(" ")}
-									<button type="button" class="sa-mini-btn vc-act" data-k="${k}" data-act="replace">${__(
-									"Substitute"
-								)}</button>${
+									${
+										line.on_top
+											? ""
+											: `<button type="button" class="sa-mini-btn vc-act" data-k="${k}" data-act="replace">${__(
+													"Substitute"
+											  )}</button>`
+									}${
 									o.adds > 0 && s.add_stems > 0
 										? `<button type="button" class="sa-mini-btn vc-act" data-k="${k}" data-act="add">${__(
 												"Add · {0}",
@@ -2836,7 +2923,7 @@ frappe.pages["sales-allocation-v2"]._variety_cards = function (line, on_pick) {
 		error: () => d.hide(),
 	});
 };
-frappe.pages["sales-allocation-v2"]._show_substitute_dialog = function (so_item) {
+frappe.pages["sales-allocation-v2"]._show_substitute_dialog = function (so_item, on_top) {
 	const P = frappe.pages["sales-allocation-v2"];
 	const item = (P.order_items || []).find((i) => i.sales_order_item === so_item);
 	if (!item) return;
@@ -2849,16 +2936,31 @@ frappe.pages["sales-allocation-v2"]._show_substitute_dialog = function (so_item)
 		P.select_order(sales_order, { keep: 1, force: 1 });
 	};
 	P._variety_cards(
-		{ sales_order_item: so_item, sales_order, item_name: item.item_name || item.item_code },
+		{
+			sales_order_item: so_item,
+			sales_order,
+			item_name: item.item_name || item.item_code,
+			on_top: on_top ? 1 : 0,
+		},
 		(o, kind, dlg, s) => {
+			// a line already partly held (on a pick list being worked) keeps what it holds: the variety is added
+			// on top for the rest instead of replacing the line
+			const held = parseFloat(s.held) || 0;
+			const top = on_top || (kind !== "add" && held > 0);
+			if (top) kind = "add";
 			P._confirm_in_dialog(
 				dlg,
 				kind === "add"
-					? __("Add {0} to {1} for {2} stems?", [
-							`<b>${esc(o.variety)}</b>`,
-							esc(`${s.variety} ${s.length || ""}`),
-							Math.round(o.adds).toLocaleString(),
-					  ])
+					? top
+						? __("Add {0} to {1} for the stems it does not hold yet?", [
+								`<b>${esc(o.variety)}</b>`,
+								esc(`${s.variety} ${s.length || ""}`),
+						  ])
+						: __("Add {0} to {1} for {2} stems?", [
+								`<b>${esc(o.variety)}</b>`,
+								esc(`${s.variety} ${s.length || ""}`),
+								Math.round(o.adds).toLocaleString(),
+						  ])
 					: __("Substitute {0} with {1}?", [
 							esc(`${s.variety} ${s.length || ""}`),
 							`<b>${esc(o.variety)}</b>`,
@@ -2875,6 +2977,7 @@ frappe.pages["sales-allocation-v2"]._show_substitute_dialog = function (so_item)
 							location: P.selected_location,
 							variety: o.variety,
 							bypass_cut_stage: P.bypass_cut_stage ? 1 : 0,
+							on_top: top ? 1 : 0,
 						},
 						freeze: true,
 						callback: (r) => {
@@ -3432,7 +3535,7 @@ frappe.pages["sales-allocation-v2"]._render_item_block = function (item) {
             </div>
             ${
 				remaining > 0
-					? `<button class="substitute-btn" style="margin-left:auto" data-so-item="${item.sales_order_item}">Substitute</button>`
+					? `<button class="substitute-btn" style="margin-left:auto" data-so-item="${item.sales_order_item}">Substitute</button><button class="substitute-btn add-variety-btn" style="margin-left:6px" data-so-item="${item.sales_order_item}">Add variety</button>`
 					: ""
 			}
         </div>
@@ -7148,6 +7251,8 @@ frappe.pages["sales-allocation-v2"]._sub_result = function (s, o, add) {
 // Substitute: the chosen variety replaces the line's (what the line holds is released).
 frappe.pages["sales-allocation-v2"]._replace_variety = function (d, line, s, o) {
 	const P = frappe.pages["sales-allocation-v2"];
+	// a line already partly held keeps what it holds: the variety goes on top for the rest
+	if ((parseFloat(s.held) || 0) > 0) return P._add_variety(d, line, s, o, true);
 	if (d._sent) return;
 	d._sent = true;
 	d.hide();
@@ -7180,9 +7285,9 @@ frappe.pages["sales-allocation-v2"]._replace_variety = function (d, line, s, o) 
 };
 // Add variety: the line keeps its own variety for what it holds or has free (whole boxes), the chosen
 // variety takes the rest as a new line of the order.
-frappe.pages["sales-allocation-v2"]._add_variety = function (d, line, s, o) {
+frappe.pages["sales-allocation-v2"]._add_variety = function (d, line, s, o, on_top) {
 	const P = frappe.pages["sales-allocation-v2"];
-	if (!(o.adds > 0)) {
+	if (!on_top && !(o.adds > 0)) {
 		frappe.show_alert({
 			message: __("{0} has {1} stems free, less than the {2} it needs.", [
 				o.variety,
@@ -7203,6 +7308,7 @@ frappe.pages["sales-allocation-v2"]._add_variety = function (d, line, s, o) {
 			location: P.selected_location,
 			variety: o.variety,
 			bypass_cut_stage: P.bypass_cut_stage ? 1 : 0,
+			on_top: on_top ? 1 : 0,
 		},
 		freeze: true,
 		callback: (r) => {

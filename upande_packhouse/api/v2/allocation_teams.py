@@ -217,6 +217,19 @@ def _with_plan_greenhouses(fn):
 	return wrapper
 
 
+def _farm_list(farm):
+	"""The sales farms a summary is asked for: one name, a comma-separated list or a JSON list."""
+	if not farm:
+		return []
+	if isinstance(farm, list | tuple):
+		names = farm
+	elif str(farm).strip().startswith("["):
+		names = json.loads(farm)
+	else:
+		names = str(farm).split(",")
+	return list(dict.fromkeys(n.strip() for n in names if n and n.strip()))
+
+
 def team_sales_farms():
 	"""{team: its sales farm} (a team with none: its location's farm), read once per request."""
 	cached = getattr(frappe.local, "_team_sales_farms", None)
@@ -808,8 +821,29 @@ def get_real_stock_shortages(
 ):
 	"""The confirmed varieties against the real stock: per variety and length, the confirmed stems still to come
 	from the harvest (not holding buckets yet), what is free on the sales farm's shelves now, how much of it that
-	stock can fill and how much it is short. Short varieties first."""
-	farm = farm or pg._default_farm()
+	stock can fill and how much it is short. Short varieties first. `farm` can name several sales farms
+	(comma-separated): each farm's plan against its own shelves, added up."""
+	farms = _farm_list(farm)
+	if len(farms) > 1:
+		merged = {}
+		for f in farms:
+			for r in get_real_stock_shortages(delivery_date, f, week)["rows"]:
+				m = merged.setdefault(
+					(r["variety"], r["length"]),
+					{**r, "needed": 0, "on_shelf": 0, "can_fill": 0, "short": 0, "orders": 0},
+				)
+				for k in ("needed", "on_shelf", "can_fill", "short", "orders"):
+					m[k] += r[k]
+		rows = sorted(merged.values(), key=lambda r: (-r["short"], -r["needed"], r["variety"], r["length"]))
+		return {
+			"success": True,
+			"rows": rows,
+			"short": sum(r["short"] for r in rows),
+			"short_varieties": sum(1 for r in rows if r["short"] > 0),
+			"needed": sum(r["needed"] for r in rows),
+			"can_fill": sum(r["can_fill"] for r in rows),
+		}
+	farm = (farms[0] if farms else None) or pg._default_farm()
 	days = pg._week(week)[1] if week else [pg._day(delivery_date)]
 	plan_names = [p for p in (pg._plan_name(d, farm) for d in days) if p]
 	need, orders = defaultdict(float), defaultdict(set)
@@ -901,7 +935,22 @@ def get_confirmation_summary(
 	team: str | None = None,
 ):
 	"""Every confirmed order with its lines: what each counts on, what the system did, and the result. With
-	`week`, every delivery day of it, day by day. With `team`, that team's orders only (`teams` lists them all)."""
+	`week`, every delivery day of it, day by day. With `team`, that team's orders only (`teams` lists them all).
+	`farm` can name several sales farms (comma-separated): each farm's summary, its orders marked with it."""
+	farms = _farm_list(farm)
+	if len(farms) > 1:
+		out = {"success": True, "farm": farms[0], "farms": farms, "orders": [], "totals": {}, "teams": []}
+		for f in farms:
+			r = get_confirmation_summary(delivery_date, f, week, team)
+			for k in ("delivery_date", "week", "days"):
+				if k in r:
+					out[k] = r[k]
+			out["orders"] += [{**o, "farm": f} for o in r["orders"]]
+			out["teams"] = sorted(set(out["teams"]) | set(r.get("teams") or []))
+			for k, v in r["totals"].items():
+				out["totals"][k] = out["totals"].get(k, 0) + v
+		return out
+	farm = farms[0] if farms else None
 	if week:
 		week, days = pg._week(week)
 		out = {
@@ -927,7 +976,16 @@ def get_confirmation_summary(
 	lines = {ln.name: ln for ln in pg._lines(day)}
 	mine = {ln.name for ln in pg._lines_for(day, farm)}
 	boxes = box_keys(list(lines.values()))
-	empty = {"confirmed": 0, "rolling": 0, "production": 0, "changed": 0, "left": 0, "lines_left": 0}
+	empty = {
+		"ordered": 0,
+		"confirmed": 0,
+		"allocated": 0,
+		"rolling": 0,
+		"production": 0,
+		"changed": 0,
+		"left": 0,
+		"lines_left": 0,
+	}
 	if not plan:
 		return {
 			"success": True,
@@ -1060,7 +1118,9 @@ def get_confirmation_summary(
 				"kind": result[1],
 			}
 		)
+		totals["ordered"] += ordered
 		totals["confirmed"] += confirmed
+		totals["allocated"] += flt(ln.allocated_stems)
 		totals["rolling"] += confirmed - production
 		totals["production"] += production
 		totals["changed"] += (
