@@ -379,9 +379,9 @@
     .apx .pg-grid{flex-wrap:nowrap;align-items:stretch;height:var(--pg-h,calc(100vh - 220px));min-height:360px}
     .apx .pg-grid>.apx-aside{position:static;max-height:none;display:flex;flex-direction:column;overflow:hidden}
     .apx .pg-grid>.apx-aside>#pg-list{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;margin-top:8px}
-    .apx .pg-grid>.pg-right{min-height:0}
+    .apx .pg-grid>.pg-right{min-height:0;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin}
     .apx .pg-right>.pg-plantiles{flex:none}
-    .apx .pg-right>.pg-detail{flex:1;overflow-y:auto;overscroll-behavior:contain;min-height:0}
+    .apx .pg-right>.pg-detail{flex:none}
     .apx .pg-pane{height:var(--pg-h,calc(100vh - 220px));min-height:360px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;padding-bottom:16px;box-sizing:border-box}
   }
   .apx-vhead{padding:24px}
@@ -1319,7 +1319,7 @@
     S.pick = { variety: b.dataset.v, length: b.dataset.l };
     PH.$$(".apx-pool").forEach((x) => x.classList.toggle("is-on", x === b));
     if (!poolCache[poolKey()]) PH.set($("pg-detail"), loading("Opening " + b.dataset.v + " " + b.dataset.l + "…"));
-    $("pg-detail").scrollTop = 0;
+    $("pg-detail").scrollTop = 0; $("pg-detail").parentElement.scrollTop = 0;
     openPool();
   });
 
