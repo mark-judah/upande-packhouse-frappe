@@ -759,6 +759,9 @@
     if (board) drawList();
   });
   $("pg-search").addEventListener("input", (e) => { S.q = e.target.value; if (board) drawList(); });
+  // an order sent here from Sales Allocation (not planned yet) opens found
+  const sentOrder = new URLSearchParams(location.search).get("q");
+  if (sentOrder) { $("pg-search").value = sentOrder; S.q = sentOrder; }
 
   /* ── Option lists drawn in the page's style instead of the browser's: every select inside the page. ── */
   (function styledSelects() {

@@ -85,13 +85,29 @@ frappe.pages["sales-allocation-v2"]._run_deeplink = function (deeplink) {
 			P.set_date_filter("delivery_start", deeplink.delivery_date);
 			P.set_date_filter("delivery_end", deeplink.delivery_date);
 		}
-		P._pending_select_order = deeplink.sales_order;
-		P._deeplink_item = deeplink.item || null; // open on this variety's line, not the first
-		if (P.selected_location === loc_name) {
-			P.load_sales_orders();
-		} else {
-			P.select_location(loc_name); // itself calls load_sales_orders()
-		}
+		// an order Allocation Planning has not confirmed and planned yet is planned first, not allocated
+		frappe.call({
+			method: "upande_packhouse.upande_packhouse.page.sales_allocation_v2.sales_allocation_v2.order_is_planned",
+			args: { sales_order: deeplink.sales_order, location: loc_name },
+			callback: (r) => {
+				const m = r.message || {};
+				if (!m.planned) {
+					const q = new URLSearchParams({ tab: "unconfirmed", q: deeplink.sales_order });
+					const day = deeplink.delivery_date || m.delivery_date;
+					if (day) q.set("date", day);
+					window.location.href =
+						"/packhouse-dashboard-v2/sales-allocation-planning-v2?" + q.toString();
+					return;
+				}
+				P._pending_select_order = deeplink.sales_order;
+				P._deeplink_item = deeplink.item || null; // open on this variety's line, not the first
+				if (P.selected_location === loc_name) {
+					P.load_sales_orders();
+				} else {
+					P.select_location(loc_name); // itself calls load_sales_orders()
+				}
+			},
+		});
 	};
 	if (P.location_config) {
 		proceed();

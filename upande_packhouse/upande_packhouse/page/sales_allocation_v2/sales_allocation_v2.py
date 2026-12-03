@@ -519,6 +519,28 @@ def _get_all_confirmed_stems(sales_order):
 # ============================================================
 # PENDING SALES ORDERS
 # ============================================================
+PLANNED_STATUSES = ("Planned", "Reserved", "Partly Fulfilled", "Broken", "Fulfilled")
+
+
+@frappe.whitelist()
+def order_is_planned(sales_order: str, location: str | None = None):
+	"""Whether a Sales Order opened from a link (Sales Order, Order Pick List, Orders & Workflow, Stock Visibility)
+	can be allocated here: Allocation Planning confirmed it for a team, or the location lists unplanned orders.
+	{"planned", "delivery_date"}; an order not planned yet goes to Confirmation & Planning instead."""
+	so = frappe.db.get_value("Sales Order", sales_order, ["delivery_date", "docstatus"], as_dict=True)
+	if not so:
+		return {"planned": False, "delivery_date": None}
+	planned = (location and location in _planning_switches()["unplanned"]) or bool(
+		frappe.db.sql(
+			"""SELECT 1 FROM `tabAllocation Confirmation`
+			   WHERE sales_order = %(so)s AND IFNULL(team, '') != ''
+			     AND (status IN %(live)s OR (status = 'Released' AND release_reason = 'Allocated')) LIMIT 1""",
+			{"so": sales_order, "live": PLANNED_STATUSES},
+		)
+	)
+	return {"planned": bool(planned), "delivery_date": str(so.delivery_date) if so.delivery_date else None}
+
+
 @frappe.whitelist()
 def get_pending_sales_orders(
 	start_date: str | None = None,
@@ -600,7 +622,7 @@ def get_pending_sales_orders(
 		params["planned_confirmations"] = (*allocation_plan.LIVE, "Fulfilled")
 
 	# Only orders Allocation Planning planned (a team confirmed for them), unless the location's sales farm
-	# lists the unplanned ones too. An order opened from its own button (`sales_order`) is always listed.
+	# lists the unplanned ones too -- an order opened from its own button too (order_is_planned sends it to planning).
 	planned_clause = "1 = 1"
 	if location not in planning["unplanned"]:
 		planned_clause = """(EXISTS (
@@ -608,8 +630,6 @@ def get_pending_sales_orders(
                 WHERE _pac.sales_order = so.name AND IFNULL(_pac.team, '') != ''
                   AND (_pac.status IN ('Planned', 'Reserved', 'Partly Fulfilled', 'Broken', 'Fulfilled')
                        OR (_pac.status = 'Released' AND _pac.release_reason = 'Allocated')))"""
-		if sales_order:
-			planned_clause += " OR so.name = %(sales_order)s"
 		planned_clause += ")"
 
 	# Locations stand alone: an order whose farm belongs to a location is allocated there and nowhere
