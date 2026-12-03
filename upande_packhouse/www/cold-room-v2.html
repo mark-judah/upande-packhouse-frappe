@@ -338,14 +338,14 @@
     show();
   }
   /* Stock rows (one per bucket / variety / length) behind a number, filtered by `pick`, with a variety pick */
-  function openStockRows(title, sub, pick, name, everyDate) {
+  function openStockRows(title, sub, pick, name) {
     let variety = "";
     let age = "";
     drill(title, sub, "xl", (d) => {
       PH.skeleton(d.body, "rows", 6);
       ensureBuckets().then((b) => {
         if (!b) return PH.error(d.body, "Could not load buckets");
-        const all = (b.age || []).filter((r) => (everyDate || r.in_range !== false) && pick(r)).sort((x, y) => (y.age_days || 0) - (x.age_days || 0));
+        const all = (b.age || []).filter(pick).sort((x, y) => (y.age_days || 0) - (x.age_days || 0));
         if (!all.length) {
           d.sub(sub + " · 0 stems");
           return PH.empty(d.body, "No stems here", "Nothing on the shelves matches.");
@@ -414,7 +414,7 @@
   const openLength = (v) => openStockRows("Length " + (v || "N/A"), "Stem length " + (v || "N/A") + " on shelf", (r) => String(r.stem_length || "") === (v === "N/A" ? "" : String(v || "")), "length-" + v);
   const openFarm = (v) => openStockRows(v, "Shelves of " + v, (r) => r.farm === v, "farm-" + v);
   function openBand(b) {
-    openStockRows("Stock age " + bandLabel(b), "Stems aged " + bandLabel(b), (r) => { const a = r.age_days || 0; return a >= b.from_days && (b.to_days == null || a < b.to_days); }, "age-" + bandLabel(b), true);
+    openStockRows("Stock age " + bandLabel(b), "Stems aged " + bandLabel(b), (r) => { const a = r.age_days || 0; return a >= b.from_days && (b.to_days == null || a < b.to_days); }, "age-" + bandLabel(b));
   }
 
   /* ── Cold room capacity: total + one row per cold store (all numbers server-built) ── */

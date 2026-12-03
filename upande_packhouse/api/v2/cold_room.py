@@ -111,25 +111,13 @@ def _flow_scope(sc):
 	return fs
 
 
-def _in_range(d, sc):
-	if d is None:
-		return not (sc.from_date or sc.to_date)
-	d = getdate(d)
-	return (not sc.from_date or d >= sc.from_date) and (not sc.to_date or d <= sc.to_date)
-
-
-# ── stock on shelf ─────────────────────────────────────────────────────
-
-
 def _stock(sc):
-	"""(rows in range, rows of the same farm scope outside the range)."""
+	"""Rows on the shelves now in the farm and crop scope: stock is the position today, whatever the date range
+	-- the range is for what happened (received, not shelved). Filtered by harvest date, "Today" showed only
+	stock harvested today."""
 	if sc.farms == []:
-		return [], []
-	rows = _of_crop(stock.bucket_rows(farms=sc.farms), sc)
-	inside, outside = [], []
-	for r in rows:
-		(inside if _in_range(r.age_anchor, sc) else outside).append(r)
-	return inside, outside
+		return []
+	return _of_crop(stock.bucket_rows(farms=sc.farms), sc)
 
 
 def _shelf_names(sc):
@@ -268,16 +256,16 @@ def _clean(d):
 # ── endpoints ──────────────────────────────────────────────────────────
 
 
-def _all_crop_capacity(sc, rows, outside, ns_farm):
+def _all_crop_capacity(sc, rows, ns_farm):
 	"""Shelf capacity in use: every crop's buckets, whatever crop the page shows."""
 	if sc.get("crop", "all") != "all":
 		every = frappe._dict(sc, crop="all")
-		rows, outside = _stock(every)
+		rows = _stock(every)
 		ns_farm = defaultdict(lambda: {"buckets": set()})
 		for r in _not_shelved(_flow_scope(every)):
 			ns_farm[r.farm or "Unknown"]["buckets"].add(r.bucket_id)
 	return capacity_mod.build(
-		rows + outside,
+		rows,
 		sc.farms,
 		incoming={f: len(v["buckets"]) for f, v in ns_farm.items()},
 	)
@@ -290,7 +278,7 @@ def get_cold_room(
 	"""Dashboard + shelf-contents data. Every number honours every filter (shelf capacity is every crop's)."""
 	try:
 		sc = _scope(region, farm, from_date, to_date, crop)
-		rows, outside = _stock(sc)
+		rows = _stock(sc)
 		t = stock.totals(rows)
 		fs = _flow_scope(sc)
 		ns = _not_shelved(fs)
@@ -380,8 +368,6 @@ def get_cold_room(
 			),
 		)
 
-		ot = stock.totals(outside)
-		anchors = [r.age_anchor for r in outside if r.age_anchor]
 		ns_t = _flow_total(ns)
 		return {
 			"success": True,
@@ -398,21 +384,14 @@ def get_cold_room(
 				"not_shelved_buckets": ns_t.buckets,
 			},
 			"flows": {"not_shelved": ns_t},
-			"outside_range": {
-				"stems": ot.stems,
-				"buckets": ot.buckets,
-				"oldest_anchor": str(min(anchors)) if anchors else None,
-				"newest_anchor": str(max(anchors)) if anchors else None,
-			},
 			"by_farm": farms_out,
 			"by_variety": variety,
 			"by_length": length,
-			# stock age is everything on the shelves now, whatever the date range
-			"age_bands": stock.age_bands(rows + outside, edges=AGE_EDGES),
+			"age_bands": stock.age_bands(rows, edges=AGE_EDGES),
 			"shelf_rows": shelf_rows,
 			"capacity": _capacity(sc),
 			# live bucket capacity: all stock in the farm scope, not date-limited, every crop (a shelf holds them all)
-			"bucket_capacity": _all_crop_capacity(sc, rows, outside, ns_farm),
+			"bucket_capacity": _all_crop_capacity(sc, rows, ns_farm),
 			"sensors_available": _sensors_available(),
 			"farm_options": _farm_options(),
 		}
@@ -430,13 +409,11 @@ def get_cold_room_buckets(
 	add up to the dashboard's "Stems on shelf"."""
 	try:
 		sc = _scope(region, farm, from_date, to_date, crop)
-		rows, outside = _stock(sc)
+		rows = _stock(sc)
 		names = _shelf_names(sc)
-		crops = rose_mod.item_crops([r.variety for r in rows + outside])
+		crops = rose_mod.item_crops([r.variety for r in rows])
 		age = []
-		inside = {id(r) for r in rows}
-		# the stock age bars count every bucket on the shelves; the other drilldowns only those in the date range
-		for r in rows + outside:
+		for r in rows:
 			shelves = sorted(names.get((r.bucket_id, r.variety, r.stem_length), {r.shelf}))
 			row = {
 				"bucket_id": r.bucket_id,
@@ -452,7 +429,6 @@ def get_cold_room_buckets(
 				"age_days": r.age_days,
 				"anchor": str(r.age_anchor) if r.age_anchor else None,
 				"state": "held" if r.in_discard_request else ("allocated" if r.allocated else "free"),
-				"in_range": id(r) in inside,
 			}
 			age.append(row)
 		age.sort(key=lambda x: (x["age_days"] if x["age_days"] is not None else 1e9, x["variety"] or ""))
@@ -467,7 +443,7 @@ def get_cold_room_buckets(
 			"summary": {
 				"stems": t.stems,
 				"buckets": t.buckets,
-				"rows": sum(1 for r in age if r["in_range"]),
+				"rows": len(age),
 				"not_shelved": _flow_total(ns),
 			},
 		}

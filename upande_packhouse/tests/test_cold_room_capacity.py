@@ -79,9 +79,9 @@ class TestAgainstStock(IntegrationTestCase):
 		self.assertEqual([s["farm"] for s in a["stores"]], [farm])
 		self.assertEqual(a["total"], b["total"])  # live position: dates do not change it
 
-	def test_stock_age_ignores_dates(self):
-		"""Stock age is everything on the shelves: a date range that holds none of it changes no bar, and the
-		bucket rows behind a bar are every bucket, the other drilldowns only those in the range."""
+	def test_stock_is_today_whatever_the_dates(self):
+		"""Stock on the shelves is the position today: a date range that holds none of its harvest dates (the
+		"Today" pill read only stock harvested today) changes no stock number, chart or drilldown."""
 		farm = frappe.db.sql(
 			"""SELECT sh.farm FROM `tabShelf Item` si JOIN `tabShelf` sh ON sh.name = si.parent
 			WHERE si.parenttype = 'Shelf' AND si.stem_qty > 0 AND IFNULL(sh.farm, '') != '' LIMIT 1"""
@@ -89,13 +89,18 @@ class TestAgainstStock(IntegrationTestCase):
 		if not farm:
 			self.skipTest("no shelf stock on this site")
 		farm = farm[0][0]
-		a = cold_room.get_cold_room(farm=farm)["age_bands"]
-		b = cold_room.get_cold_room(farm=farm, from_date="2000-01-01", to_date="2000-01-02")["age_bands"]
-		self.assertEqual(a, b)
-		self.assertGreater(sum(x["stems"] for x in a), 0)
+		a = cold_room.get_cold_room(farm=farm)
+		b = cold_room.get_cold_room(farm=farm, from_date="2000-01-01", to_date="2000-01-02")
+		self.assertGreater(a["totals"]["stems"], 0)
+		for k in ("age_bands", "by_variety", "by_length", "shelf_rows"):
+			self.assertEqual(a[k], b[k], k)
+		self.assertEqual(a["totals"]["stems"], b["totals"]["stems"])
+		self.assertEqual(a["totals"]["buckets"], b["totals"]["buckets"])
+		self.assertEqual(
+			[(f["farm"], f["stems"]) for f in a["by_farm"]], [(f["farm"], f["stems"]) for f in b["by_farm"]]
+		)
 		rows = cold_room.get_cold_room_buckets(farm=farm, from_date="2000-01-01", to_date="2000-01-02")["age"]
-		self.assertFalse(any(r["in_range"] for r in rows))
-		self.assertAlmostEqual(sum(r["stems"] for r in rows), sum(x["stems"] for x in b), places=3)
+		self.assertAlmostEqual(sum(r["stems"] for r in rows), a["totals"]["stems"], places=3)
 
 	def test_shelf_list_consistent_with_gauge(self):
 		farm = frappe.db.get_value("Shelf", {"farm": ["is", "set"]}, "farm")
@@ -211,8 +216,7 @@ class TestKpisAndPressure(IntegrationTestCase):
 		"""Chart/KPI drilldowns are the bucket rows (get_cold_room_buckets.age): their
 		stems per variety / length / farm / age band equal the bar that was clicked."""
 		b = cold_room.get_cold_room_buckets()
-		every = b["age"]
-		age = [r for r in every if r["in_range"]]
+		age = b["age"]
 		self.assertAlmostEqual(sum(r["stems"] for r in age), self.out["totals"]["stems"], places=3)
 		for v in self.out["by_variety"]:
 			self.assertAlmostEqual(
@@ -230,7 +234,7 @@ class TestKpisAndPressure(IntegrationTestCase):
 			)
 		for band in self.out["age_bands"]:
 			got = sum(
-				r["stems"] for r in every
+				r["stems"] for r in age
 				if (r["age_days"] or 0) >= band["from_days"] and (band["to_days"] is None or (r["age_days"] or 0) < band["to_days"])
 			)  # fmt: skip
 			self.assertAlmostEqual(got, band["stems"], places=3)
