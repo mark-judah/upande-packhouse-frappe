@@ -2225,6 +2225,34 @@ def _funnel_step(n, before, removed, rows):
 	}
 
 
+
+def _age_gap(everything, held_buckets, max_age_of, discard_age):
+	"""Buckets the farms do not use although they are not due for discard yet: older than the farm's max
+	allocation age, younger than the discard age."""
+	rows = sorted(
+		(
+			{
+				"bucket": r.bucket_id,
+				"length": r.stem_length,
+				"farm": r.farm,
+				"stems": flt(r.qty),
+				"age": cint(r.age),
+				"max_age": max_age_of[r.farm],
+			}
+			for r in everything
+			if r.farm in max_age_of
+			and r.bucket_id not in held_buckets
+			and max_age_of[r.farm] < cint(r.age) < flt(discard_age)
+		),
+		key=lambda g: (-g["age"], g["farm"] or "", g["bucket"]),
+	)
+	return {
+		"discard_age": discard_age,
+		"farms": [{"farm": f, "max_age": a} for f, a in max_age_of.items() if a < flt(discard_age)],
+		"buckets": rows,
+		"stems": sum(g["stems"] for g in rows),
+	}
+
 @frappe.whitelist()
 def explain_available(
 	sales_order: str,
@@ -2359,6 +2387,11 @@ def explain_available(
 				)
 				if v["final"] < conversion:
 					remnant += v["final"]
+	farm_config = _get_production_config()["farm_config"]
+	max_age_of = {
+		f: flt(farm_config.get(f, {}).get("max_allocation_age", discard_age)) for f in sorted(location_farms)
+	}
+	age_gap = _age_gap(everything, held_buckets, max_age_of, discard_age)
 	steps = []
 	cur = sum(flt(r.qty) for r in everything)
 	start = cur
@@ -2396,6 +2429,7 @@ def explain_available(
 			"cut_stage": item.get("spec_cut_stage"),
 			"to_allocate": flt(item.get("pending_stock_qty")),
 		},
+		"age_gap": age_gap,
 		"scope": {
 			"location": location,
 			"farms": sorted(active),

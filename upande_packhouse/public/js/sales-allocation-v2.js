@@ -552,6 +552,12 @@ frappe.pages["sales-allocation-v2"].add_styles = function () {
         .ax-det > div { margin: 3px 0 0 4px; }
         .ax-det span { color: var(--bad); font-weight: 600; margin-left: 4px; }
         .ax-bad { margin-top: 10px; padding: 9px 12px; border-radius: 10px; background: var(--bad-soft); color: var(--bad); font: 600 12px var(--sans); }
+        .ax-gap { margin-top: 14px; padding: 10px 12px; border-radius: 10px; background: var(--warn-soft); font: 400 12px var(--sans); color: var(--ink); }
+        .ax-gap__head { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin-bottom: 4px; }
+        .ax-gap__head span { color: var(--warn); font-weight: 600; }
+        .ax-gap__limits { display: flex; gap: 10px; flex-wrap: wrap; color: var(--ink-mute); margin-bottom: 6px; }
+        .ax-gap__row { padding: 3px 0; border-top: 1px solid var(--hairline); }
+        .ax-gap__row span { float: right; font-weight: 600; font-variant-numeric: tabular-nums; }
 
         /* ─── Farm + mix filters (single row in detail toolbar) ─── */
         .ufd-sa2 .farm-filter-bar, .ufd-sa2 .mix-filter-bar {
@@ -2541,12 +2547,36 @@ frappe.pages["sales-allocation-v2"]._show_bucket_rules = function (so_item) {
 				})
 				.join("");
 			const sc = x.scope || {};
+			const gap = x.age_gap || {};
+			const gapHtml = (gap.buckets || []).length
+				? `<div class="ax-gap"><div class="ax-gap__head"><b>${__(
+						"Older than the max allocation age, before the discard age"
+				  )}</b><span>${fmt((gap.buckets || []).length)} ${__("buckets")} · ${fmt(
+						gap.stems
+				  )} ${__("stems")}</span></div><div class="ax-gap__limits">${(gap.farms || [])
+						.map(
+							(f) =>
+								`<span>${esc(f.farm)}: ${__("max {0} d", [fmt(f.max_age)])} · ${__(
+									"discard {0} d",
+									[fmt(gap.discard_age)]
+								)}</span>`
+						)
+						.join("")}</div>${(gap.buckets || [])
+						.map(
+							(b) =>
+								`<div class="ax-gap__row"><b>${esc(b.bucket)}</b> ${esc(b.length)} · ${esc(
+									b.farm || ""
+								)} · ${__("{0} d", [fmt(b.age)])} <span>${fmt(b.stems)}</span></div>`
+						)
+						.join("")}</div>`
+				: "";
 			m.body.innerHTML = `<div class="ax">
 				<div class="ax-sum">${fmt(x.start)} stems on a shelf, ${fmt(x.final)} available (${fmt(
 				x.exact
 			)} exact, ${fmt(x.downgrade)} downgrade)</div>
 				<div class="ax-scope">${esc((sc.farms || []).join(", "))}</div>
 				<table class="ax-tbl"><thead><tr><th></th><th>Rule</th><th class="ax-num">Taken off</th><th class="ax-num">Left</th></tr></thead><tbody>${rows}</tbody></table>
+				${gapHtml}
 				${
 					x.matches_page
 						? ""
