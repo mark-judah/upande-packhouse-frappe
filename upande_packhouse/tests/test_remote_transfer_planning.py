@@ -544,6 +544,13 @@ class UnitTestMinimumTruckLoad(UnitTestCase):
 
 	CAP = 144  # 12 trolleys x 12 buckets
 
+	def setUp(self):
+		super().setUp()
+		# the site's own Minimum Buckets per Trip never decides a test: unset unless a test sets it
+		p = patch.object(tc, "_min_buckets_per_trip", return_value=0)
+		p.start()
+		self.addCleanup(p.stop)
+
 	def _trip(self, loaded, stops=("Torongo",), status="Scheduled", departed=""):
 		doc = frappe.new_doc("Bucket Request Trip")
 		doc.name, doc.vehicle, doc.status = "BRT-MIN", "KDG 076V", status
@@ -622,7 +629,7 @@ class UnitTestMinimumTruckLoad(UnitTestCase):
 		return [c.args[1] for c in doc.add_comment.call_args_list]
 
 	def _min_setting(self, n):
-		return patch.object(tc.frappe, "get_cached_doc", return_value=frappe._dict(min_buckets_per_trip=n))
+		return patch.object(tc, "_min_buckets_per_trip", return_value=n)
 
 	def test_threshold_numbers(self):
 		with patch.object(tc, "_vehicle_capacity", return_value=self.CAP), self._min_setting(0):

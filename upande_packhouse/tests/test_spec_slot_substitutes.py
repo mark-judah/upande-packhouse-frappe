@@ -130,7 +130,8 @@ class TestSpecRowColourShown(UnitTestCase):
 		from upande_packhouse.upande_packhouse.page.sales_allocation_v2 import day_allocation as da
 
 		rows = [frappe._dict(variety="Wendy Kristy", is_primary=0, idx=5, colour="Cerise")]
-		with patch.object(da.frappe, "get_all", return_value=rows), patch.object(
-			da.frappe, "get_cached_value", return_value="Pink Bi"
+		with (
+			patch.object(da.frappe, "get_all", return_value=rows),
+			patch.object(da.frappe, "get_cached_value", return_value="Pink Bi"),
 		):
 			self.assertEqual(da._spec_varieties_read("S")[0]["color"], "Cerise")

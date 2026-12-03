@@ -297,9 +297,11 @@ class TestStraightLineSharesItsBox(UnitTestCase):
 			custom_line=None,
 			item_name="Bellalinda Cerise",
 		)
-		with patch.object(da.frappe.db, "get_value", return_value=row), patch.object(
-			da.frappe.db, "sql_list", return_value=["1", "3", "x"]
-		), patch.object(da.frappe.db, "set_value") as setv:
+		with (
+			patch.object(da.frappe.db, "get_value", return_value=row),
+			patch.object(da.frappe.db, "sql_list", return_value=["1", "3", "x"]),
+			patch.object(da.frappe.db, "set_value") as setv,
+		):
 			da._make_shared_box("SOI-1")
 		vals = setv.call_args[0][2]
 		self.assertEqual(vals["custom_mixed_box"], 1)

@@ -2727,7 +2727,11 @@ frappe.pages["sales-allocation-v2"]._variety_cards = function (line, on_pick) {
 									);
 									const [bg, fg, txt] =
 										o.mode === "box_share"
-											? ["var(--good-soft)", "var(--good)", __("Shares the box")]
+											? [
+													"var(--good-soft)",
+													"var(--good)",
+													__("Shares the box"),
+											  ]
 											: fills >= need
 											? [
 													"var(--good-soft)",

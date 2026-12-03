@@ -2225,7 +2225,6 @@ def _funnel_step(n, before, removed, rows):
 	}
 
 
-
 def _add_holding_orders(rows, sales_order_item, variety):
 	"""The orders whose live allocations hold each bucket, on the 'Allocated to orders' rows."""
 	if not rows:
@@ -2285,6 +2284,7 @@ def _age_gap(everything, held_buckets, max_age_of, discard_age):
 		"buckets": rows,
 		"stems": sum(g["stems"] for g in rows),
 	}
+
 
 @frappe.whitelist()
 def explain_available(

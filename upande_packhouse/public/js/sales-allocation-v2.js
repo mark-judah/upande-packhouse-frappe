@@ -2544,12 +2544,18 @@ frappe.pages["sales-allocation-v2"]._show_bucket_rules = function (so_item) {
 												(o) =>
 													`<div class="ax-o"><a href="/app/sales-order/${encodeURIComponent(
 														o.sales_order
-													)}" target="_blank">${esc(o.sales_order)}</a> ${esc(
-														o.customer || ""
-													)}${o.this_line ? " · " + __("this line") : ""}${
+													)}" target="_blank">${esc(
+														o.sales_order
+													)}</a> ${esc(o.customer || "")}${
+														o.this_line ? " · " + __("this line") : ""
+													}${
 														o.delivery_date
 															? " · " +
-															  esc(frappe.datetime.str_to_user(o.delivery_date))
+															  esc(
+																	frappe.datetime.str_to_user(
+																		o.delivery_date
+																	)
+															  )
 															: ""
 													}<span>${fmt(o.stems)}</span></div>`
 											)
@@ -2585,9 +2591,11 @@ frappe.pages["sales-allocation-v2"]._show_bucket_rules = function (so_item) {
 						.join("")}</div>${(gap.buckets || [])
 						.map(
 							(b) =>
-								`<div class="ax-gap__row"><b>${esc(b.bucket)}</b> ${esc(b.length)} · ${esc(
-									b.farm || ""
-								)} · ${__("{0} d", [fmt(b.age)])} <span>${fmt(b.stems)}</span></div>`
+								`<div class="ax-gap__row"><b>${esc(b.bucket)}</b> ${esc(
+									b.length
+								)} · ${esc(b.farm || "")} · ${__("{0} d", [
+									fmt(b.age),
+								])} <span>${fmt(b.stems)}</span></div>`
 						)
 						.join("")}</div>`
 				: "";
@@ -2816,7 +2824,11 @@ frappe.pages["sales-allocation-v2"]._variety_cards = function (line, on_pick) {
 									);
 									const [bg, fg, txt] =
 										o.mode === "box_share"
-											? ["var(--good-soft)", "var(--good)", __("Shares the box")]
+											? [
+													"var(--good-soft)",
+													"var(--good)",
+													__("Shares the box"),
+											  ]
 											: fills >= need
 											? [
 													"var(--good-soft)",

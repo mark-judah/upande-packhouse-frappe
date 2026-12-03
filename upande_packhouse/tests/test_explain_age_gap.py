@@ -40,8 +40,24 @@ class TestHoldingOrders(TestCase):
 		from upande_packhouse.upande_packhouse.page.sales_allocation_v2 import sales_allocation_v2 as sa
 
 		held = [
-			frappe._dict(bucket_id="B1", length="62cm", sales_order="SO-1", this_line=0, customer="C", delivery_date=None, stems=100),
-			frappe._dict(bucket_id="B1", length="72cm", sales_order="SO-2", this_line=1, customer="C", delivery_date=None, stems=50),
+			frappe._dict(
+				bucket_id="B1",
+				length="62cm",
+				sales_order="SO-1",
+				this_line=0,
+				customer="C",
+				delivery_date=None,
+				stems=100,
+			),
+			frappe._dict(
+				bucket_id="B1",
+				length="72cm",
+				sales_order="SO-2",
+				this_line=1,
+				customer="C",
+				delivery_date=None,
+				stems=50,
+			),
 		]
 		rows = [{"bucket": "B1", "length": "62cm", "stems": 100}]
 		with patch.object(sa.frappe.db, "sql", return_value=held):

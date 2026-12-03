@@ -221,7 +221,7 @@ def _farm_list(farm):
 	"""The sales farms a summary is asked for: one name, a comma-separated list or a JSON list."""
 	if not farm:
 		return []
-	if isinstance(farm, (list, tuple)):
+	if isinstance(farm, list | tuple):
 		names = farm
 	elif str(farm).strip().startswith("["):
 		names = json.loads(farm)
@@ -828,7 +828,10 @@ def get_real_stock_shortages(
 		merged = {}
 		for f in farms:
 			for r in get_real_stock_shortages(delivery_date, f, week)["rows"]:
-				m = merged.setdefault((r["variety"], r["length"]), {**r, "needed": 0, "on_shelf": 0, "can_fill": 0, "short": 0, "orders": 0})
+				m = merged.setdefault(
+					(r["variety"], r["length"]),
+					{**r, "needed": 0, "on_shelf": 0, "can_fill": 0, "short": 0, "orders": 0},
+				)
 				for k in ("needed", "on_shelf", "can_fill", "short", "orders"):
 					m[k] += r[k]
 		rows = sorted(merged.values(), key=lambda r: (-r["short"], -r["needed"], r["variety"], r["length"]))
