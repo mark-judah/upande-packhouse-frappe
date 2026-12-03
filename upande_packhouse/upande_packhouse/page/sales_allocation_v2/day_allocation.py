@@ -424,20 +424,8 @@ def _planned_longer(item, b):
 	return bool(item.get("plan_lengths")) and (b.get("stem_length") or "") in item["plan_lengths"]
 
 
-def _completes_box(item, b):
-	"""Allocate's downgrade pass may cut a longer bucket still inside its amber time for a mixed box or bunch:
-	only complete boxes are held (_box_adds), so it is taken only where it completes one."""
-	return (
-		bool(frappe.flags.sa2_box_downgrade)
-		and b.get("downgrade_approval") != "amber_expired"
-		and _is_mixed_line(item)
-	)
-
-
 def _downgrade_ok(item, b):
-	return (
-		b.get("downgrade_approval") == "amber_expired" or _planned_longer(item, b) or _completes_box(item, b)
-	)
+	return b.get("downgrade_approval") == "amber_expired" or _planned_longer(item, b)
 
 
 def _downgrade_reason(item, b):
@@ -445,8 +433,6 @@ def _downgrade_reason(item, b):
 		return ""
 	if _planned_longer(item, b):
 		return _("Planned at {0}").format(b.get("stem_length"))
-	if _completes_box(item, b):
-		return _("Completes the box")
 	return _("Amber time expired")
 
 
@@ -467,8 +453,7 @@ def _moves(item, b):
 def _fifo_pick(item, left, taken, whole_bunches=True):
 	"""Oldest compatible buckets first (the order the page lists them in), each emptied before the next is
 	touched; only the line's total is rounded down to whole bunches, off the youngest bucket. A longer bucket
-	is used only when its amber time is up, or where it completes a mixed box (_completes_box); one that still
-	needs a downgrade reason is left for a person."""
+	is used only when its amber time is up; one that still needs a downgrade reason is left for a person."""
 	picks = []
 	for b in item.get("batches") or []:
 		if left <= 0:
@@ -2841,14 +2826,9 @@ def _plan_day(
 		short = _downgrade_order(orders, lines, picked, skip)
 		if not short:
 			return out, errors, lines, taken
-		# a mixed box takes a longer bucket still inside its amber time where it completes the box
-		was_box, frappe.flags.sa2_box_downgrade = frappe.flags.sa2_box_downgrade, True
-		try:
-			more, more_errors, _lines, taken = _plan_orders(
-				location, farms, None, skip, short, bypass, after, taken, bypass_orders, rules
-			)
-		finally:
-			frappe.flags.sa2_box_downgrade = was_box
+		more, more_errors, _lines, taken = _plan_orders(
+			location, farms, None, skip, short, bypass, after, taken, bypass_orders, rules
+		)
 		errors.update(more_errors)
 		return _merge_plans(orders, out, more), errors, lines, taken
 	finally:
