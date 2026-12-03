@@ -4260,7 +4260,7 @@ def get_shortage_substitutes(sales_order_item: str, location: str, on_top: int |
 	)
 	varieties = [r.variety for r in approved]
 	# the specification's varieties of the ordered variety's colour only; with none of that colour, the spec's
-	# varieties of a colour no other line of the order carries (the slot the ordered variety stands in for)
+	# varieties of a colour no other line of the order on that spec carries (the slot the ordered variety stands in for)
 	if source == "spec" and color and varieties:
 		info = _item_info(items=varieties)
 		if info is not None:
@@ -4278,7 +4278,11 @@ def get_shortage_substitutes(sales_order_item: str, location: str, on_top: int |
 		else:
 			others = frappe.get_all(
 				"Sales Order Item",
-				filters={"parent": ln.parent, "name": ("!=", sales_order_item)},
+				filters={
+					"parent": ln.parent,
+					"name": ("!=", sales_order_item),
+					"custom_line": ln.custom_line,
+				},
 				pluck="item_code",
 			)
 			taken = {frappe.get_cached_value("Item", v, "custom_color") or "" for v in others} | {
