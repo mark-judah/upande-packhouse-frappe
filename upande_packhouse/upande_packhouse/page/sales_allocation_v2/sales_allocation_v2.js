@@ -3292,6 +3292,12 @@ frappe.pages["sales-allocation-v2"]._render_item_block = function (item) {
 	const grand_allocated = total_allocated + allocated_session;
 	const required = item.pending_stock_qty || 0;
 	const remaining = required - grand_allocated;
+	// what the bucket rows offer now: stems this session put on another line of the variety are off every line's
+	// buckets (_take_from_bucket), and the total read with the order did not follow them
+	const available = (item.batches || []).reduce(
+		(t, b) => t + Math.max(0, +b.available_qty || 0),
+		0
+	);
 	// a bucket with less than a bunch free is not listed; FIFO still takes it and the why panel shows it.
 	// Listed oldest first; a tie keeps the server's order (exact before downgrade, own shelves before remote).
 	// Allocate still takes exact length first.
@@ -3421,8 +3427,8 @@ frappe.pages["sales-allocation-v2"]._render_item_block = function (item) {
 				remaining > 0 ? "var(--warn)" : "var(--good)"
 			};">${remaining.toLocaleString()}</div></div>
             <div class="stat"><div class="st-l">Available</div><div class="st-v" style="color:${
-				(item.total_available_qty || 0) >= remaining ? "var(--good)" : "var(--bad)"
-			};">${(item.total_available_qty || 0).toLocaleString()}</div></div>
+				available >= remaining ? "var(--good)" : "var(--bad)"
+			};">${available.toLocaleString()}</div></div>
         </div>
         ${confirmedBanner}${incomingBanner}`;
 	// ── Cut stage filter + bucket table
