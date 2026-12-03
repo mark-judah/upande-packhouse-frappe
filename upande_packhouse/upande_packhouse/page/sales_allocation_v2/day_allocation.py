@@ -4209,12 +4209,14 @@ def _spec_varieties_read(spec):
 
 
 @frappe.whitelist()
-def get_shortage_substitutes(sales_order_item: str, location: str):
+def get_shortage_substitutes(sales_order_item: str, location: str, on_top: int | str | None = None):
 	"""Varieties a short line could be changed to, with the stems free for it on this location's shelves at
 	its length (exact) or longer (a downgrade), always of the ordered variety's colour. A line with a
 	specification: only the varieties it approves, its primary first. A line without one: varieties of the
 	same colour in the same crop. Free stock counts
-	whether it is moving or not; non-moving stock (past the amber time) is shown apart and goes first."""
+	whether it is moving or not; non-moving stock (past the amber time) is shown apart and goes first.
+	`on_top`: another variety is added on top of the line's own -- it takes all the line does not hold yet,
+	whatever the line's own variety still has free."""
 	from upande_packhouse.api.v2 import allocation_playground as pg
 
 	memo = _sub_memo()
@@ -4377,10 +4379,11 @@ def get_shortage_substitutes(sales_order_item: str, location: str):
 	own_free = sum(
 		_free_now(r, own_owned, waiting) for r in own_rows if (sa._parse_cm(r.stem_length) or 0) >= want
 	)
-	add_stems = _add_stems(sales_order_item, ln, allocated, own_free)
+	keeps_free = 0 if cint(on_top) else own_free
+	add_stems = _add_stems(sales_order_item, ln, allocated, keeps_free)
 	add_mode, step = "boxes", box
 	held = allocated + _pending_stems(sales_order_item)
-	gap = flt(ln.stock_qty) - held - own_free
+	gap = flt(ln.stock_qty) - held - keeps_free
 	# a line of a mix can also take another variety in the same boxes, beside it, for as many stems as that
 	# variety has (whole bunches in every box). A line already part on a pick list keeps what is placed: the
 	# other variety takes only what is still short. Each variety takes the way that uses more of its stems:
@@ -4420,6 +4423,7 @@ def get_shortage_substitutes(sales_order_item: str, location: str):
 		"allocated": allocated,
 		"held": held,
 		"own_free": own_free,
+		"keeps_free": keeps_free,
 		"per_box": flt(ln.stock_qty) / (cint(ln.custom_number_of_boxes) or 1),
 		"per_bunch": flt(ln.conversion_factor) or 1,
 		"add_mode": add_mode,
@@ -4581,12 +4585,16 @@ def _add_stems(sales_order_item, ln, allocated, own_free):
 @frappe.whitelist(methods=["POST"])
 @guard(roles=ALLOCATORS)
 def add_variety(
-	sales_order_item: str, location: str, variety: str, bypass_cut_stage: int | str | None = None
+	sales_order_item: str,
+	location: str,
+	variety: str,
+	bypass_cut_stage: int | str | None = None,
+	on_top: int | str | None = None,
 ):
 	"""Fill what a short line cannot fill itself with another variety. A straight line: the variety takes the
 	line's remaining boxes as a line of its own. A line in a mix: the variety takes what the line's own variety
 	cannot fill, beside it in the same boxes and bunches, stem for stem; the mix is never split."""
-	sub = get_shortage_substitutes(sales_order_item, location)
+	sub = get_shortage_substitutes(sales_order_item, location, on_top=on_top)
 	opt = next((o for o in sub["options"] + sub.get("color_options", []) if o["variety"] == variety), None)
 	if not opt:
 		frappe.throw(_("{0} is not a substitute for {1} here.").format(variety, sub["variety"]))
@@ -4612,7 +4620,7 @@ def _add_remainder(sales_order_item, location, variety, sub, opt, bypass=0):
 	for stem (A + B = the line's stems), and both are held at once. What neither has stays short on the line."""
 	stems = flt(sub["needed"])
 	so = frappe.db.get_value("Sales Order Item", sales_order_item, "parent")
-	keep = min(stems, flt(sub["held"]) + flt(sub["own_free"]))
+	keep = min(stems, flt(sub["held"]) + flt(sub.get("keeps_free", sub["own_free"])))
 	gap = stems - keep
 	if gap <= 1e-9:
 		frappe.throw(_("{0} can fill this line itself.").format(sub["variety"]))

@@ -82,3 +82,32 @@ class UnitTestSpecSlotSubstitutes(UnitTestCase):
 	def test_a_same_colour_spec_variety_is_offered_alone(self):
 		spec = ["Madam Red", "Madam Cerise", "Alicia", "Wendy Kristy"]
 		self.assertEqual(_offered(spec), ["Madam Cerise", "Alicia"])
+
+
+class UnitTestAddOnTop(UnitTestCase):
+	"""Add variety on top: the added variety takes all the line does not hold yet, whatever its own variety
+	still has free (Copacabana holds 700 of 1,400 with 1,250 free; Onfire's 380 go in beside it)."""
+
+	def _add(self, keeps_free):
+		sub = {
+			"needed": 1400,
+			"held": 700,
+			"own_free": 1250,
+			"keeps_free": keeps_free,
+			"variety": "Copacabana",
+		}
+		with (
+			patch.object(da.frappe.db, "get_value", return_value="SO-T"),
+			patch.object(da, "_share_split", return_value={"parts": [{"sales_order_item": "new"}]}) as share,
+			patch.object(da, "_hold_lines", return_value=1),
+			patch.object(da, "_split_commit"),
+		):
+			da._add_remainder("soi-1", "K", "Onfire", sub, {"free": 380})
+		return share.call_args.args[2]
+
+	def test_on_top_the_variety_takes_its_free_stems(self):
+		self.assertEqual(self._add(0), 380)
+
+	def test_without_on_top_a_line_that_fills_itself_is_refused(self):
+		with self.assertRaises(frappe.ValidationError):
+			self._add(1250)
