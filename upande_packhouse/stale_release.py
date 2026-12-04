@@ -237,8 +237,9 @@ def _record(bucket_id, variety, length, stems, shelves, opls, why, sales_order, 
 
 # ------------------------------------------------------------------ Stock Visibility release (nothing deleted)
 
-#: a released pick row or shelf row keeps everything it had; its parent gets this suffix, so it is no longer on its
-#: pick list or shelf for any screen, and taking the suffix off puts it back
+#: a released pick row or shelf row keeps everything it had; its parent and its bucket id get this suffix, so it is
+#: no longer on its pick list or shelf, nor found by any lookup of the bucket (shelving, stock take, transfers), and
+#: taking the suffix off both puts it back
 DETACHED = "~released"
 
 
@@ -311,7 +312,9 @@ def _detach_pick_rows(soi, bucket_id):
 	)
 	for r in rows:
 		frappe.db.sql(
-			"UPDATE `tabPick List Item` SET parent = %s WHERE name = %s", (r.parent + DETACHED, r.name)
+			"""UPDATE `tabPick List Item` SET parent = %s,
+			   bucket = IF(bucket LIKE %s, bucket, CONCAT(bucket, %s)) WHERE name = %s""",
+			(r.parent + DETACHED, "%" + DETACHED, DETACHED, r.name),
 		)
 	for opl in {r.parent for r in rows}:
 		_reindex_opl_rows(opl)
@@ -325,7 +328,11 @@ def _detach_shelf_item(shelf_item, shelf):
 		frappe.db.set_value(
 			"Shelving Log", log, {"reason": STEP, "removed_on": now_datetime()}, update_modified=False
 		)
-	frappe.db.sql("UPDATE `tabShelf Item` SET parent = %s WHERE name = %s", (shelf + DETACHED, shelf_item))
+	frappe.db.sql(
+		"""UPDATE `tabShelf Item` SET parent = %s,
+		   bucket_id = IF(bucket_id LIKE %s, bucket_id, CONCAT(bucket_id, %s)) WHERE name = %s""",
+		(shelf + DETACHED, "%" + DETACHED, DETACHED, shelf_item),
+	)
 	frappe.db.set_value("Shelf", shelf, "modified", now_datetime(), update_modified=False)
 
 
