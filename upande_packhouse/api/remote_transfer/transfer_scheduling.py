@@ -3581,6 +3581,14 @@ def record_missed_loads():
 			JOIN `tabBucket Request Trip` t ON t.name = tb.parent
 			WHERE tb.parenttype = 'Bucket Request Trip' AND UPPER(tb.bucket) = UPPER(pli.bucket)
 			  AND t.status != 'Received' AND IFNULL(tb.off_truck, 0) = 0
+		  )
+		  -- a load some trip already carried for this order, ended since (the midnight close of a trip
+		  -- whose buckets were never shelved), is no missed load: it made a phantom trip at the farm
+		  -- for the new day, holding the farm (BRT-2026-12-04-1834465)
+		  AND NOT EXISTS (
+			SELECT 1 FROM `tabBucket Request Trip Bucket` tb
+			WHERE tb.parenttype = 'Bucket Request Trip' AND UPPER(tb.bucket) = UPPER(pli.bucket)
+			  AND tb.order_pick_list = pli.parent
 		  )""",
 		{"today": frappe.utils.today(), "since": frappe.utils.add_days(frappe.utils.today(), -1)},
 	)
