@@ -4,6 +4,13 @@
 {% include "upande_packhouse/templates/includes/packhouse_v2/shell_start.html" %}
 
 <style>
+  .cr-lens{display:flex;flex-wrap:wrap;gap:var(--sp-2)}
+  .cr-len{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--hairline);background:var(--surface,#fff);border-radius:999px;padding:3px 10px;font:500 12px var(--sans);color:var(--ink);cursor:pointer}
+  .cr-len b{font-weight:600;color:var(--ink-mute)}
+  .cr-len:hover{background:var(--tint);border-color:var(--ink-mute)}
+  .cr-back{margin-right:var(--sp-2)}
+  .ph-modal__head:has(.cr-back){justify-content:flex-start}
+  .ph-modal__head:has(.cr-back) [data-close]{margin-left:auto}
   /* Cold room capacity: one calm row per cold store. Layout only; colours are tokens. */
   .cr-cols,.cr-row{display:grid;grid-template-columns:minmax(150px,.9fr) minmax(0,2fr) minmax(0,1.4fr);column-gap:var(--sp-6);row-gap:var(--sp-2);align-items:center}
   .cr-cols{padding:0 var(--sp-4) var(--sp-2);font:500 11px var(--sans);text-transform:uppercase;letter-spacing:1.4px;color:var(--ink-mute)}
@@ -337,84 +344,86 @@
     host.querySelector("[data-floor-days]").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; pick = b.dataset.day; show(); });
     show();
   }
-  /* Stock rows (one per bucket / variety / length) behind a number, filtered by `pick`, then drilled variety -> length
-     -> age -> buckets; a level with one choice is passed straight through, a bucket opens where it is */
+  /* Stock rows (one per bucket / variety / length) behind a number, filtered by `pick`: one row per variety with its
+     stem lengths on the row; a variety or a length opens its buckets in a drawer over this one, a bucket opens over that */
   const DAY_LAST = 7;
   const dayKey = (a) => Math.min(DAY_LAST, Math.max(0, Math.round(a || 0)));
   const dayLabel = (k) => "Day " + k + (k >= DAY_LAST ? "+" : "");
   const byNum = (x, y) => (parseFloat(x) || 0) - (parseFloat(y) || 0);
-  const LEVELS = [
-    { label: "Variety", of: (r) => r.variety || "", text: (v) => v || "No variety", sort: (x, y) => y.stems - x.stems || String(x.value).localeCompare(String(y.value)) },
-    { label: "Length", of: (r) => String(r.stem_length || ""), text: (v) => v || "N/A", sort: (x, y) => byNum(x.value, y.value) },
-    { label: "Age", of: (r) => dayKey(r.age_days), text: dayLabel, sort: (x, y) => x.value - y.value },
+  const lenText = (v) => v || "N/A";
+  const avgAge = (rows) => { const s = rows.reduce((t, r) => t + (r.stems || 0), 0); return s ? rows.reduce((t, r) => t + (r.age_days || 0) * (r.stems || 0), 0) / s : null; };
+  const VARIETY_COLS = [
+    { key: "label", label: "Variety", cls: "is-strong" },
+    { key: "lengths", label: "Stem length", cls: "is-wrap", sortable: false, csv: (v) => v.map((l) => lenText(l.value) + " " + l.stems).join(", "),
+      html: (v, r) => PH.html`<span class="cr-lens">${v.map((l) => PH.html`<button type="button" class="cr-len" data-variety="${r.value}" data-length="${l.value}">${lenText(l.value)}<b>${PH.fmt.num(l.stems)}</b></button>`)}</span>` },
+    numCol("stems", "Stems"), numCol("buckets", "Buckets", { total: false }),
+    { key: "avg_age_days", label: "Avg age (d)", num: true, format: (v) => (v == null ? "—" : PH.fmt.qty(v, 1)) },
   ];
-  const levelCols = (L) => [{ key: "label", label: L.label, cls: "is-strong" }, numCol("stems", "Stems"), numCol("buckets", "Buckets", { total: false }),
-    { key: "avg_age_days", label: "Avg age (d)", num: true, format: (v) => (v == null ? "—" : PH.fmt.qty(v, 1)) }];
   function openStockRows(title, sub, pick, name) {
-    let path = [];
+    let child = null;
     drill(title, sub, "xl", (d) => {
+      if (child) child.close();
       PH.skeleton(d.body, "rows", 6);
       ensureBuckets().then((b) => {
         if (!b) return PH.error(d.body, "Could not load buckets");
         const all = (b.age || []).filter(pick).sort((x, y) => (y.age_days || 0) - (x.age_days || 0));
-        if (!all.length) {
-          d.sub(sub + " · 0 stems");
-          return PH.empty(d.body, "No stems here", "Nothing on the shelves matches.");
-        }
-        PH.set(d.body, '<div class="ph-pills" data-crumbs style="margin-bottom:var(--sp-4)"></div><div data-rows></div>');
-        const crumbs = d.body.querySelector("[data-crumbs]");
-        const host = d.body.querySelector("[data-rows]");
-        const show = () => {
-          let rows = all;
-          const trail = [];
-          let i = 0;
-          for (; i < LEVELS.length; i++) {
-            const L = LEVELS[i];
-            const vals = [...new Set(rows.map(L.of))];
-            const v = i < path.length && vals.includes(path[i]) ? path[i] : vals.length === 1 ? vals[0] : undefined;
-            if (v === undefined) break;
-            trail.push({ i, v, auto: !(i < path.length && path[i] === v) });
-            rows = rows.filter((r) => L.of(r) === v);
-          }
-          path = trail.map((t) => t.v);
-          crumbs.innerHTML = '<button type="button" data-to="0"' + (trail.length ? "" : ' class="is-on"') + ">All</button>"
-            + trail.map((t, j) => '<button type="button" data-to="' + (j + 1) + '"' + (j === trail.length - 1 ? ' class="is-on"' : "") + (t.auto ? " disabled" : "") + ">"
-              + PH.esc(LEVELS[t.i].label + ": " + LEVELS[t.i].text(t.v)) + "</button>").join("");
-          const stems = rows.reduce((a, r) => a + (r.stems || 0), 0);
-          d.sub(sub + " · " + PH.fmt.num(stems) + " stems in " + PH.fmt.plural(new Set(rows.map((r) => r.bucket_id)).size, "bucket"));
-          const tag = name + trail.map((t) => "-" + LEVELS[t.i].text(t.v)).join("");
-          if (i < LEVELS.length) {
-            const L = LEVELS[i];
-            const groups = new Map();
-            rows.forEach((r) => {
-              const k = L.of(r);
-              const g = groups.get(k) || { value: k, label: L.text(k), stems: 0, ids: new Set(), aged: 0 };
-              g.stems += r.stems || 0; g.ids.add(r.bucket_id); g.aged += (r.age_days || 0) * (r.stems || 0);
-              groups.set(k, g);
-            });
-            const list = [...groups.values()].map((g) => ({ value: g.value, label: g.label, stems: g.stems, buckets: g.ids.size, avg_age_days: g.stems ? g.aged / g.stems : null })).sort(L.sort);
-            const cols = levelCols(L);
-            lastDrill = { name: tag, rows: list, cols };
-            PH.table(host, { rows: list, columns: cols, pageSize: 100, tall: true, onRowClick: (g) => { path = path.concat([g.value]); show(); } });
-          } else {
-            lastDrill = { name: tag, rows, cols: BUCKET_COLS };
-            PH.table(host, { rows, columns: BUCKET_COLS, pageSize: 100, tall: true, onRowClick: openBucket });
-          }
+        const stems = all.reduce((a, r) => a + (r.stems || 0), 0);
+        d.sub(sub + " · " + PH.fmt.num(stems) + " stems in " + PH.fmt.plural(new Set(all.map((r) => r.bucket_id)).size, "bucket"));
+        if (!all.length) return PH.empty(d.body, "No stems here", "Nothing on the shelves matches.");
+        const byVar = new Map();
+        all.forEach((r) => { const k = r.variety || ""; (byVar.get(k) || byVar.set(k, []).get(k)).push(r); });
+        const list = [...byVar.entries()].map(([v, rows]) => {
+          const lens = new Map();
+          rows.forEach((r) => { const k = String(r.stem_length || ""); lens.set(k, (lens.get(k) || 0) + (r.stems || 0)); });
+          return { value: v, label: v || "No variety", stems: rows.reduce((t, r) => t + (r.stems || 0), 0), buckets: new Set(rows.map((r) => r.bucket_id)).size,
+            avg_age_days: avgAge(rows), lengths: [...lens.entries()].map(([value, s]) => ({ value, stems: s })).sort((x, y) => byNum(x.value, y.value)) };
+        }).sort((x, y) => y.stems - x.stems || String(x.value).localeCompare(String(y.value)));
+        const mine = { name, rows: list, cols: VARIETY_COLS };
+        lastDrill = mine;
+        const open = (variety, length) => {
+          const rows = all.filter((r) => (r.variety || "") === variety && (length == null || String(r.stem_length || "") === length));
+          child = openBucketList([variety || "No variety", length == null ? "" : lenText(length)].filter(Boolean).join(" · "), sub, rows,
+            name + "-" + (variety || "none") + (length == null ? "" : "-" + lenText(length)), () => { child = null; lastDrill = mine; });
         };
-        crumbs.addEventListener("click", (e) => {
-          const btn = e.target.closest("button");
-          if (!btn || btn.disabled) return;
-          path = path.slice(0, +btn.dataset.to);
-          show();
-        });
-        show();
+        PH.set(d.body, "");
+        PH.table(d.body, { rows: list, columns: VARIETY_COLS, pageSize: 100, tall: true, onRowClick: (g) => open(g.value, null) });
+        d.body.onclick = (e) => { const c = e.target.closest(".cr-len"); if (c) open(c.dataset.variety, c.dataset.length); };
       }).catch((e) => PH.error(d.body, e.message));
     });
+  }
+  /* a variety's (or one length's) buckets, oldest first, with one pill per day when they span several */
+  function openBucketList(title, sub, rows, name, onClose) {
+    const body = document.createElement("div");
+    const stems = rows.reduce((a, r) => a + (r.stems || 0), 0);
+    const m = PH.modal({ title, sub: sub + " · " + PH.fmt.num(stems) + " stems in " + PH.fmt.plural(new Set(rows.map((r) => r.bucket_id)).size, "bucket"),
+      body, size: "lg", drawer: true, onClose });
+    const head = m.el.querySelector(".ph-modal__head");
+    const back = document.createElement("button");
+    back.type = "button";
+    back.className = "ph-iconbtn ph-iconbtn--flat ph-iconbtn--sm cr-back";
+    back.setAttribute("aria-label", "Back");
+    back.innerHTML = PH.icon("chevronLeft");
+    back.onclick = m.close;
+    head.prepend(back);
+    const days = [...new Set(rows.map((r) => dayKey(r.age_days)))].sort((x, y) => x - y);
+    body.innerHTML = (days.length > 1 ? '<div class="ph-pills" data-days style="margin-bottom:var(--sp-4)"><button type="button" data-day="*">All</button>'
+      + days.map((k) => '<button type="button" data-day="' + k + '">' + PH.esc(dayLabel(k)) + "</button>").join("") + "</div>" : "") + "<div data-buckets></div>";
+    let pickDay = "*";
+    const show = () => {
+      body.querySelectorAll("[data-days] button").forEach((b) => b.classList.toggle("is-on", b.dataset.day === pickDay));
+      const shown = pickDay === "*" ? rows : rows.filter((r) => String(dayKey(r.age_days)) === pickDay);
+      lastDrill = { name: name + (pickDay === "*" ? "" : "-day-" + pickDay), rows: shown, cols: BUCKET_COLS };
+      PH.table(body.querySelector("[data-buckets]"), { rows: shown, columns: BUCKET_COLS, pageSize: 100, tall: true, onRowClick: openBucket });
+    };
+    const pills = body.querySelector("[data-days]");
+    if (pills) pills.addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; pickDay = b.dataset.day; show(); });
+    show();
+    return m;
   }
   function openBucket(r) {
     const body = document.createElement("div");
     PH.skeleton(body, "rows", 3);
-    PH.modal({ title: "Bucket " + r.bucket_id, sub: [r.variety, r.stem_length || "", PH.fmt.num(r.stems || 0) + " stems", r.age_days == null ? "" : dayLabel(dayKey(r.age_days))].filter(Boolean).join(" · "), body, size: "lg" });
+    PH.modal({ title: "Bucket " + r.bucket_id, sub: [r.variety, r.stem_length || "", PH.fmt.num(r.stems || 0) + " stems", r.age_days == null ? "" : dayLabel(dayKey(r.age_days))].filter(Boolean).join(" · "), body, size: "lg", drawer: true });
     PH.call(API + "get_bucket_location", { bucket_id: r.bucket_id, variety: r.variety || "", stem_length: r.stem_length || "" }, { silent: true }).then((m) => {
       if (!m || m.success === false) return PH.error(body, (m && m.error) || "Could not load the bucket");
       const sh = m.shelves || [];

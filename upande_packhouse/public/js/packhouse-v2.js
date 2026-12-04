@@ -1307,7 +1307,12 @@
 			});
 		}
 		const onKey = (e) => {
-			if (e.key === "Escape" && !e.defaultPrevented) api.close();
+			if (e.key !== "Escape" || e.defaultPrevented) return;
+			// stacked modals: Escape closes the top one only
+			const top = PH.$$(".ph-overlay").pop();
+			if (top && top !== ov) return;
+			e.preventDefault();
+			api.close();
 		};
 		document.addEventListener("keydown", onKey);
 		ov.addEventListener("mousedown", (e) => {
