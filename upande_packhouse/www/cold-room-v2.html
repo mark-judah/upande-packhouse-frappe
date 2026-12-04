@@ -543,6 +543,8 @@
     });
   }
   /* chart bars */
+  // farm slices: no two near-black or near-teal next to each other
+  const FARM_COLORS = ["#0a0a0a", "#228883", "#b8b6ae", "#5a5a52", "#73b3a0", "#e3e1da", "#1d5c58", "#8a8780"];
   const openVariety = (v) => openStockRows(v, "Variety " + v + " on shelf", (r) => r.variety === v, "variety-" + v);
   const openLength = (v) => openStockRows("Length " + (v || "N/A"), "Stem length " + (v || "N/A") + " on shelf", (r) => String(r.stem_length || "") === (v === "N/A" ? "" : String(v || "")), "length-" + v);
   const openFarm = (v) => openStockRows(v, "Shelves of " + v, (r) => r.farm === v, "farm-" + v);
@@ -580,12 +582,9 @@
     const c = dash.bucket_capacity;
     const stores = ((c && c.stores) || []).filter((s) => s.capacity > 0 || s.occupied > 0).sort((a, b) => (b.pct == null ? -1 : b.pct) - (a.pct == null ? -1 : a.pct) || a.farm.localeCompare(b.farm));
     if (!c || !c.total || !stores.length) return PH.empty("#cap", "No cold stores in these filters", "No shelves are registered for the selected farms.");
-    const lv = c.levels.slice().sort((a, b) => a.from_pct - b.from_pct).map((l) => l.from_pct).join(" / ");
     PH.text("#cap-meta", "");
     const total = stores.length > 1 ? rowHtml(Object.assign({ farm_key: "" }, c.total), { total: true, title: allStoresLabel() }) : "";
-    const note = c.total.shared_buckets > 0 ? ` ${PH.fmt.plural(c.total.shared_buckets, "bucket")} sit${c.total.shared_buckets === 1 ? "s" : ""} in more than one store (reused bucket ids); the total counts each once.` : "";
-    PH.set("#cap", `<div class="cr-cols"><span>Cold store</span><span>Buckets used / capacity</span><span>Shelves: full · half · empty</span></div>` + total + stores.map((s) => rowHtml(s)).join("") +
-      `<p class="cr-foot">Capacity = ${c.buckets_per_shelf} buckets per shelf${stores.some((s) => s.capacity_source !== "Registered shelves") ? ", or the figure set in Cold Store Capacity where one exists" : ""}. Ticks mark ${lv}% (getting full, almost full, capacity). Pressure is how full the shelves are; "waiting for a shelf" is received stock without a shelf yet.${note}</p>`);
+    PH.set("#cap", `<div class="cr-cols"><span>Cold store</span><span>Buckets used / capacity</span><span>Shelves: full · half · empty</span></div>` + total + stores.map((s) => rowHtml(s)).join(""));
     PH.$$("#cap .cr-row").forEach((b) => b.addEventListener("click", () => openShelfModal(b.dataset.total ? "" : b.dataset.farm === "__none__" ? null : b.dataset.farm)));
   }
 
@@ -687,7 +686,7 @@
     });
     const fs = (dash.by_farm || []).filter((x) => x.stems > 0).sort((x, y) => y.stems - x.stems);
     chartOrEmpty("#c-farm", fs.length, "No stems on shelf", {
-      type: "doughnut", legend: true, labels: fs.map((x) => x.farm), series: [{ label: "Stems", data: fs.map((x) => x.stems) }],
+      type: "doughnut", legend: true, labels: fs.map((x) => x.farm), series: [{ label: "Stems", data: fs.map((x) => x.stems), colors: fs.map((x, i) => FARM_COLORS[i % FARM_COLORS.length]) }],
       onClick: (i, label) => openFarm(label),
     });
     renderSensor("temp");
