@@ -5,6 +5,7 @@
 
 <style>
   .cr-lvl-v td{background:var(--tint);font-weight:600}
+  .cr-picks{margin-bottom:var(--sp-4)}
   .cr-cell--b{padding-left:var(--sp-5);display:inline-block}
   .cr-back{margin-right:var(--sp-2)}
   .ph-modal__head:has(.cr-back){justify-content:flex-start}
@@ -269,6 +270,7 @@
     PH.regionPills(q("region"), rst, "region");
     PH.pills(q("crop"), rst, "crop");
     PH.bindSelect(q("farm"), rst, "farm");
+    PH.searchSelect(q("farm"), { placeholder: "Search farms" });
     PH.dateRange({ pills: q("preset"), from: q("from"), to: q("to"), state: rst });
     const paint = () => {
       const rf = PH.regionFarms(st.get("region"));
@@ -296,6 +298,36 @@
     PH.set(d.body, "");
     return PH.table(d.body, Object.assign({ rows, pageSize: 100, tall: true }, cfg));
   }
+  /* searchable selects over a drawer's own rows: each list offers what the other picks leave, picks survive a refill */
+  function pickers(host, rows, fields, keep, draw) {
+    host.innerHTML = '<div class="ph-filters cr-picks"></div><div class="cr-picked"></div>';
+    const bar = host.firstElementChild, out = host.lastElementChild;
+    const val = (f, r) => String(r[f.key] == null ? "" : r[f.key]);
+    const sels = fields.map((f) => {
+      const sel = document.createElement("select");
+      sel.className = "ph-select";
+      sel.setAttribute("aria-label", f.label);
+      bar.appendChild(sel);
+      sel.addEventListener("change", () => { keep[f.key] = sel.value; paint(); });
+      return sel;
+    });
+    const match = (r, skip) => fields.every((f, i) => i === skip || keep[f.key] == null || keep[f.key] === "*" || val(f, r) === keep[f.key]);
+    const paint = () => {
+      fields.forEach((f, i) => {
+        const vals = [...new Set(rows.filter((r) => match(r, i)).map((r) => val(f, r)))].sort(f.sort || ((x, y) => x.localeCompare(y)));
+        if (keep[f.key] != null && keep[f.key] !== "*" && !vals.includes(keep[f.key])) keep[f.key] = "*";
+        sels[i].innerHTML = '<option value="*">' + PH.esc(f.all) + "</option>" + vals.map((v) => '<option value="' + PH.esc(v) + '">' + PH.esc(f.text ? f.text(v) : v || "—") + "</option>").join("");
+        sels[i].value = keep[f.key] == null ? "*" : keep[f.key];
+      });
+      draw(out, rows.filter((r) => match(r, -1)));
+    };
+    sels.forEach((sel, i) => PH.searchSelect(sel, { placeholder: "Search " + fields[i].label.toLowerCase() }));
+    paint();
+  }
+  const PICK_VARIETY = { key: "variety", label: "Varieties", all: "All varieties", text: (v) => v || "No variety" };
+  const pickLength = (key) => ({ key, label: "Stem lengths", all: "All stem lengths", text: (v) => v || "N/A", sort: (x, y) => (parseFloat(x) || 0) - (parseFloat(y) || 0) });
+  const PICK_FARM = { key: "farm", label: "Farms", all: "All farms", text: (v) => v || "No farm" };
+  const PICK_SHELF = { key: "shelf", label: "Shelves", all: "All shelves" };
   function ensureBuckets() {
     if (buckets && bucketsReq === scopeKey()) return Promise.resolve(buckets);
     return loadBuckets().then(() => buckets);
@@ -333,11 +365,14 @@
       + days.map((e) => '<button type="button" data-day="' + PH.esc(e.day) + '">' + PH.esc(lab(e)) + " · " + PH.fmt.num(e.buckets.size) + " · " + PH.fmt.num(e.stems) + "</button>").join("")
       + '</div><div data-floor-table></div>';
     let pick = "*";
+    const keep = {};
     const show = () => {
       host.querySelectorAll("[data-floor-days] button").forEach((b) => b.classList.toggle("is-on", b.dataset.day === pick));
-      const shown = pick === "*" ? rows : rows.filter((r) => (r.received_on || "") === pick);
-      lastDrill = { name: name + (pick === "*" ? "" : "-" + pick), rows: shown, cols: FLOOR_COLS };
-      PH.table(host.querySelector("[data-floor-table]"), { rows: shown, columns: FLOOR_COLS, sort: { key: "days_on_floor", dir: "desc" }, pageSize: 100, tall: true });
+      const byDay = pick === "*" ? rows : rows.filter((r) => (r.received_on || "") === pick);
+      pickers(host.querySelector("[data-floor-table]"), byDay.map((r) => Object.assign({}, r, { stem_length: String(r.stem_length || "") })), [PICK_VARIETY, pickLength("stem_length")], keep, (out, shown) => {
+        lastDrill = { name: name + (pick === "*" ? "" : "-" + pick), rows: shown, cols: FLOOR_COLS };
+        PH.table(out, { rows: shown, columns: FLOOR_COLS, sort: { key: "days_on_floor", dir: "desc" }, pageSize: 100, tall: true });
+      });
     };
     host.querySelector("[data-floor-days]").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; pick = b.dataset.day; show(); });
     show();
@@ -373,14 +408,17 @@
   ];
   function openStockRows(title, sub, pick, name) {
     let child = null;
+    const keep = {};
     drill(title, sub, "xl", (d) => {
       if (child) child.close();
       PH.skeleton(d.body, "rows", 6);
       ensureBuckets().then((b) => {
         if (!b) return PH.error(d.body, "Could not load buckets");
-        const all = (b.age || []).filter(pick).sort((x, y) => (y.age_days || 0) - (x.age_days || 0));
+        const every = (b.age || []).filter(pick).sort((x, y) => (y.age_days || 0) - (x.age_days || 0));
+        if (!every.length) { d.sub(sub + " · 0 stems"); return PH.empty(d.body, "No stems here", "Nothing on the shelves matches."); }
+        PH.set(d.body, "");
+        pickers(d.body, every.map((r) => Object.assign({}, r, { stem_length: String(r.stem_length || "") })), [PICK_VARIETY, pickLength("stem_length")], keep, (host, all) => {
         d.sub(sub + " · " + PH.fmt.num(stemsOf(all)) + " stems in " + PH.fmt.plural(idsOf(all), "bucket"));
-        if (!all.length) return PH.empty(d.body, "No stems here", "Nothing on the shelves matches.");
         const list = [];
         groupsOf(all, (r) => r.variety || "", byStems).forEach(([v, rows]) => {
           groupsOf(rows, (r) => String(r.stem_length || ""), byLen).forEach(([l, lr]) => {
@@ -394,8 +432,8 @@
           child = openBucketList((variety || "No variety") + " - " + lenText(length), sub, rows,
             name + "-" + (variety || "none") + "-" + lenText(length), () => { child = null; lastDrill = mine; });
         };
-        PH.set(d.body, "");
-        PH.table(d.body, { rows: list, columns: withDistinct(VARIETY_COLS, idsOf(all)), pageSize: 5000, tall: true, onRowClick: (g) => open(g.variety, g.length) });
+        PH.table(host, { rows: list, columns: withDistinct(VARIETY_COLS, idsOf(all)), pageSize: 5000, tall: true, onRowClick: (g) => open(g.variety, g.length) });
+        });
       }).catch((e) => PH.error(d.body, e.message));
     });
   }
@@ -435,12 +473,15 @@
     body.innerHTML = (days.length > 1 ? '<div class="ph-pills" data-days style="margin-bottom:var(--sp-4)"><button type="button" data-day="*">All</button>'
       + days.map((k) => '<button type="button" data-day="' + k + '">' + PH.esc(dayLabel(k)) + "</button>").join("") + "</div>" : "") + "<div data-buckets></div>";
     let pickDay = "*";
+    const keep = {};
     const show = () => {
       body.querySelectorAll("[data-days] button").forEach((b) => b.classList.toggle("is-on", b.dataset.day === pickDay));
-      const shown = pickDay === "*" ? rows : rows.filter((r) => String(dayKey(r.age_days)) === pickDay);
-      lastDrill = { name: name + (pickDay === "*" ? "" : "-day-" + pickDay), rows: shown, cols: BUCKET_COLS };
-      PH.table(body.querySelector("[data-buckets]"), { rows: groupedBuckets(shown), columns: withDistinct(GROUPED_BUCKET_COLS, idsOf(shown)), pageSize: 5000, tall: true, rowClass: lvlCls,
-        onRowClick: (r) => { if (r.kind === "b") openBucket(r); } });
+      const byDay = pickDay === "*" ? rows : rows.filter((r) => String(dayKey(r.age_days)) === pickDay);
+      pickers(body.querySelector("[data-buckets]"), byDay, [PICK_FARM, PICK_SHELF], keep, (host, shown) => {
+        lastDrill = { name: name + (pickDay === "*" ? "" : "-day-" + pickDay), rows: shown, cols: BUCKET_COLS };
+        PH.table(host, { rows: groupedBuckets(shown), columns: withDistinct(GROUPED_BUCKET_COLS, idsOf(shown)), pageSize: 5000, tall: true, rowClass: lvlCls,
+          onRowClick: (r) => { if (r.kind === "b") openBucket(r); } });
+      });
     };
     const pills = body.querySelector("[data-days]");
     if (pills) pills.addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; pickDay = b.dataset.day; show(); });
@@ -469,12 +510,15 @@
   }
   function openStemsModal() {
     const subOf = () => { const t = (dash && dash.totals) || {}; return PH.fmt.num(t.stems || 0) + " stems · " + PH.fmt.plural(t.buckets || 0, "bucket"); };
+    const keep = {};
     drill("Stems on shelf", subOf(), "xl", (d) => {
       if (!dash) return PH.error(d.body, "Could not load cold room data");
       d.sub(subOf());
-      drillTable(d, "stems-on-shelf", shelfRows().filter((r) => r.shelved > 0), { sort: { key: "shelved", dir: "desc" },
+      PH.set(d.body, "");
+      pickers(d.body, shelfRows().filter((r) => r.shelved > 0), [PICK_VARIETY, pickLength("stem_length")], keep, (host, rows) =>
+      drillTable({ body: host }, "stems-on-shelf", rows, { sort: { key: "shelved", dir: "desc" },
         columns: [{ key: "variety", label: "Variety", cls: "is-strong" }, { key: "stem_length", label: "Length", format: (v) => v || "N/A" }, { key: "farm", label: "Farm" },
-          numCol("shelved", "Stems"), numCol("buckets", "Buckets"), { key: "avg_age_days", label: "Avg age (d)", num: true, format: (v) => (v == null ? "—" : PH.fmt.qty(v, 1)) }] });
+          numCol("shelved", "Stems"), numCol("buckets", "Buckets"), { key: "avg_age_days", label: "Avg age (d)", num: true, format: (v) => (v == null ? "—" : PH.fmt.qty(v, 1)) }] }));
     });
   }
   function openAllShelves() { openShelfModal("", true); }
