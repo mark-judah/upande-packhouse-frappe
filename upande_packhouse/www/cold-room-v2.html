@@ -5,9 +5,7 @@
 
 <style>
   .cr-lvl-v td{background:var(--tint);font-weight:600}
-  .cr-lvl-l td{font-weight:500}
-  .cr-cell--l{padding-left:var(--sp-5);display:inline-block}
-  .cr-cell--b{padding-left:calc(var(--sp-5) * 2);display:inline-block}
+  .cr-cell--b{padding-left:var(--sp-5);display:inline-block}
   .cr-back{margin-right:var(--sp-2)}
   .ph-modal__head:has(.cr-back){justify-content:flex-start}
   .ph-modal__head:has(.cr-back) [data-close]{margin-left:auto}
@@ -352,7 +350,7 @@
   const byNum = (x, y) => (parseFloat(x) || 0) - (parseFloat(y) || 0);
   const lenText = (v) => v || "N/A";
   const avgAge = (rows) => { const s = rows.reduce((t, r) => t + (r.stems || 0), 0); return s ? rows.reduce((t, r) => t + (r.age_days || 0) * (r.stems || 0), 0) / s : null; };
-  /* grouped tables: a variety row with its totals, then its lengths (and, in the bucket drawer, each length's buckets) */
+  /* one row per variety and stem length; in the bucket drawer that row carries its totals above its buckets */
   const stemsOf = (rows) => rows.reduce((t, r) => t + (r.stems || 0), 0);
   const idsOf = (rows) => new Set(rows.map((r) => r.bucket_id)).size;
   const groupsOf = (rows, of, sort) => {
@@ -367,10 +365,11 @@
   const withDistinct = (cols, n) => cols.map((c) => (c.key === "buckets" ? Object.assign({}, c, { total: () => PH.fmt.num(n) }) : c));
   const lvlCls = (r) => "cr-lvl-" + r.kind;
   const VARIETY_COLS = [
-    { key: "label", label: "Variety / length", sortable: false, html: (v, r) => PH.html`<span class="cr-cell cr-cell--${r.kind}">${v}</span>` },
-    numCol("stems", "Stems", { sortable: false, total: topTotal("stems") }),
-    numCol("buckets", "Buckets", { sortable: false, total: true }),
-    { key: "avg_age_days", label: "Avg age (d)", num: true, sortable: false, format: (v) => (v == null ? "—" : PH.fmt.qty(v, 1)) },
+    { key: "variety", label: "Variety", cls: "is-strong", format: (v) => v || "No variety" },
+    { key: "length", label: "Stem length", format: lenText, sortValue: (r) => parseFloat(r.length) || 0 },
+    numCol("stems", "Stems"),
+    numCol("buckets", "Buckets"),
+    { key: "avg_age_days", label: "Avg age (d)", num: true, format: (v) => (v == null ? "—" : PH.fmt.qty(v, 1)) },
   ];
   function openStockRows(title, sub, pick, name) {
     let child = null;
@@ -384,27 +383,26 @@
         if (!all.length) return PH.empty(d.body, "No stems here", "Nothing on the shelves matches.");
         const list = [];
         groupsOf(all, (r) => r.variety || "", byStems).forEach(([v, rows]) => {
-          list.push({ kind: "v", variety: v, label: v || "No variety", stems: stemsOf(rows), buckets: idsOf(rows), avg_age_days: avgAge(rows) });
           groupsOf(rows, (r) => String(r.stem_length || ""), byLen).forEach(([l, lr]) => {
-            list.push({ kind: "l", variety: v, length: l, label: lenText(l), stems: stemsOf(lr), buckets: idsOf(lr), avg_age_days: avgAge(lr) });
+            list.push({ variety: v, length: l, stems: stemsOf(lr), buckets: idsOf(lr), avg_age_days: avgAge(lr) });
           });
         });
-        const mine = { name, rows: list, cols: [{ key: "variety", label: "Variety" }, { key: "length", label: "Length", format: (v, r) => (r.kind === "l" ? lenText(v) : "All") }].concat(VARIETY_COLS.slice(1)) };
+        const mine = { name, rows: list, cols: VARIETY_COLS };
         lastDrill = mine;
         const open = (variety, length) => {
-          const rows = all.filter((r) => (r.variety || "") === variety && (length == null || String(r.stem_length || "") === length));
-          child = openBucketList([variety || "No variety", length == null ? "" : lenText(length)].filter(Boolean).join(" · "), sub, rows,
-            name + "-" + (variety || "none") + (length == null ? "" : "-" + lenText(length)), () => { child = null; lastDrill = mine; });
+          const rows = all.filter((r) => (r.variety || "") === variety && String(r.stem_length || "") === length);
+          child = openBucketList((variety || "No variety") + " - " + lenText(length), sub, rows,
+            name + "-" + (variety || "none") + "-" + lenText(length), () => { child = null; lastDrill = mine; });
         };
         PH.set(d.body, "");
-        PH.table(d.body, { rows: list, columns: withDistinct(VARIETY_COLS, idsOf(all)), pageSize: 5000, tall: true, rowClass: lvlCls, onRowClick: (g) => open(g.variety, g.kind === "l" ? g.length : null) });
+        PH.table(d.body, { rows: list, columns: withDistinct(VARIETY_COLS, idsOf(all)), pageSize: 5000, tall: true, onRowClick: (g) => open(g.variety, g.length) });
       }).catch((e) => PH.error(d.body, e.message));
     });
   }
-  /* a variety's (or one length's) buckets grouped variety -> length -> bucket with stem and bucket totals on each
-     group, oldest first, with one pill per day when they span several */
+  /* a variety and stem length row with its stem and bucket totals, then its buckets oldest first, with one pill per
+     day when they span several */
   const GROUPED_BUCKET_COLS = [
-    { key: "label", label: "Variety / length / bucket", sortable: false, html: (v, r) => PH.html`<span class="cr-cell cr-cell--${r.kind}${r.kind === "b" ? " ph-mono" : ""}">${v}</span>` },
+    { key: "label", label: "Variety - stem length / bucket", sortable: false, html: (v, r) => PH.html`<span class="cr-cell cr-cell--${r.kind}${r.kind === "b" ? " ph-mono" : ""}">${v}</span>` },
     { key: "shelf", label: "Shelf", cls: "ph-mono is-wrap", sortable: false, html: (v, r) => (r.kind === "b" ? PH.esc(v || "—") : "") },
     { key: "farm", label: "Farm", sortable: false, html: (v, r) => (r.kind === "b" ? PH.esc(v || "—") : "") },
     numCol("stems", "Stems", { sortable: false, total: topTotal("stems") }),
@@ -414,9 +412,8 @@
   function groupedBuckets(rows) {
     const out = [];
     groupsOf(rows, (r) => r.variety || "", byStems).forEach(([v, vr]) => {
-      out.push({ kind: "v", label: v || "No variety", variety: v, stems: stemsOf(vr), buckets: idsOf(vr) });
       groupsOf(vr, (r) => String(r.stem_length || ""), byLen).forEach(([l, lr]) => {
-        out.push({ kind: "l", label: lenText(l), variety: v, stem_length: l, stems: stemsOf(lr), buckets: idsOf(lr) });
+        out.push({ kind: "v", label: (v || "No variety") + " - " + lenText(l), variety: v, stem_length: l, stems: stemsOf(lr), buckets: idsOf(lr) });
         lr.forEach((r) => out.push(Object.assign({}, r, { kind: "b", label: r.bucket_id, buckets: 1 })));
       });
     });
