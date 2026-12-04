@@ -3406,6 +3406,13 @@ def farm_departed(truck, farm):
 	return any(farm in _departed(d) for d in _truck_open_trips(truck) if _trip_has_loads(d))
 
 
+#: A bucket still on an earlier day's trip for its order (that trip left the farm and ended at midnight with the
+#: bucket never shelved: not off the truck, not shelved) stays that trip's: it is never recorded again as a load
+#: on a later day. It made a phantom trip at the farm for the new day that held the farm against every other
+#: truck (BRT-2026-12-04-1834465). A bucket taken off its truck when its trip closed (off_truck) can load again.
+#: Both record_truck_load and record_missed_loads skip it.
+
+
 def record_truck_load(pli_names):
 	"""Put buckets the mobile app just loaded onto a truck on that truck's trip.
 
@@ -3438,6 +3445,13 @@ def record_truck_load(pli_names):
 		  -- An older order's row of a reused bucket id (delivery passed) is no load: it
 		  -- was flagged with the bucket, and on a trip it counted the bucket twice.
 		  AND (so.delivery_date IS NULL OR so.delivery_date >= %(today)s)
+		  AND NOT EXISTS (
+			SELECT 1 FROM `tabBucket Request Trip Bucket` tb
+			JOIN `tabBucket Request Trip` t ON t.name = tb.parent
+			WHERE tb.parenttype = 'Bucket Request Trip' AND UPPER(tb.bucket) = UPPER(pli.bucket)
+			  AND tb.order_pick_list = pli.parent AND t.trip_date < %(today)s
+			  AND IFNULL(tb.off_truck, 0) = 0 AND IFNULL(tb.shelved, 0) = 0
+		  )
 		  AND pli.transit_truck IS NOT NULL AND pli.transit_truck != '' AND """
 		+ TRANSFER_TRUCK_OK,
 		{"names": tuple(pli_names), "today": frappe.utils.today()},
@@ -3582,13 +3596,12 @@ def record_missed_loads():
 			WHERE tb.parenttype = 'Bucket Request Trip' AND UPPER(tb.bucket) = UPPER(pli.bucket)
 			  AND t.status != 'Received' AND IFNULL(tb.off_truck, 0) = 0
 		  )
-		  -- a load some trip already carried for this order, ended since (the midnight close of a trip
-		  -- whose buckets were never shelved), is no missed load: it made a phantom trip at the farm
-		  -- for the new day, holding the farm (BRT-2026-12-04-1834465)
 		  AND NOT EXISTS (
 			SELECT 1 FROM `tabBucket Request Trip Bucket` tb
+			JOIN `tabBucket Request Trip` t ON t.name = tb.parent
 			WHERE tb.parenttype = 'Bucket Request Trip' AND UPPER(tb.bucket) = UPPER(pli.bucket)
-			  AND tb.order_pick_list = pli.parent
+			  AND tb.order_pick_list = pli.parent AND t.trip_date < %(today)s
+			  AND IFNULL(tb.off_truck, 0) = 0 AND IFNULL(tb.shelved, 0) = 0
 		  )""",
 		{"today": frappe.utils.today(), "since": frappe.utils.add_days(frappe.utils.today(), -1)},
 	)
