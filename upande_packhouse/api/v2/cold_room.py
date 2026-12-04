@@ -28,6 +28,7 @@ shelved on/after the receipt, no Discard, issue or onward movement on/after it,
 no issued pick-list line on a pick list created on/after it.
 """
 
+import re
 from collections import defaultdict
 from typing import Any
 
@@ -363,9 +364,7 @@ def get_cold_room(
 				{"stem_length": g.stem_length, "stems": g.stems}
 				for g in stock.summarize(rows, by=("stem_length",))
 			),
-			key=lambda x: (
-				float(x["stem_length"]) if str(x["stem_length"] or "").replace(".", "", 1).isdigit() else 1e9
-			),
+			key=lambda x: _length_key(x["stem_length"]),
 		)
 
 		ns_t = _flow_total(ns)
@@ -491,3 +490,9 @@ def get_bucket_location(bucket_id: str, variety: str | None = None, stem_length:
 	except Exception:
 		frappe.log_error(frappe.get_traceback(), "Cold Room v2: get_bucket_location")
 		return {"success": False, "error": "Could not load the bucket's location. The error was logged."}
+
+
+def _length_key(length):
+	"""Shortest first: '42cm' -> 42, '42' -> 42; no number (N/A) last."""
+	m = re.match(r"\s*(\d+(?:\.\d+)?)", str(length or ""))
+	return (0, float(m.group(1)), str(length)) if m else (1, 0.0, str(length or ""))

@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 import frappe
 from frappe.tests import IntegrationTestCase, UnitTestCase
-from frappe.utils import add_days, now_datetime, today
+from frappe.utils import add_days, getdate, now_datetime, today
 
 from upande_packhouse.api.v2 import stock_truth as st
 
@@ -525,3 +525,19 @@ class TestReleaseDeletesNothing(IntegrationTestCase):
 			)
 		)
 		frappe.db.rollback()
+
+
+class TestDeliveryDayIsStale(IntegrationTestCase):
+	"""An allocation still held on its order's delivery day is stale and can be released."""
+
+	def test_held_on_delivery_day_is_released(self):
+		allocs = [
+			x
+			for x in st._allocations(set(), set())
+			if x.delivery_date and getdate(x.delivery_date) == getdate(today()) and not x.issued
+		]
+		if not allocs:
+			self.skipTest("no held allocation delivering today")
+		for x in allocs:
+			if x.so_docstatus == 1 and x.so_status != "Cancelled":
+				self.assertEqual(x.reason, "delivery_passed")

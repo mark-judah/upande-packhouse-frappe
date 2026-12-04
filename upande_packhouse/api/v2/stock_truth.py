@@ -147,12 +147,12 @@ PHYSICAL = tuple(s for s in STATE_ORDER)  # every state is stems that exist
 # entries that end a receipt's / harvest's own cycle when the same bucket gets one later (bucket ids are reused)
 RECEIPT_CYCLE = ("Receiving", "Late Receipt", "Harvesting")
 HARVEST_CYCLE = ("Receiving", "Late Receipt", "Harvesting", "Discard")
-# stale: an allocation not issued (nor packed) whose order is gone, cancelled or past its delivery date
+# stale: an allocation not issued (nor packed) whose order is gone, cancelled or on/past its delivery date
 RECLAIM_REASONS = ("no_order", "order_cancelled", "delivery_passed")
 STALE_LABEL = {
 	"no_order": "No order",
 	"order_cancelled": "Order cancelled",
-	"delivery_passed": "Delivery date has passed",
+	"delivery_passed": "Delivery date reached",
 	"bucket_reused": "Bucket was harvested again",
 	"discard_held": "Bucket is on a discard request",
 	"bucket_gone": "Bucket is on no shelf",
@@ -362,7 +362,7 @@ def _allocations(shelf_keys, held_ids):
 			r.reason = "no_order"
 		elif r.so_docstatus == 2 or r.so_status == "Cancelled":
 			r.reason = "order_cancelled"
-		elif r.delivery_date and getdate(r.delivery_date) < t:
+		elif r.delivery_date and getdate(r.delivery_date) <= t:  # delivery day reached: still held = stale
 			r.reason = "delivery_passed"
 		elif r.reused:
 			r.reason = "bucket_reused"  # harvested again since: a risk to look at, never released on its own
@@ -1264,7 +1264,7 @@ def allocations(
 # transit with nothing allocated (issued ones never are: _transfer_rows reads unissued lines only)
 TRANSFER_LABEL = {
 	"order_cancelled": "Order cancelled",
-	"delivery_passed": "Delivery date has passed",
+	"delivery_passed": "Delivery date reached",
 	"no_order": "No order",
 }
 TRANSFER_REASONS = tuple(TRANSFER_LABEL)
@@ -1308,7 +1308,7 @@ def _transfer_rows():
 			r.reason = "no_order"
 		elif r.opl_docstatus == 2 or r.so_docstatus == 2 or r.so_status == "Cancelled":
 			r.reason = "order_cancelled"
-		elif r.delivery_date and getdate(r.delivery_date) < t:
+		elif r.delivery_date and getdate(r.delivery_date) <= t:  # delivery day reached: still held = stale
 			r.reason = "delivery_passed"
 		else:
 			r.reason = None
@@ -1754,7 +1754,7 @@ def release_stale(
 		try:
 			frappe.get_doc("Sales Order", so).add_comment(
 				"Info",
-				f"Stale allocation released from Stock Visibility by {frappe.session.user}: {int(qty):,} stems (order cancelled or delivery date passed).",
+				f"Stale allocation released from Stock Visibility by {frappe.session.user}: {int(qty):,} stems (order cancelled or delivery date reached).",
 			)
 		except Exception:
 			frappe.log_error(frappe.get_traceback(), "Stock Visibility release comment")
