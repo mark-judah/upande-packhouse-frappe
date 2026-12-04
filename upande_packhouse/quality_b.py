@@ -384,10 +384,18 @@ def make_pick_lists(doc):
 		# a remote farm's bucket another order has requested whole travels for that order: not this one's
 		taken = sa.remote_bucket_owners([b["bucket_id"] for b in buckets if b["farm"] != sales_farm])
 		buckets = [b for b in buckets if not (taken.get(b["bucket_id"], set()) - {doc.name})]
+		# stems another order holds while its allocation waits release are not free: the release refuses them,
+		# and that undid the whole submit (SAL-ORD-2026-06394, bucket SHQX7O)
+		pending = sa.pending_holds([b["bucket_id"] for b in buckets])
 		for b in buckets:
 			if need < bunch:
 				break
-			take = (min(need, b["free"]) // bunch) * bunch
+			held = sum(
+				q
+				for so, q in pending.get((b["bucket_id"], line.item_code, b["stem_length"] or ""), [])
+				if so != doc.name
+			)
+			take = (min(need, flt(b["free"]) - held) // bunch) * bunch
 			if take <= 0:
 				continue
 			allocations.append(

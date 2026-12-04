@@ -515,7 +515,22 @@ class TestReleaseDeletesNothing(IntegrationTestCase):
 		for dt, n in before.items():
 			self.assertEqual(count(dt), n, dt)
 		for r in rows:
-			self.assertTrue(frappe.db.get_value("Pick List Item", r, "parent").endswith(sr.DETACHED))
+			parent, bucket = frappe.db.get_value("Pick List Item", r, ["parent", "bucket"])
+			self.assertTrue(parent.endswith(sr.DETACHED))
+			self.assertEqual(bucket, g["bucket_id"] + sr.DETACHED)
+		# a released bucket is found by no lookup of the bucket: no pick row, no shelf row
+		self.assertFalse(
+			frappe.db.sql(
+				"SELECT 1 FROM `tabPick List Item` WHERE bucket = %s AND parent LIKE %s",
+				(g["bucket_id"], "%" + sr.DETACHED),
+			)
+		)
+		self.assertFalse(
+			frappe.db.sql(
+				"SELECT 1 FROM `tabShelf Item` WHERE bucket_id = %s AND parent LIKE %s",
+				(g["bucket_id"], "%" + sr.DETACHED),
+			)
+		)
 		self.assertFalse(
 			frappe.db.sql(
 				"""SELECT 1 FROM `tabBucket Allocations` ba JOIN `tabBucket Allocation Status` bas ON bas.name = ba.parent

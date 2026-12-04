@@ -177,3 +177,52 @@ class UnitTestQualityBIssuing(UnitTestCase):
 	def test_quality_b_refuses_it_while_the_setting_is_off(self):
 		with self.assertRaises(frappe.ValidationError):
 			self._take(quality_b=1, setting=0)
+
+
+class UnitTestQualityBSkipsHeldStems(UnitTestCase):
+	"""Stems another order holds while its allocation waits release are not free for a Quality B order: the
+	release refuses them, and that undid the whole submit (SAL-ORD-2026-06394, bucket SHQX7O)."""
+
+	def test_stems_held_waiting_release_are_left(self):
+		from upande_packhouse.upande_packhouse.page.sales_allocation_v2 import sales_allocation_v2 as sa
+
+		line = _line("Aqua", 200, stock_qty=200)
+		line.name = "soi-1"
+		doc = SimpleNamespace(
+			name="SO-QB", items=[line], delivery_date="2026-12-12", add_comment=lambda *a: None
+		)
+		bucket = {
+			"bucket_id": "B1",
+			"farm": "Kapkolia",
+			"stem_length": "52cm",
+			"free": 200.0,
+			"warehouse": None,
+			"moved_on": None,
+		}
+		made = {}
+		with (
+			patch.object(qb, "_sales_farm", return_value="Kapkolia"),
+			patch.object(
+				sa, "_get_production_config", return_value={"farms_by_location": {"Kapkolia": ["Kapkolia"]}}
+			),
+			patch.object(qb, "pick_team", return_value="Jamafa"),
+			patch.object(qb, "aged_stock", return_value=[]),
+			patch.object(qb, "quality_b_buckets", return_value=[bucket]),
+			patch.object(sa, "remote_bucket_owners", return_value={}),
+			patch.object(
+				sa,
+				"pending_holds",
+				return_value={("B1", "Aqua", "52cm"): [("SO-OTHER", 120.0), ("SO-QB", 30.0)]},
+			),
+			patch("upande_packhouse.allocation_plan.team_for_line", return_value=None),
+			patch.object(
+				sa,
+				"_allocate_stock_with_buckets_impl",
+				side_effect=lambda so, al, *a: made.setdefault("al", al),
+			),
+			patch.object(qb.frappe, "get_all", return_value=[]),
+			patch.object(qb, "submit_pick_lists"),
+			patch("upande_packhouse.allocation_log.log"),
+		):
+			qb.make_pick_lists(doc)
+		self.assertEqual([a["qty"] for a in made["al"]], [80.0])
