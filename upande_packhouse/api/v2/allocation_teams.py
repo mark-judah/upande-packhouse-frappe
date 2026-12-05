@@ -48,9 +48,12 @@ def crop_of_groups():
 	return out
 
 
-def team_crops():
+def team_crops(quality_b=False):
 	"""{team: {"default": crop | None, "others": [crop, ...], "customers": [customer, ...]}} for every
-	Packing Team."""
+	Packing Team -- the export ones only, unless `quality_b`."""
+	from upande_packhouse.quality_b import quality_b_teams
+
+	skip = set() if quality_b else quality_b_teams()
 	out = {
 		t: {
 			"default": None,
@@ -61,6 +64,7 @@ def team_crops():
 			"start_time": "07:00",
 		}
 		for t in frappe.get_all("Packing Teams", pluck="name", order_by="name")
+		if t not in skip
 	}
 	for t, loc, start, sales_farm in frappe.get_all(
 		"Packing Teams", fields=["name", "location", "start_time", "sales_farm"], as_list=True
@@ -779,6 +783,10 @@ def move_order(
 		frappe.throw(_("Nothing is planned for {0} yet.").format(day))
 	if not frappe.db.exists("Packing Teams", team):
 		frappe.throw(_("{0} is not a team we know.").format(team))
+	from upande_packhouse.quality_b import quality_b_teams
+
+	if team in quality_b_teams():
+		frappe.throw(_("{0} packs Quality B orders only.").format(team))
 	tc = team_crops().get(team) or {}
 	if not tc.get("default"):
 		frappe.throw(_("{0} has no crop set. Set its crop first.").format(team))

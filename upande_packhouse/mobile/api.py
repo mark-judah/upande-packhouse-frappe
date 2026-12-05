@@ -6099,9 +6099,15 @@ def _issue_bucket_once():
 		):
 			# Replaced at issuing from a remote farm and not here yet: it is issued once
 			# the truck brings it and it is shelved (that makes the row ready again).
+			from upande_packhouse.quality_b import is_quality_b_opl
+
 			frappe.response.message = (
 				f"Bucket {bucket_id} is waiting for transfer from {waiting[0][0] or 'its farm'}. "
-				"Issue it once it arrives and is shelved."
+				+ (
+					"Mark it arrived, then scan it."
+					if is_quality_b_opl(opl_name)
+					else "Issue it once it arrives and is shelved."
+				)
 			)
 			frappe.response.http_status_code = 409
 			frappe.response.data = {
@@ -7075,6 +7081,12 @@ def shelveBucket():
 
 		blocked = third_farm_shelving_block(bucket_id, farm)
 		reason = "wrong_farm" if blocked else reason
+	if not blocked:
+		# a Quality B bucket coming to its sales farm is marked arrived there, never shelved
+		from upande_packhouse.quality_b import shelving_block as quality_b_block
+
+		blocked = quality_b_block(bucket_id, farm)
+		reason = "quality_b" if blocked else reason
 	if blocked:
 		from upande_packhouse.api import transfer_control as tc
 

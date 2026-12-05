@@ -50,44 +50,44 @@
 
 <nav class="ph-tabs" id="tabs" role="tablist">
   <button class="ph-tab" data-view="overview" role="tab">Reconciliation</button>
-  <button class="ph-tab" data-view="not_located" role="tab">Not located <span class="ph-tab__count" id="tc-not_located">—</span></button>
+  <button class="ph-tab" data-view="not_located" role="tab">Not Located <span class="ph-tab__count" id="tc-not_located">—</span></button>
   <button class="ph-tab" data-view="counted" role="tab">Counted <span class="ph-tab__count" id="tc-counted">—</span></button>
-  <button class="ph-tab" data-view="not_expected" role="tab">Scanned, not expected <span class="ph-tab__count" id="tc-not_expected">—</span></button>
+  <button class="ph-tab" data-view="not_expected" role="tab">Scanned, Not Expected <span class="ph-tab__count" id="tc-not_expected">—</span></button>
 </nav>
 
 <div id="view-overview" hidden>
   <div class="ph-row ph-row--2">
     <section class="ph-card ph-card--flush">
-      <div class="ph-card__head"><h2 class="ph-card__title">Count day: what came in and went out</h2><span class="ph-card__meta" id="m-flow1">buckets</span></div>
+      <div class="ph-card__head"><h2 class="ph-card__title">Count Day: What Came In and Went Out</h2><span class="ph-card__meta" id="m-flow1">buckets</span></div>
       <div class="st-flow" id="flow-in"></div>
     </section>
     <section class="ph-card ph-card--flush">
-      <div class="ph-card__head"><h2 class="ph-card__title">Expected → counted</h2><span class="ph-card__meta">buckets · expected = what the system says should be in the store</span></div>
+      <div class="ph-card__head"><h2 class="ph-card__title">Expected → Counted</h2><span class="ph-card__meta">buckets · expected = what the system says should be in the store</span></div>
       <div class="st-flow" id="flow-count"></div>
     </section>
   </div>
   <div class="ph-row ph-row--2">
     <section class="ph-card ph-card--flush">
-      <div class="ph-card__head"><h2 class="ph-card__title">By variety</h2><span class="ph-card__meta">buckets · click a row to filter</span></div>
+      <div class="ph-card__head"><h2 class="ph-card__title">By Variety</h2><span class="ph-card__meta">buckets · click a row to filter</span></div>
       <div id="by-variety"></div>
     </section>
     <section class="ph-card ph-card--flush">
-      <div class="ph-card__head"><h2 class="ph-card__title">By shelf zone</h2><span class="ph-card__meta">cold store prefix and shelf block</span></div>
+      <div class="ph-card__head"><h2 class="ph-card__title">By Shelf Zone</h2><span class="ph-card__meta">cold store prefix and shelf block</span></div>
       <div id="by-zone"></div>
     </section>
   </div>
   <div class="ph-row ph-row--2">
     <section class="ph-card">
-      <div class="ph-card__head"><h2 class="ph-card__title">By age</h2><span class="ph-card__meta">buckets, days from harvest to the count</span></div>
+      <div class="ph-card__head"><h2 class="ph-card__title">By Age</h2><span class="ph-card__meta">buckets, days from harvest to the count</span></div>
       <div class="ph-chart" id="c-age"></div>
     </section>
     <section class="ph-card ph-card--flush">
-      <div class="ph-card__head"><h2 class="ph-card__title">Scanned, not expected</h2><span class="ph-card__meta">what the system shows instead</span></div>
+      <div class="ph-card__head"><h2 class="ph-card__title">Scanned, Not Expected</h2><span class="ph-card__meta">what the system shows instead</span></div>
       <div id="by-why"></div>
     </section>
   </div>
   <section class="ph-card ph-card--flush">
-    <div class="ph-card__head"><h2 class="ph-card__title">Stock takes</h2><span class="ph-card__meta">buckets received in the 30 days before each count, less what had left the store, leaves what was expected on the shelves · click to open one</span></div>
+    <div class="ph-card__head"><h2 class="ph-card__title">Stock Takes</h2><span class="ph-card__meta">buckets received in the 30 days before each count, less what had left the store, leaves what was expected on the shelves · click to open one</span></div>
     <div id="by-take"></div>
   </section>
 </div>

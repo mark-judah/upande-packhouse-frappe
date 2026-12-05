@@ -17,7 +17,7 @@ from collections import defaultdict
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, cint, date_diff, flt, getdate, today
+from frappe.utils import cint, flt
 
 ORDER_TYPE = "Shopping Cart"
 
@@ -172,6 +172,51 @@ def quality_b_sales_farms():
 	return [f for f in sales_farms() if f in with_team and _loading_location(f)[0] == QUALITY_B_LOCATION]
 
 
+def quality_b_teams():
+	"""The Quality B packing teams (Production Settings > Quality B Packing Teams): they pack Quality B orders
+	only, never export ones."""
+	return {
+		r.team
+		for r in frappe.get_cached_doc("Production Settings").get("quality_b_packing_teams") or []
+		if r.team
+	}
+
+
+def after_insert(doc, method=None):
+	"""Sales Order after_insert: a Quality B order placed on the webstore is submitted -- its Grade B buckets
+	allocated, its pick lists made -- when Production Settings > Submit Webstore Orders When Placed is ticked.
+	In the background, once the order is saved, so checkout does not wait on the allocation."""
+	if doc.docstatus != 0 or not is_quality_b(doc):
+		return
+	if not cint(frappe.get_cached_doc("Production Settings").get("quality_b_auto_submit")):
+		return
+	try:
+		frappe.enqueue(
+			"upande_packhouse.quality_b.submit_placed_order",
+			queue="long",
+			enqueue_after_commit=True,
+			sales_order=doc.name,
+		)
+	except Exception:
+		# checkout never fails for it: the order stays a draft for the sales team
+		frappe.log_error(f"Quality B order {doc.name} not queued for submit", frappe.get_traceback())
+
+
+def submit_placed_order(sales_order):
+	"""Submit a webstore Quality B order; one that can't be submitted stays a draft for the sales team."""
+	doc = frappe.get_doc("Sales Order", sales_order)
+	if doc.docstatus != 0:
+		return
+	try:
+		# the webstore placed it as a system action: its buyer has no right to submit
+		doc.flags.ignore_permissions = True
+		doc.submit()
+		frappe.db.commit()  # nosemgrep: frappe-manual-commit -- background job
+	except Exception:
+		frappe.db.rollback()
+		frappe.log_error(f"Quality B order {sales_order} not submitted", frappe.get_traceback())
+
+
 def choose_sales_farm(doc):
 	"""The sales farm that packs `doc`: the one the sales team set (when it can pack Quality B), else the Ravine
 	sales farm whose own Grade B covers most of the order's stems -- fewest buckets to truck in -- the first
@@ -179,6 +224,13 @@ def choose_sales_farm(doc):
 	station lists) reads first."""
 	if not frappe.db.has_column("Sales Order", PROCESSING_FIELD):
 		return None
+	# Production Settings > Quality B Sales Farm: every Quality B order is packed there, its buckets from other
+	# farms trucked in
+	fixed = frappe.get_cached_doc("Production Settings").get("quality_b_sales_farm")
+	if fixed:
+		if doc.get(PROCESSING_FIELD) != fixed:
+			doc.db_set(PROCESSING_FIELD, fixed, update_modified=False)
+		return fixed
 	farms = quality_b_sales_farms()
 	current = doc.get(PROCESSING_FIELD)
 	if current in farms or not farms:
@@ -245,8 +297,9 @@ def grade_b_buckets(item_code, farms):
 def aged_stock(farms=None, delivery_date=None):
 	"""The shelf stock a Quality B order may take, per shelf bucket row (core.stock.bucket_rows) with `qb_free`:
 	a bucket on a discard request (moved to Grade B, or queued for discard) gives its stems no order holds; any
-	other bucket gives its free stems once it is at or past its variety's discard age (Production Settings) on
-	the processing day -- the day before `delivery_date`, else today."""
+	other bucket gives its free stems once it has reached its variety's discard age (Production Settings) --
+	today, whatever the delivery date: an order placed a week ahead must not count fresh export stock as aged
+	(`delivery_date` is kept for the callers)."""
 	from upande_quality.upande_quality.doctype.production_settings.production_settings import (
 		discard_age_resolver,
 	)
@@ -254,12 +307,11 @@ def aged_stock(farms=None, delivery_date=None):
 	from upande_packhouse.api.v2.core import stock
 
 	age_for = discard_age_resolver()
-	ahead = max(0, date_diff(add_days(getdate(delivery_date), -1), today())) if delivery_date else 0
 	out = []
 	for r in stock.bucket_rows(farms=farms):
 		if r.in_discard_request:
 			stems = flt(r.stems) - flt(r.allocated_in_held)
-		elif cint(r.age_days) + ahead >= flt(age_for(r.variety)):
+		elif cint(r.age_days) >= flt(age_for(r.variety)):
 			stems = flt(r.free)
 		else:
 			continue
@@ -787,3 +839,214 @@ def replace_row(pick_list_item, new_bucket_id=None, reason=None, notes=None, far
 		"shelf": b["shelf"],
 		"qty": qty,
 	}
+
+
+# ---- Arriving at the sales farm without a shelf ------------------------------------------------------------
+# A Quality B bucket from a remote farm is never shelved at the sales farm: it is marked arrived (the Issuing
+# screen's Arrived button), which does what shelving there does for an export bucket -- its stems come over to
+# the sales farm's store, its sale posts, its rows leave the transfer, its truck's trip ticks it off -- and it is
+# then issued by scan to be packed.
+
+
+def _coming_rows(opl, hub, bucket=None):
+	"""The pick list's unissued rows still on their way from another farm (of `bucket` only, when given)."""
+	from upande_packhouse.mobile.api import _not_here_yet
+
+	want = (bucket or "").strip().upper()
+	return [
+		r
+		for r in opl.get("table_ytkc") or []
+		if r.bucket
+		and (not want or r.bucket.upper() == want)
+		and not cint(r.issued)
+		and not cint(r.not_found)
+		and _not_here_yet(r, hub)
+	]
+
+
+def _open_quality_b_rows(bucket_id):
+	"""(opl, row) of the submitted Quality B pick lists' unissued rows of `bucket_id`."""
+	names = frappe.db.sql_list(
+		"""SELECT DISTINCT o.name FROM `tabPick List Item` p
+		JOIN `tabOrder Pick List` o ON o.name = p.parent
+		WHERE p.parenttype = 'Order Pick List' AND UPPER(p.bucket) = UPPER(%s)
+		  AND o.quality_b = 1 AND o.docstatus = 1 AND IFNULL(p.issued, 0) = 0""",
+		bucket_id,
+	)
+	return [frappe.get_doc("Order Pick List", n) for n in names]
+
+
+def shelving_block(bucket_id, farm):
+	"""Why `bucket_id` may not go on a shelf at `farm`: a Quality B bucket coming to its sales farm is marked
+	arrived there, never shelved."""
+	from upande_packhouse.mobile.api import _issue_hub
+
+	if not bucket_id or not farm:
+		return None
+	for opl in _open_quality_b_rows(bucket_id):
+		hub = _issue_hub(opl.name)
+		if hub and hub.lower() == farm.lower() and _coming_rows(opl, hub, bucket_id):
+			return _(
+				"Bucket {0} is Quality B ({1}): it is not shelved at {2}. Mark it arrived on Issuing, then issue it."
+			).format(bucket_id, opl.name, hub)
+	return None
+
+
+def _arrive_bucket(opl, hub, bucket, rows, bu):
+	from upande_packhouse import stock_movement as sm
+	from upande_packhouse.api import transfer_control as tc
+	from upande_packhouse.api.remote_transfer.transfer_scheduling import auto_arrive_for_bucket
+	from upande_packhouse.roses_warehouse_map import source_warehouse_for_farm
+
+	frappe.db.sql("SELECT name FROM `tabBucket QR Code` WHERE name = %s FOR UPDATE", bucket)
+	try:
+		tc.record_planned_load_on_arrival(bucket, hub)
+	except Exception:
+		frappe.log_error("Quality B arrival: planned load not recorded", frappe.get_traceback())
+	# the stems come over from the bucket's farm to the sales farm's store, as shelving there posts them
+	sm.ensure_arrival(bucket, bu, names=[r.name for r in rows])
+	store = source_warehouse_for_farm(hub)
+	tracks_origin = bool(frappe.get_meta("Pick List Item").get_field("origin_warehouse"))
+	for r in rows:
+		flags = {"in_transit": 0, "awaiting_transfer": 0, "loaded_in_trolley": 0, "shelved": 1}
+		if tracks_origin:
+			flags["origin_warehouse"] = r.get("origin_warehouse") or r.source_warehouse
+		if store:
+			flags["source_warehouse"] = store
+		frappe.db.set_value("Pick List Item", r.name, flags)
+	auto_arrive_for_bucket(bucket)
+	sm.post_sale_on_arrival(bucket, bu)
+	for bas in frappe.get_all(
+		"Bucket Allocation Status", filters={"bucket_id": bucket, "in_transit": 1}, pluck="name"
+	):
+		doc = frappe.get_doc("Bucket Allocation Status", bas)
+		doc.in_transit = 0
+		doc.shelf_farm = hub
+		doc.available_quantity = flt(doc.total_quantity) - flt(doc.allocated_quantity)
+		doc.flags.ignore_links = True
+		doc.save(ignore_permissions=True)
+	try:
+		tc.auto_receive_trucks_for_bucket(bucket)
+	except Exception:
+		frappe.log_error("Quality B arrival: trip not received", frappe.get_traceback())
+	tc.log_transfer_event(
+		bucket, "Arrived at packhouse", opl=opl.name, farm=hub, details="Quality B: arrived, not shelved"
+	)
+
+
+@frappe.whitelist(methods=["POST"])
+def mark_arrived(opl_name: str, bucket: str | None = None):
+	"""A Quality B pick list's buckets from other farms are in at its sales farm: every one still on its way, or
+	`bucket` only. Returns the buckets marked arrived."""
+	from upande_packhouse import stock_movement as sm
+	from upande_packhouse.mobile.api import _issue_hub
+
+	opl = frappe.get_doc("Order Pick List", opl_name)
+	if not cint(opl.get("quality_b")):
+		frappe.throw(_("{0} is not a Quality B pick list: shelve its buckets.").format(opl.name))
+	if opl.docstatus != 1:
+		frappe.throw(_("{0} is not submitted.").format(opl.name))
+	hub = _issue_hub(opl.name)
+	rows = _coming_rows(opl, hub, bucket)
+	if not rows:
+		if bucket:
+			frappe.throw(_("Bucket {0} is not on its way to {1} for {2}.").format(bucket, hub, opl.name))
+		frappe.throw(_("No bucket of {0} is on its way to {1}.").format(opl.name, hub))
+	by_bucket = defaultdict(list)
+	for r in rows:
+		by_bucket[r.bucket.upper()].append(r)
+	bu = sm.opl_business_unit(opl)
+	for b, its in by_bucket.items():
+		_arrive_bucket(opl, hub, its[0].bucket, its, bu)
+	return {"arrived": sorted(by_bucket), "sales_farm": hub}
+
+
+# ---- Giving back export stock a Quality B order took ---------------------------------------------------------
+# Before aged_stock stopped looking ahead to the processing day, an order placed days ahead counted fresh buckets
+# as aged and took export stock. These release them, deleting and cancelling nothing: the stems go back out of the
+# Sold warehouse by a reversing transfer, the allocation rows are cancelled (kept, flagged) and the pick rows are
+# detached to "<pick list>~released".
+
+
+def _kept(row, age_for):
+	"""Is this pick row's bucket Quality B stock: in a Grade B warehouse, on a discard request, or at its
+	variety's discard age today?"""
+	if "grade b" in (row.source_warehouse or "").lower():
+		return True
+	if frappe.db.sql(
+		"""SELECT 1 FROM `tabDiscard Request Bucket` drb JOIN `tabDiscard Request` dr ON dr.name = drb.parent
+		WHERE drb.parenttype = 'Discard Request' AND dr.docstatus < 2 AND UPPER(drb.bucket_id) = UPPER(%s)
+		  AND IFNULL(drb.discarded, 0) = 0 LIMIT 1""",
+		row.bucket,
+	):
+		return True
+	age = frappe.db.sql(
+		"""SELECT DATEDIFF(CURDATE(), MIN(COALESCE(harvest_date, DATE(date_added)))) FROM `tabShelf Item`
+		WHERE bucket_id = %s AND variety = %s""",
+		(row.bucket, row.item_code),
+	)[0][0]
+	return age is not None and flt(age) >= flt(age_for(row.item_code))
+
+
+def export_rows(sales_order):
+	"""The unissued pick rows of a Quality B order whose buckets are not Quality B stock (see _kept)."""
+	from upande_quality.upande_quality.doctype.production_settings.production_settings import (
+		discard_age_resolver,
+	)
+
+	age_for = discard_age_resolver()
+	rows = frappe.db.sql(
+		"""SELECT p.name, p.parent, p.bucket, p.item_code, p.stem_length, p.stock_qty, p.source_warehouse,
+		          COALESCE(NULLIF(p.sales_order_item, ''), p.custom_sale_order_item) AS soi
+		FROM `tabPick List Item` p JOIN `tabOrder Pick List` o ON o.name = p.parent
+		WHERE p.parenttype = 'Order Pick List' AND o.sales_order = %s AND o.quality_b = 1 AND o.docstatus = 1
+		  AND IFNULL(p.issued, 0) = 0 AND IFNULL(p.issued_offline, 0) = 0""",
+		sales_order,
+		as_dict=True,
+	)
+	return [r for r in rows if r.bucket and r.soi and not _kept(r, age_for)]
+
+
+@frappe.whitelist(methods=["POST"])
+def release_export_stock(sales_order: str, confirm: int = 0):
+	"""Give back the export buckets a Quality B order took. Without `confirm` it only lists them."""
+	from upande_packhouse import stock_movement as sm
+	from upande_packhouse.allocation_plan import resync_fulfilment
+	from upande_packhouse.stale_release import DETACHED, _cancel_allocation, _detach_pick_rows
+
+	frappe.only_for(("System Manager", "Sales Manager"))
+	if frappe.db.get_value("Sales Order", sales_order, "order_type") != ORDER_TYPE:
+		frappe.throw(_("{0} is not a Quality B order.").format(sales_order))
+	rows = export_rows(sales_order)
+	lines = defaultdict(float)
+	for r in rows:
+		lines[(r.soi, r.bucket, r.item_code, r.stem_length or "")] += flt(r.stock_qty)
+	out = {
+		"buckets": len({r.bucket.upper() for r in rows}),
+		"stems": sum(lines.values()),
+		"lines": [
+			{"sales_order_item": s, "bucket": b, "item_code": i, "stem_length": length, "stems": q}
+			for (s, b, i, length), q in sorted(lines.items())
+		],
+	}
+	if not cint(confirm):
+		return out
+	opls = set()
+	for soi, bucket, item, length in lines:
+		sm.reverse_allocation_movement(soi, bucket_id=bucket, item_code=item)
+		_cancel_allocation(soi, bucket, length)
+		opls |= {o for o, _r, _q in _detach_pick_rows(soi, bucket)}
+		resync_fulfilment(soi)
+	for opl in sorted(opls):
+		total = frappe.db.sql(
+			"SELECT COALESCE(SUM(stock_qty), 0) FROM `tabPick List Item` WHERE parent = %s", opl
+		)[0][0]
+		frappe.db.set_value("Order Pick List", opl, "custom_total_stems", total, update_modified=False)
+		frappe.get_doc("Order Pick List", opl).add_comment(
+			"Info", f"Export buckets given back: their rows moved to {opl}{DETACHED}."
+		)
+	for soi in {s for s, _b, _i, _l in lines}:
+		frappe.db.set_value("Sales Order Item", soi, "custom_fully_allocated", 0, update_modified=False)
+	frappe.db.commit()  # nosemgrep: frappe-manual-commit -- one release, saved whole
+	out["released"] = True
+	return out

@@ -469,10 +469,10 @@ tr[data-lineopen]:hover td{background:var(--tint-2)}
 
 <div class="sv-top">
 <nav class="ph-tabs" id="tabs" aria-label="Views">
-  <button class="ph-tab" data-tab="outlook">Order outlook <span class="ph-tab__count" id="tab-orders" hidden></span></button>
+  <button class="ph-tab" data-tab="outlook">Order Outlook <span class="ph-tab__count" id="tab-orders" hidden></span></button>
   <button class="ph-tab" data-tab="board">Stock</button>
-  <button class="ph-tab" data-tab="health">Stale allocations <span class="ph-tab__count" id="tab-health" hidden></span></button>
-  <button class="ph-tab" data-tab="transfers">Stale transfers <span class="ph-tab__count" id="tab-transfers" hidden></span></button>
+  <button class="ph-tab" data-tab="health">Stale Allocations <span class="ph-tab__count" id="tab-health" hidden></span></button>
+  <button class="ph-tab" data-tab="transfers">Stale Transfers <span class="ph-tab__count" id="tab-transfers" hidden></span></button>
 </nav>
 <div class="sv-toolbar">
   <label class="ph-search" for="f-q"><span id="f-q-ic"></span><input id="f-q" type="search" placeholder="Search variety or bucket" autocomplete="off" aria-label="Search variety or bucket"></label>
@@ -532,7 +532,7 @@ tr[data-lineopen]:hover td{background:var(--tint-2)}
   <section class="ph-card sv-hero" id="hero"></section>
 
   <section class="ph-card">
-    <div class="ph-card__head"><h2 class="ph-card__title">What’s blocking sales</h2><span class="ph-card__meta" id="why-meta"></span></div>
+    <div class="ph-card__head"><h2 class="ph-card__title">What’s Blocking Sales</h2><span class="ph-card__meta" id="why-meta"></span></div>
     <div id="why"></div>
   </section>
 
@@ -1051,7 +1051,7 @@ tr[data-lineopen]:hover td{background:var(--tint-2)}
     let date = (pre && pre.date) || st.get("through");
     const lens = sortLens((ov && ov.options && ov.options.lengths) || []);
     const names = ((ov && ov.rows) || []).map((v) => v.variety);
-    const m = PH.modal({ title: "Check availability", sub: "Answer a customer with certainty before you confirm", drawer: true, size: "lg", body: "" });
+    const m = PH.modal({ title: "Check Availability", sub: "Answer a customer with certainty before you confirm", drawer: true, size: "lg", body: "" });
     const b = m.body;
     b.innerHTML = `<datalist id="ck-names">${names.map((n) => `<option value="${esc(n)}"></option>`).join("")}</datalist>
       <div class="sv-sec">What does the customer want?</div>

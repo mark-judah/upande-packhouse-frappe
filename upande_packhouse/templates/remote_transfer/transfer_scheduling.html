@@ -1384,7 +1384,7 @@ function renderTruckModal(){
   var fld=function(k,label,type,ph){ return '<label class="rn-field"><span>'+label+'</span><input type="'+type+'" data-tk="'+k+'" value="'+esc(t[k])+'" placeholder="'+esc(ph||'')+'"'+(type==='number'?' min="1" step="1"':'')+'></label>'; };
   var cap=(parseInt(t.trolleys,10)||0)*(parseInt(t.per,10)||0), internal=t.type!=='dispatch';
   var TYPES=[['internal','Internal transfer truck'],['dispatch','Dispatch truck'],['both','Both']];
-  var html='<div class="dm-card"><div class="dm-hd"><h3>'+(t.existing?'Truck capacity · '+esc(t.plate):'Add truck')+'</h3><button class="sch-x" data-act="tk-cancel" title="Close">×</button></div>'+
+  var html='<div class="dm-card"><div class="dm-hd"><h3>'+(t.existing?'Truck Capacity · '+esc(t.plate):'Add Truck')+'</h3><button class="sch-x" data-act="tk-cancel" title="Close">×</button></div>'+
     '<div class="rn-form">'+(t.existing?'':fld('plate','Registration','text','KDP 283L')+
       '<label class="rn-field"><span>Truck type</span><select data-tk="type">'+TYPES.map(function(x){ return '<option value="'+x[0]+'"'+(x[0]===t.type?' selected':'')+'>'+x[1]+'</option>'; }).join('')+'</select></label>'+
       '<label class="rn-field"><span>Fuel</span><select data-tk="fuel">'+['Diesel','Petrol','Electric','Natural Gas'].map(function(f){ return '<option'+(f===t.fuel?' selected':'')+'>'+f+'</option>'; }).join('')+'</select></label>'+
@@ -1592,7 +1592,7 @@ function renderRoadModal(){
       note=via.length?'A truck between these farms drives via '+via.join(', ')+'.':'No real road connects these farms yet — add the road legs too, or trucks can’t drive this pair.'; cls=via.length?'':' warn'; }
     else note='A truck can drive directly between '+f.from+' and '+f.to+'.';
   }
-  var html='<div class="dm-card"><div class="dm-hd"><h3>'+(f.edit?'Edit route':'Add route')+'</h3><button class="sch-x" data-act="rn-cancel" title="Close">×</button></div>'+
+  var html='<div class="dm-card"><div class="dm-hd"><h3>'+(f.edit?'Edit Route':'Add Route')+'</h3><button class="sch-x" data-act="rn-cancel" title="Close">×</button></div>'+
     '<div class="rn-form">'+
       '<div class="rn-field"><span>From farm</span>'+farmPicker('from',farms,!!f.edit)+'</div>'+
       '<div class="rn-field"><span>To farm</span>'+farmPicker('to',farms,!!f.edit)+'</div>'+
@@ -2103,7 +2103,7 @@ function renderDistModal(){
       }).join('')+
       '</div>'+(!check.ok?'<div class="dm-short-warn">These amounts compete for the same truck space and don’t all fit together. Reduce one of them.</div>':'')+'</div>';
   }
-  var html='<div class="dm-card"><div class="dm-hd"><h3>Distribution plan</h3><button class="sch-x" data-act="dist-cancel" title="Close">×</button></div>'+
+  var html='<div class="dm-card"><div class="dm-hd"><h3>Distribution Plan</h3><button class="sch-x" data-act="dist-cancel" title="Close">×</button></div>'+
     '<div class="dm-body">'+
       truckPickHtml('dist-truck')+
       '<div class="dm-bar"><i style="width:'+pct+'%"></i></div><div class="dm-cap"><b>'+totalUsed+'</b> / '+d.capacity+' buckets used · '+free+' capacity still available · '+d.teamsWith+' team'+(d.teamsWith===1?'':'s')+' · '+(function(){ var o={}; distPortions(d).forEach(function(x){ o[x.opl]=1; }); return Object.keys(o).length; })()+' orders</div>'+
@@ -2514,7 +2514,7 @@ function renderAddTrip(){
         :'<div class="rl-empty">No truck free — add one on the Truck routes tab.</div>')+'</div></div>';
     if(a.err) body+='<div class="rn-note err">'+esc(a.err)+'</div>';
   }
-  var html='<div class="dm-card"><div class="dm-hd"><h3>Add to trip</h3><button class="sch-x" data-at="x" title="Close">×</button></div>'+
+  var html='<div class="dm-card"><div class="dm-hd"><h3>Add to Trip</h3><button class="sch-x" data-at="x" title="Close">×</button></div>'+
     '<div class="rn-form"><div class="rn-note">'+esc(a.order_name)+' · '+esc(a.farm)+(a.portion?' · <b>'+a.open+'</b> bucket'+(a.open===1?'':'s')+' to move':'')+(a.busy?' · saving…':'')+'</div>'+body+'</div>'+
     '<div class="dm-foot"><button class="tbtn" data-at="x">Cancel</button></div></div>';
   var m=$('at-modal');

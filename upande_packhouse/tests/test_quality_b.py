@@ -1,3 +1,5 @@
+import importlib.util
+import unittest
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -226,3 +228,36 @@ class UnitTestQualityBSkipsHeldStems(UnitTestCase):
 		):
 			qb.make_pick_lists(doc)
 		self.assertEqual([a["qty"] for a in made["al"]], [80.0])
+
+
+@unittest.skipUnless(
+	importlib.util.find_spec("upande_quality"), "aged_stock reads the discard age from upande_quality"
+)
+class TestAgedStock(UnitTestCase):
+	def _rows(self):
+		return [
+			frappe._dict(bucket_id="FRESH", variety="Aqua", age_days=0, free=200, in_discard_request=0),
+			frappe._dict(bucket_id="NEARLY", variety="Aqua", age_days=5, free=200, in_discard_request=0),
+			frappe._dict(bucket_id="AGED", variety="Aqua", age_days=6, free=150, in_discard_request=0),
+			frappe._dict(
+				bucket_id="DR",
+				variety="Aqua",
+				age_days=1,
+				stems=100,
+				allocated_in_held=20,
+				in_discard_request=1,
+			),
+		]
+
+	def test_a_week_ahead_order_takes_no_fresh_export_stock(self):
+		from upande_packhouse.api.v2.core import stock
+
+		with (
+			patch.object(stock, "bucket_rows", return_value=self._rows()),
+			patch(
+				"upande_quality.upande_quality.doctype.production_settings.production_settings.discard_age_resolver",
+				return_value=lambda item: 6,
+			),
+		):
+			got = {r.bucket_id: r.qb_free for r in qb.aged_stock(["Kapkolia"], "2026-12-12")}
+		self.assertEqual(got, {"AGED": 150, "DR": 80})

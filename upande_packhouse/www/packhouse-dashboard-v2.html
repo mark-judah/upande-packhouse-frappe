@@ -938,7 +938,7 @@
   function showIssues(opl) {
     const open = (m) => {
       const box = document.createElement("div");
-      PH.modal({ title: "Packing issues", sub: opl, size: "lg", body: box });
+      PH.modal({ title: "Packing Issues", sub: opl, size: "lg", body: box });
       PH.table(box, { columns: [
         { key: "type", label: "Type", html: (v) => PH.html`<span class="ph-badge ph-badge--${v === "Bypass" ? "warn" : "bad"}">${v}</span>` },
         { key: "box_id", label: "Box" }, { key: "reason", label: "Reason", cls: "is-wrap" },

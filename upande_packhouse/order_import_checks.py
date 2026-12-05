@@ -218,16 +218,7 @@ def collect_issues(doc, row_refs=None):
 		for i, it in enumerate(doc.items):
 			if not (it.item_code and it.get("custom_length")):
 				continue
-			per_stem = frappe.db.get_value(
-				"Item Price",
-				{
-					"item_code": it.item_code,
-					"price_list": price_list,
-					"custom_length": it.custom_length,
-					"selling": 1,
-				},
-				"price_list_rate",
-			)
+			per_stem = engine.length_price(it.item_code, price_list, it.custom_length)
 			rate = float(per_stem) * (engine._uom_factor(it.uom) or 1) * fx if per_stem is not None else 0
 			if rate <= 0:
 				unpriced[(it.item_code, it.custom_length)].append(_ref(row_refs, i))

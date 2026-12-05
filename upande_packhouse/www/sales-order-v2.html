@@ -25,7 +25,7 @@
 <div id="v-list">
   <nav class="ph-tabs" id="so-tabs" aria-label="Sales orders">
     <button type="button" class="ph-tab" data-value="list">Orders</button>
-    <button type="button" class="ph-tab" data-value="standing" title="Orders that repeat on a schedule (Auto Repeat)">Standing orders <span class="ph-tab__count" id="tab-standing-count">0</span></button>
+    <button type="button" class="ph-tab" data-value="standing" title="Orders that repeat on a schedule (Auto Repeat)">Standing Orders <span class="ph-tab__count" id="tab-standing-count">0</span></button>
   </nav>
   <div class="ph-filters">
     <div class="ph-pills" id="f-region" title="Order farm"></div>
@@ -70,7 +70,7 @@
       <div id="so-standing-table"></div>
     </section>
     <section class="ph-card ph-card--flush ph-mt">
-      <div class="ph-card__head"><h2 class="ph-card__title">Boxes by delivery day</h2>
+      <div class="ph-card__head"><h2 class="ph-card__title">Boxes by Delivery Day</h2>
         <div class="ph-card__tools"><span class="ph-card__meta">Next 14 days · created orders and those still to appear</span></div></div>
       <div id="so-deliveries"></div>
     </section>
@@ -528,7 +528,7 @@
 
   /* ---- one standing order (drawer) ---- */
   function openStanding(name) {
-    const m = PH.modal({ title: "Standing order", sub: name, body: '<div id="so-sd-body"></div>', size: "xl", drawer: true });
+    const m = PH.modal({ title: "Standing Order", sub: name, body: '<div id="so-sd-body"></div>', size: "xl", drawer: true });
     const host = m.body.querySelector("#so-sd-body");
     PH.skeleton(host, "block", 6);
     call(SO_API + "get_standing_order", { name }, true).then((d) => {
@@ -551,7 +551,7 @@
         <h3 class="ph-section-title">Schedule</h3>
         ${d.status === "Paused" ? '<div class="ph-notice ph-notice--warn"><span>This standing order is paused, so no orders are created and no emails are sent.</span></div>' : ""}
         <div class="ph-table-wrap ph-mb"><table class="ph-table"><thead><tr><th>Order appears</th><th>Delivered</th><th class="is-num">Boxes</th><th class="is-num">Stems</th></tr></thead><tbody>${sched || '<tr><td colspan="4" class="ph-muted">Nothing scheduled.</td></tr>'}</tbody></table></div>
-        <h3 class="ph-section-title">Orders made so far</h3>
+        <h3 class="ph-section-title">Orders Made So Far</h3>
         <div class="ph-table-wrap"><table class="ph-table"><thead><tr><th>Order</th><th>Appeared</th><th>Delivered</th><th class="is-num">Boxes</th><th>Status</th></tr></thead><tbody>${made || '<tr><td colspan="5" class="ph-muted">No orders made yet.</td></tr>'}</tbody></table></div>
         <div class="ph-flex ph-flex--wrap ph-mt">
           <button type="button" class="ph-btn ph-btn--primary" data-sd="edit">Change schedule</button>
@@ -589,7 +589,7 @@
       if (!r.success) return PH.toast(r.error || "Could not build the email.", "bad");
       const body = document.createElement("div");
       body.innerHTML = `<div class="ph-muted ph-mb">To: ${esc((r.to || []).join(", ") || "no address set")}<br>Subject: <strong>${esc(r.subject)}</strong></div><iframe title="Email preview" style="width:100%;height:62vh;border:1px solid var(--hairline);border-radius:var(--r-md);background:#f4f3ef"></iframe>`;
-      PH.modal({ title: "Reminder email", sub: "As it will arrive, using the next order's dates", body, size: "lg" });
+      PH.modal({ title: "Reminder Email", sub: "As it will arrive, using the next order's dates", body, size: "lg" });
       body.querySelector("iframe").srcdoc = r.html;
     });
   }
@@ -784,7 +784,7 @@
     PH.set(host, `
       ${inReview ? "<div data-so-err></div>" : ""}
       <section class="ph-card">
-        <div class="ph-card__head"><h2 class="ph-card__title">Order details</h2>${ro ? `<span class="ph-badge">${esc(docLabel(s))} · read-only</span>` : ""}</div>
+        <div class="ph-card__head"><h2 class="ph-card__title">Order Details</h2>${ro ? `<span class="ph-badge">${esc(docLabel(s))} · read-only</span>` : ""}</div>
         <div class="ph-form">
           ${fld("Customer", `<input class="ph-control" data-ac="customer" value="${esc(s.customer || "")}" placeholder="Search customer…" ${dis}>`, true)}
           ${fld("Currency", `<select class="ph-control" data-sel="currency" ${dis}>${opts(OPTIONS.currencies, s.currency)}</select>`, true)}
@@ -804,7 +804,7 @@
       <section class="ph-kpis" data-totals></section>
       <section class="ph-card">
         <div class="ph-card__head">
-          <div><h2 class="ph-card__title">Line items</h2><div class="ph-card__meta">Straight, Mixed Box and Mixed Bunch lines, same as the Specifications ledger</div></div>
+          <div><h2 class="ph-card__title">Line Items</h2><div class="ph-card__meta">Straight, Mixed Box and Mixed Bunch lines, same as the Specifications ledger</div></div>
           ${ro ? "" : `<div class="ph-card__tools"><button type="button" class="ph-btn ph-btn--sm" data-act="add-spec">${PH.icon("plus")} Add from spec</button></div>`}
         </div>
         <div data-ledger></div>
@@ -1640,7 +1640,7 @@
   function copyOrderToClipboard() {
     const text = snapshotOrderText();
     const m = PH.modal({
-      title: "Copy order", size: "lg",
+      title: "Copy Order", size: "lg",
       body: `<p class="ph-muted ph-mb">Everything below is this order's current state as text — copied to your clipboard automatically where the browser allows it. Keep it somewhere safe (a note, a chat to yourself) and paste it back via “Paste order…” on the orders list to restore this exact draft, lines and all, even after a lost connection or a closed tab.</p>
         <textarea class="ph-control ph-mono" rows="8" readonly data-copy></textarea>`,
       actions: [{ label: "Close" }, { label: "Copy again", primary: true, onClick: (api) => { const ta = api.body.querySelector("[data-copy]"); tryCopyText(ta.value, ta); return false; } }],
@@ -1666,7 +1666,7 @@
   }
   function openRestoreModal() {
     PH.modal({
-      title: "Paste order", size: "lg",
+      title: "Paste Order", size: "lg",
       sub: "Paste the text from a previous “Copy order” to restore that exact draft.",
       body: '<textarea class="ph-control ph-mono" rows="8" placeholder="Paste here…" data-restore></textarea>',
       actions: [
@@ -3643,7 +3643,7 @@
     const body = document.createElement("div");
     bindEditorHost(body);
     REVIEW_MODAL = PH.modal({
-      title: "Review & fix this order",
+      title: "Review & Fix This Order",
       sub: `${label} — fill in what's missing, then Save to retry this order. Picking a variety autofills from its Specification, same as “+ Add from spec”.`,
       body, size: "xl",
       onClose: () => {
