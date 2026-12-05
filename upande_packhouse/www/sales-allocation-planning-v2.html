@@ -1047,6 +1047,18 @@
     const key = stockKey(v, l);
     return '<td class="is-num pg-stockcell" data-stock="' + PH.esc(key) + '">' + (S.stock[key] ? stockSpan(v, l, "") : "") + "</td>";
   }
+  // a line's forecast and stock: its own length's, else the nearest longer length that has some (allocation fills
+  // it from there as a downgrade); `at` is the length the figures are for
+  const cmOf = (l) => parseFloat(l) || 0;
+  function fcFor(v, l) {
+    const all = (board && board.forecast) || [];
+    const has = (f) => (+f.rolling || 0) + (+f.production || 0) + (+f.on_shelf || 0) > 0;
+    const own = all.find((f) => f.variety === v && f.length === l);
+    if (own && has(own)) return Object.assign({}, own, { at: l });
+    const up = all.filter((f) => f.variety === v && cmOf(f.length) > cmOf(l) && has(f)).sort((a, b) => cmOf(a.length) - cmOf(b.length))[0];
+    return up ? Object.assign({}, up, { at: up.length }) : Object.assign({ rolling: 0, production: 0 }, own || {}, { at: l });
+  }
+  const atTag = (f, l) => (f.at !== l ? "<small>" + PH.esc(f.at) + "</small>" : "");
   function fillStockCells(root) {
     PH.$$(".pg-stockcell", root).forEach((td) => {
       if (td.firstChild) return;
@@ -1127,7 +1139,7 @@
     const o = (board.orders || []).find((x) => S.pick && x.sales_order === S.pick.order);
     if (!o) { PH.set($("pg-detail"), '<div class="apx-card"><div class="pg-empty">Choose an order to confirm it.</div></div>'); return; }
     pool = null; ++pseq;
-    const fc = (v, l) => (board.forecast || []).find((f) => f.variety === v && f.length === l) || { rolling: 0, production: 0 };
+    const fc = fcFor;
     const lines = o.lines.filter((x) => openLine(x) && kindOk(x) && cropOk(x));
     const straight = lines.filter((x) => !x.mixed);
     const mixes = {};
@@ -1147,7 +1159,10 @@
         "<td>" + gs.map((g) => '<div class="pg-ghname"><input class="ph-input pg-o-gh" type="number" min="0" step="1" data-gh="' + PH.esc(g.name) + '" value="' + (split[g.name] || 0) + '" aria-label="Stems to confirm from ' + PH.esc(g.label) + '"></div>').join("") + "</td>";
     };
     const head = '<thead><tr><th>Variety</th><th class="is-num">Ordered</th><th class="is-num">Rolling forecast</th><th class="is-num">Production forecast</th>' + (sfOrder ? "<th>Greenhouse</th>" : '<th class="is-num">Total stock</th>') + '<th>Confirm</th><th>Team</th><th class="pg-act"></th></tr></thead>';
-    const fcCells = (x) => '<td class="is-num">' + n(x.ordered) + '</td><td class="is-num">' + n(fc(x.variety, x.length).rolling) + '</td><td class="is-num">' + n(fc(x.variety, x.length).production) + "</td>" + (sfOrder ? "" : stockCell(x.variety, x.length));
+    const fcCells = (x) => {
+      const f = fc(x.variety, x.length);
+      return '<td class="is-num">' + n(x.ordered) + '</td><td class="is-num">' + n(f.rolling) + atTag(f, x.length) + '</td><td class="is-num">' + n(f.production) + atTag(f, x.length) + "</td>" + (sfOrder ? "" : stockCell(x.variety, f.at));
+    };
     const sRows = straight.map((x) => '<tr data-soi="' + PH.esc(x.soi) + '"><td><b>' + PH.esc(x.variety) + "</b> " + PH.esc(x.length) + "<small>straight · " + x.boxes + (x.boxes === 1 ? " box" : " boxes") + "</small></td>" + fcCells(x) +
       confirmCells(x) +
       '<td><select class="ph-select pg-o-team" aria-label="Team for ' + PH.esc(x.variety) + '">' + teamOptions(x.team) + "</select></td>" +
@@ -1178,7 +1193,7 @@
       '<div class="pg-mixfoot" style="justify-content:flex-start;padding:4px 0 0"><label>Team for the whole order <select id="pg-o-allteam" class="ph-select">' + teamOptions("") + "</select></label>" +
       '<button type="button" class="ph-btn ph-btn--primary" id="pg-o-all">Confirm the order</button>' + (done ? '<span class="ph-muted">' + PH.fmt.plural(done, "line") + " already confirmed · on the Confirmation summary</span>" : "") + "</div></div>" +
       '<div class="apx-card apx-tablecard"><div class="ph-table-wrap"><table class="apx-table pg-ltable">' + head + "<tbody>" + sRows + mRows + "</tbody></table></div></div>");
-    loadStockCells($("pg-detail"), lines.map((x) => ({ variety: x.variety, length: x.length })));
+    loadStockCells($("pg-detail"), lines.map((x) => ({ variety: x.variety, length: fcFor(x.variety, x.length).at })));
     // a team for the whole order: every line and mix takes it
     $("pg-o-allteam").onchange = (e) => { if (e.target.value) PH.$$("#pg-detail .pg-o-team").forEach((sel) => { sel.value = e.target.value; sel.dispatchEvent(new Event("change")); }); };
     // the stems box and the greenhouse boxes follow each other: a total typed is split again by forecast, a
@@ -1267,7 +1282,7 @@
     const g = (board.mixes || []).find((x) => S.pick && x.key === S.pick.mix);
     if (!g) { PH.set($("pg-detail"), '<div class="apx-card"><div class="pg-empty">Choose a variety or a mix to confirm it.</div></div>'); return; }
     pool = null; ++pseq;
-    const fc = (v, l) => (board.forecast || []).find((f) => f.variety === v && f.length === l) || { rolling: 0, production: 0 };
+    const fc = fcFor;
     const on = (x) => (basis() === "production" ? fc(x.variety, x.length).production : fc(x.variety, x.length).rolling);
     const boxesOf = (x) => (x.per_box > 0 ? Math.floor(Math.min(x.left, on(x)) / x.per_box + 1e-9) : g.boxes);
     const covered = Math.min(g.boxes, ...g.lines.map(boxesOf));
@@ -1276,7 +1291,7 @@
       [...new Set(others.map((t) => t.sales_farm))].sort().map((f) => '<optgroup label="Packed at ' + PH.esc(f) + '">' + others.filter((t) => t.sales_farm === f).map((t) => "<option" + (t.team === g.team ? " selected" : "") + ' value="' + PH.esc(t.team) + '" data-short="' + PH.esc(t.team) + '">' + PH.esc(t.team) + " · " + PH.esc(f) + "</option>").join("") + "</optgroup>").join("");
     const rows = g.lines.map((x) => {
       const f = fc(x.variety, x.length), b = boxesOf(x);
-      return "<tr><td><b>" + PH.esc(x.variety) + "</b> " + PH.esc(x.length) + '</td><td class="is-num">' + n(x.ordered) + '</td><td class="is-num">' + n(x.per_box) + '</td><td class="is-num">' + n(f.rolling) + '</td><td class="is-num">' + n(f.production) + "</td>" + stockCell(x.variety, x.length) + '<td class="is-num' + (b < g.boxes ? " ph-bad" : "") + '">' + b + " of " + g.boxes + "</td></tr>";
+      return "<tr><td><b>" + PH.esc(x.variety) + "</b> " + PH.esc(x.length) + '</td><td class="is-num">' + n(x.ordered) + '</td><td class="is-num">' + n(x.per_box) + '</td><td class="is-num">' + n(f.rolling) + atTag(f, x.length) + '</td><td class="is-num">' + n(f.production) + atTag(f, x.length) + "</td>" + stockCell(x.variety, f.at) + '<td class="is-num' + (b < g.boxes ? " ph-bad" : "") + '">' + b + " of " + g.boxes + "</td></tr>";
     }).join("");
     PH.set($("pg-detail"), '<div class="apx-card apx-vhead"><div class="apx-vhead__top"><h2>' + PH.esc(g.mix_name || "Mix") + "</h2><span>" + PH.esc(g.customer || "") + " · " + PH.esc(g.order_name || g.sales_order) + " · delivery " + PH.fmt.date(g.delivery_date, true) + "</span></div>" +
       '<div class="pg-tiles pg-tiles--3"><div class="pg-tile"><span>Boxes</span><b>' + g.boxes + '</b></div><div class="pg-tile"><span>Varieties</span><b>' + g.lines.length + '</b></div><div class="pg-tile' + (covered < g.boxes ? " pg-tile--bad" : "") + '"><span>Boxes the ' + (basis() === "production" ? "production" : "rolling") + " forecast fills</span><b>" + covered + "</b></div></div></div>" +
@@ -1284,7 +1299,7 @@
       '<div class="pg-mixfoot"><label>Boxes to confirm <input id="pg-mix-boxes" class="ph-input pg-in" type="number" min="0" max="' + g.boxes + '" step="1" value="' + covered + '"></label>' +
       '<label>Team <select id="pg-mix-team" class="ph-select">' + teamOpts + "</select></label>" +
       '<button type="button" class="ph-btn ph-btn--primary" id="pg-mix-confirm">Confirm the mix</button></div></div>');
-    loadStockCells($("pg-detail"), g.lines.map((x) => ({ variety: x.variety, length: x.length })));
+    loadStockCells($("pg-detail"), g.lines.map((x) => ({ variety: x.variety, length: fcFor(x.variety, x.length).at })));
     $("pg-mix-confirm").onclick = () => {
       const team = $("pg-mix-team").value, boxes = Math.max(0, Math.min(g.boxes, Math.round(+$("pg-mix-boxes").value || 0)));
       if (!team) { $("pg-mix-team").focus(); return PH.toast("Choose a team for this mix first.", "bad"); }
