@@ -2224,11 +2224,11 @@
   function drawAir(d) {
     S.air = d;
     setHead();
-    const tile = (go, label, value, small, bad) => '<button type="button" class="pg-tile pg-tile--btn' + (bad ? " pg-tile--bad" : "") + '" data-air="' + go + '"><span>' + label + "</span><b>" + value + "</b><small>" + small + "</small></button>";
+    const tile = (go, label, value, small, bad) => (go ? '<button type="button" class="pg-tile pg-tile--btn' : '<div class="pg-tile') + (bad ? " pg-tile--bad" : "") + '"' + (go ? ' data-air="' + go + '"' : "") + "><span>" + label + "</span><b>" + value + "</b><small>" + small + "</small>" + (go ? "</button>" : "</div>");
     const boxes = d.boxes.filter((b) => b.boxes || b.ordered_boxes);
     PH.set($("pg-air"), '<div class="pg-tiles pg-tiles--4">' +
       tile("points", "Boxes planned", n(d.total_boxes), "of " + n(d.ordered_boxes) + " ordered", d.no_size.length) +
-      tile("points", "Volume", m3(d.volume), "m³ · " + m3(d.ordered_volume) + " m³ ordered") +
+      tile("", "Volume", m3(d.volume), "m³ · " + m3(d.ordered_volume) + " m³ ordered") +
       tile("trucks", d.picked ? "Trucks" : "Suggested trucks", n(d.plan.length), m3(d.capacity) + " m³" + (d.short_m3 > 0 ? " · " + m3(d.short_m3) + " m³ short" : ""), d.short_m3 > 0) +
       tile("trucks", "Cost", n(d.cost), "KES") + "</div>" +
       tbl('<th>Box type</th><th class="is-num">Boxes planned</th><th class="is-num">Ordered</th><th class="is-num">m³ a box</th><th class="is-num">m³</th>',
