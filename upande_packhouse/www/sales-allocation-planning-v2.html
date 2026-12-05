@@ -2224,20 +2224,27 @@
   function drawAir(d) {
     S.air = d;
     setHead();
-    const tile = (go, label, value, small, bad) => (go ? '<button type="button" class="pg-tile pg-tile--btn' : '<div class="pg-tile') + (bad ? " pg-tile--bad" : "") + '"' + (go ? ' data-air="' + go + '"' : "") + "><span>" + label + "</span><b>" + value + "</b><small>" + small + "</small>" + (go ? "</button>" : "</div>");
+    const tile = (go, label, value, small, bad) => '<button type="button" class="pg-tile pg-tile--btn' + (bad ? " pg-tile--bad" : "") + '" data-air="' + go + '"><span>' + label + "</span><b>" + value + "</b><small>" + small + "</small></button>";
     const boxes = d.boxes.filter((b) => b.boxes || b.ordered_boxes);
     PH.set($("pg-air"), '<div class="pg-tiles pg-tiles--4">' +
-      tile("", "Boxes planned", n(d.total_boxes), "of " + n(d.ordered_boxes) + " ordered", d.no_size.length) +
-      tile("", "Volume", m3(d.volume), "m³ · " + m3(d.ordered_volume) + " m³ ordered") +
+      tile("points", "Boxes planned", n(d.total_boxes), "of " + n(d.ordered_boxes) + " ordered", d.no_size.length) +
+      tile("points", "Volume", m3(d.volume), "m³ · " + m3(d.ordered_volume) + " m³ ordered") +
       tile("trucks", d.picked ? "Trucks" : "Suggested trucks", n(d.plan.length), m3(d.capacity) + " m³" + (d.short_m3 > 0 ? " · " + m3(d.short_m3) + " m³ short" : ""), d.short_m3 > 0) +
       tile("trucks", "Cost", n(d.cost), "KES") + "</div>" +
-      tbl('<th>Delivery point</th><th class="is-num">Boxes planned</th><th class="is-num">Ordered</th><th class="is-num">m³</th>',
-        d.points.length ? d.points.map((p, i) => '<tr class="pg-dprow' + (p.no_size ? " ph-bad" : "") + '" data-dp="' + i + '"><td>' + PH.esc(p.delivery_point || "No delivery point") + '</td><td class="is-num">' + n(p.boxes) + '</td><td class="is-num">' + n(p.ordered_boxes) + '</td><td class="is-num">' + m3(p.m3) + "</td></tr>").join("") : emptyRow(4, "No boxes planned")) +
       tbl('<th>Box type</th><th class="is-num">Boxes planned</th><th class="is-num">Ordered</th><th class="is-num">m³ a box</th><th class="is-num">m³</th>',
         boxes.length ? boxes.map((b) => "<tr" + (b.boxes && b.m3 == null ? ' class="ph-bad"' : "") + "><td>" + PH.esc(b.box_type || "No box type") + '</td><td class="is-num">' + n(b.boxes) + '</td><td class="is-num">' + n(b.ordered_boxes) + '</td><td class="is-num">' + (b.m3_each == null ? "No size" : PH.fmt.qty(b.m3_each, 4)) + '</td><td class="is-num">' + m3(b.m3) + "</td></tr>").join("") : emptyRow(5, "No boxes planned")));
-    $("pg-air").querySelectorAll("tr[data-dp]").forEach((tr) => tr.addEventListener("click", () => openPoint(d.points[+tr.dataset.dp])));
-    $("pg-air").querySelectorAll("[data-air]").forEach((x) => x.addEventListener("click", () => openTruckPicker(d)));
+    $("pg-air").querySelectorAll("[data-air]").forEach((x) => x.addEventListener("click", () => (x.dataset.air === "points" ? openPoints(d) : openTruckPicker(d))));
     requestAnimationFrame(fitGrid);
+  }
+  // the day's planned boxes by delivery point; each opens its own drawer
+  function openPoints(d) {
+    const body = document.createElement("div");
+    body.className = "pg-airdrawer";
+    body.innerHTML = '<div class="pg-tiles pg-tiles--3 pg-airtiles"><div class="pg-tile"><span>Boxes planned</span><b>' + n(d.total_boxes) + "</b><small>of " + n(d.ordered_boxes) + ' ordered</small></div><div class="pg-tile"><span>Volume</span><b>' + m3(d.volume) + "</b><small>m³ · " + m3(d.ordered_volume) + ' m³ ordered</small></div><div class="pg-tile"><span>Delivery points</span><b>' + n(d.points.length) + "</b><small>&nbsp;</small></div></div>" +
+      tbl('<th>Delivery point</th><th class="is-num">Boxes planned</th><th class="is-num">Ordered</th><th class="is-num">m³</th>',
+        d.points.length ? d.points.map((p, i) => '<tr class="pg-dprow' + (p.no_size ? " ph-bad" : "") + '" data-dp="' + i + '"><td>' + PH.esc(p.delivery_point || "No delivery point") + '</td><td class="is-num">' + n(p.boxes) + '</td><td class="is-num">' + n(p.ordered_boxes) + '</td><td class="is-num">' + m3(p.m3) + "</td></tr>").join("") : emptyRow(4, "No boxes planned"));
+    body.querySelectorAll("tr[data-dp]").forEach((tr) => tr.addEventListener("click", () => openPoint(d.points[+tr.dataset.dp])));
+    PH.modal({ title: "Delivery Points · " + (d.location || S.farm), sub: PH.fmt.date(d.delivery_date, true), body, size: "lg", drawer: true });
   }
   // one delivery point: its boxes and volume by box type, and its orders
   function openPoint(p) {
