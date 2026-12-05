@@ -2396,6 +2396,12 @@ def confirm_lines(
 		if not frappe.db.exists("Packing Teams", t):
 			frappe.throw(_("{0} is not a team we know.").format(t))
 	result = guards.check(day, farm, lines)
+	# the lines ordered at a length are confirmed before any shorter line borrows that length's forecast:
+	# a call that confirms both does the exact ones first
+	lines = sorted(
+		lines,
+		key=lambda i: bool(i.get("length")) and i.get("length") != _line(i["sales_order_item"]).custom_length,
+	)
 	cut_day = getdate(day) - timedelta(days=plans.HARVEST_LEAD_DAYS)
 	from upande_packhouse.api.v2.allocation_teams import team_sales_farms
 
@@ -2412,6 +2418,8 @@ def confirm_lines(
 			frappe.throw(_("{0} is not a length we know.").format(length))
 		if str(ln.delivery_date) != day:
 			frappe.throw(_("That order line is for {0}, not {1}.").format(ln.delivery_date, day))
+		if length != ln.custom_length:
+			_longer_only_when_its_orders_are_confirmed(day, farm, ln, length, want)
 		room = max(0.0, flt(ln.ordered_stems) - flt(ln.allocated_stems))
 		# only complete boxes are confirmed: what is asked goes up to the line's next full box (its packrate),
 		# never past what the line has left -- except stems given from one line to another (swap or split): they
@@ -2503,6 +2511,39 @@ def confirm_lines(
 	for p_ in plan_of.values():
 		plans.sequence_orders(p_.name)
 	return {"success": True, "plan": plan.name, "lines": done, "quiet": result["quiet"]}
+
+
+def _longer_only_when_its_orders_are_confirmed(day, farm, ln, length, want):
+	"""A shorter line is confirmed on a longer length's forecast only once every line ordered at that length (same
+	variety, same day) is fully confirmed: the longer stems go to the customers who ordered them first. Taking stems
+	off (a lower total at that length) is never refused."""
+	if availability.length_cm(length) <= availability.length_cm(ln.custom_length):
+		return
+	already = sum(
+		flt(c.stems)
+		for c in plans.live_confirmations(soi=ln.name)
+		if c.variety == ln.item_code and (c.length or "") == (length or "")
+	)
+	if want <= already + 0.0001:
+		return
+	rows, _longer = _pool_rows(_lines_for(day, farm), _planned_by_line(day, farm), ln.item_code, length)
+	owed = [r for r in rows if r["left"] > 0.0001 and r["soi"] != ln.name]
+	if owed:
+		frappe.throw(
+			_(
+				"{0} {1} can be confirmed on {2} only once the {2} orders are fully confirmed. Still to confirm: {3}."
+			).format(
+				ln.item_code,
+				ln.custom_length or "",
+				length,
+				", ".join(
+					"{0} {1} ({2} stems)".format(r["sales_order"], r["customer"] or "", int(r["left"]))
+					for r in owed[:5]
+				)
+				+ (" and {0} more".format(len(owed) - 5) if len(owed) > 5 else ""),
+			),
+			title=_("{0} orders first").format(length),
+		)
 
 
 def _log_confirmed(ln, item, before, want, team, farm, length):
