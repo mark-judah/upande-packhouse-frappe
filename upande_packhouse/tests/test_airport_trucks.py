@@ -1,7 +1,8 @@
 """Airport trucks: the day's planned boxes, their volume, and the trucks that carry them."""
 
+import frappe
 from frappe import _dict
-from frappe.tests import UnitTestCase
+from frappe.tests import IntegrationTestCase, UnitTestCase
 
 from upande_packhouse.api.v2 import airport_trucks as at
 
@@ -199,3 +200,16 @@ class UnitTestAirportTrucks(UnitTestCase):
 		# all: each pickup on the plan of its own location
 		self.assertEqual([r["number_of_boxes"] for r in both[("T1", "Karen")]], [4])
 		self.assertEqual([r["number_of_boxes"] for r in both[("T1", "Ravine")]], [30, 5])
+
+
+class TestSwapTruck(IntegrationTestCase):
+	def test_a_swapped_truck_takes_over_the_plan(self):
+		day = "2030-01-07"
+		old = frappe.get_doc(
+			{"doctype": "Loading Plan", "delivery_date": day, "location": "Ravine", "vehicle": "KBF 149N"}
+		).insert()
+		new = at.swap_truck(old.name, "KAR 025H", day, "Ravine")
+		self.assertEqual(new, f"LP-{day}-Ravine-KAR 025H")
+		self.assertEqual(frappe.db.get_value("Loading Plan", new, "vehicle"), "KAR 025H")
+		self.assertFalse(frappe.db.exists("Loading Plan", old.name))
+		self.assertEqual(frappe.db.count("Loading Plan", {"delivery_date": day}), 1)

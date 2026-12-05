@@ -663,18 +663,34 @@ def set_airport_trucks(
 					key[0], scanned[key[0]], p["plan"]
 				)
 			)
-	for t, loc in sorted(wanted):
+	# a truck swapped for another at the same location keeps its plan: the plan takes the new truck
+	freed = defaultdict(list)
+	for key, p in sorted(have.items(), key=lambda kv: (kv[0][0] in want, kv[0])):
+		if key not in wanted:
+			freed[key[1]].append(p["plan"])
+	before = {t for t, _loc in have}
+	for t, loc in sorted(wanted, key=lambda k: (k[0] in before, k)):
 		name = (have.get((t, loc)) or {}).get("plan")
+		if name and scanned.get(t):
+			continue
+		if not name and freed[loc]:
+			name = swap_truck(freed[loc].pop(0), t, day, loc)
 		doc = frappe.get_doc("Loading Plan", name) if name else frappe.new_doc("Loading Plan")
 		if not name:
 			doc.update({"delivery_date": day, "location": loc, "vehicle": t})
-		if not scanned.get(t):
-			doc.set("loading_plan_items", rows.get((t, loc)) or [])
-		if name and scanned.get(t):
-			continue
+		doc.set("loading_plan_items", rows.get((t, loc)) or [])
 		doc.save() if name else doc.insert()
-	for key, p in have.items():
-		if key not in wanted:
-			# a truck taken off before anything was loaded on it: its plan goes
-			frappe.delete_doc("Loading Plan", p["plan"])
+	for plans in freed.values():
+		for plan in plans:
+			# a truck taken off, with no truck put on in its place, before anything was loaded on it: its plan goes
+			frappe.delete_doc("Loading Plan", plan)
 	return get_airport_trucks(day, farm, dispatch)
+
+
+def swap_truck(plan, truck, day, loc):
+	"""Put `truck` on Loading Plan `plan` in place of its truck, renamed to match (LP-{date}-{location}-{vehicle})."""
+	frappe.db.set_value("Loading Plan", plan, "vehicle", truck)
+	new = f"LP-{day}-{loc}-{truck}"
+	if new != plan and not frappe.db.exists("Loading Plan", new):
+		plan = frappe.rename_doc("Loading Plan", plan, new, force=True, show_alert=False)
+	return plan
