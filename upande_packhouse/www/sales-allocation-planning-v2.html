@@ -492,7 +492,6 @@
   .pg-rec__t td small{display:block;color:var(--ink-mute);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:150px}
   .pg-rec.is-on{border-color:var(--ink,#171717);box-shadow:0 0 0 1px var(--ink,#171717)}
   .pg-rec h4{margin:0;font:600 13px var(--sans)}
-  .pg-rec--none{opacity:.6}
   .pg-airdrawer td small{display:block;color:var(--ink-mute);font-family:var(--sans);font-size:11px}
   .pg-rec__foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:auto;font-size:12px}
   .pg-airdrawer{display:flex;flex-direction:column;gap:16px}
@@ -2274,7 +2273,6 @@
     const recs = d.recommended || [];
     if (!recs.length) return "";
     const card = (o) => {
-      if (!o.possible) return '<div class="pg-rec pg-rec--none"><h4>' + REC_LABEL[o.key] + '</h4><div class="ph-muted">No set of trucks</div></div>';
       const same = recSame(d, o);
       return '<div class="pg-rec pg-rec--link' + (same ? " is-on" : "") + '" data-rec="' + o.key + '" role="button" tabindex="0"><h4>' + REC_LABEL[o.key] + "</h4>" +
         '<table class="pg-rec__t"><thead><tr><th>Truck</th><th class="is-num">m³</th><th class="is-num">Boxes</th><th class="is-num">Full</th></tr></thead><tbody>' +
@@ -2283,7 +2281,9 @@
         '<div class="pg-rec__foot"><span>' + n(o.cost) + " KES</span>" +
         (same ? '<span class="ph-muted">In use</span>' : '<button type="button" class="ph-btn ph-btn--primary ph-btn--sm" data-use="' + o.key + '">Use</button>') + "</div></div>";
     };
-    return '<div class="ph-card pg-recs"><h3>Recommended Trucks</h3><div class="pg-recs__grid">' + recs.map(card).join("") + "</div></div>";
+    const shown = recs.filter((o) => o.possible);
+    if (!shown.length) return "";
+    return '<div class="ph-card pg-recs"><h3>Recommended Trucks</h3><div class="pg-recs__grid">' + shown.map(card).join("") + "</div></div>";
   }
   // one recommendation: each truck with the delivery points it carries; Use saves it as the day's trucks
   function openRec(d, o) {
