@@ -924,7 +924,17 @@ def get_order_filter_options():
 	# separate frappe.call racing against the operator's first click) makes
 	# it structurally impossible for a team <select> to render before the
 	# real list has arrived.
-	rows = frappe.get_all("Packing Teams", fields=["name", "sales_farm", "location"], order_by="name asc")
+	from upande_packhouse.quality_b import quality_b_teams
+
+	# export teams only: a Quality B team packs webstore orders
+	qb_teams = quality_b_teams()
+	rows = [
+		r
+		for r in frappe.get_all(
+			"Packing Teams", fields=["name", "sales_farm", "location"], order_by="name asc"
+		)
+		if r.name not in qb_teams
+	]
 	teams = [r.name for r in rows]
 
 	return {

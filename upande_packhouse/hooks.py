@@ -301,6 +301,8 @@ doc_events = {
 	"Sales Order": {
 		# A Quality B (webstore, Shopping Cart) order gets its pick lists from Grade B buckets.
 		"on_submit": "upande_packhouse.quality_b.on_submit",
+		# ...and, placed on the webstore, is submitted (Production Settings > Submit Webstore Orders When Placed).
+		"after_insert": "upande_packhouse.quality_b.after_insert",
 		# A cancelled or changed line gives back what the allocation plan held for it.
 		"on_cancel": "upande_packhouse.allocation_plan.release_changed_lines",
 		"on_update_after_submit": [
