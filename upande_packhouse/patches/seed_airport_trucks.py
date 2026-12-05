@@ -1,9 +1,10 @@
-"""The airport (dispatch) trucks and their capacity, provider and cost per trip, and the sizes of the box types, from
-Trucks Capacities.xlsx. Only blanks are filled: a truck or box type already set up keeps what it has."""
+"""The airport (dispatch) trucks and their capacity, service provider (a Supplier) and cost per trip, and the sizes of
+the box types, from Trucks Capacities.xlsx. Only blanks are filled: a truck or box type already set up keeps what it
+has (a service provider that is not a Supplier counts as blank). Karen Roses' own truck has no supplier."""
 
 import frappe
 
-# registration, capacity (m3), service provider, cost per trip (KES, less VAT)
+# registration, capacity (m3), service provider, cost per trip (KES, less VAT); "Karen Roses" is our own truck
 TRUCKS = [
 	("KCF 700Z", 70, "Karen Roses", 0),
 	("KDE 138P", 38, "Jambo Frame Trade", 30000),
@@ -40,17 +41,32 @@ BOXES = {
 }
 
 
+# the Excel's provider -> the start of its Supplier's name
+SUPPLIERS = {"Jambo Frame Trade": "Jambo Frame Trade", "Pramukh Transporters": "Pramukh Transport"}
+
+
+def _supplier(provider):
+	"""The Supplier the Excel's provider is, else None (our own truck, or not set up as a Supplier)."""
+	start = SUPPLIERS.get(provider)
+	if not start:
+		return None
+	return frappe.db.get_value("Supplier", {"name": ("like", start + "%")}, "name") or frappe.db.get_value(
+		"Supplier", {"supplier_name": ("like", start + "%")}, "name"
+	)
+
+
 def execute():
 	if not frappe.db.has_column("Vehicle", "custom_capacity_m3"):
 		return
-	for plate, m3, provider, cost in TRUCKS:
+	for plate, m3, provider_name, cost in TRUCKS:
+		provider = _supplier(provider_name)
 		name = frappe.db.get_value("Vehicle", {"license_plate": plate}) or (
 			plate if frappe.db.exists("Vehicle", plate) else None
 		)
 		if not name:
 			doc = frappe.new_doc("Vehicle")
 			doc.license_plate = plate
-			doc.make = provider
+			doc.make = provider_name
 			doc.model = "Airport truck"
 			doc.custom_dispatch_truck = 1
 			doc.custom_capacity_m3 = m3
@@ -68,8 +84,11 @@ def execute():
 		values = {}
 		if not have.custom_capacity_m3:
 			values["custom_capacity_m3"] = m3
-		if not have.custom_service_provider:
+		current = have.custom_service_provider
+		if provider and not (current and frappe.db.exists("Supplier", current)):
 			values["custom_service_provider"] = provider
+		elif current and not frappe.db.exists("Supplier", current):
+			values["custom_service_provider"] = None
 		if not have.custom_trip_cost:
 			values["custom_trip_cost"] = cost
 		if values:

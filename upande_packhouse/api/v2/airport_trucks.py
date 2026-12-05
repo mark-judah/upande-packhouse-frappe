@@ -26,22 +26,38 @@ def box_volumes():
 
 
 def airport_trucks():
-	"""The dispatch trucks with a capacity: [{truck, provider, capacity, cost}]."""
+	"""The dispatch trucks with a capacity: [{truck, supplier, provider, capacity, cost}] -- `supplier` the Supplier
+	that runs it (none for our own truck), `provider` its name."""
 	if not frappe.db.has_column("Vehicle", "custom_capacity_m3"):
 		return []
+	rows = frappe.get_all(
+		"Vehicle",
+		filters={"custom_dispatch_truck": 1, "custom_capacity_m3": (">", 0)},
+		fields=["name", "custom_capacity_m3", "custom_service_provider", "custom_trip_cost"],
+		order_by="name asc",
+	)
+	names = dict(
+		frappe.get_all(
+			"Supplier",
+			filters={
+				"name": (
+					"in",
+					list({r.custom_service_provider for r in rows if r.custom_service_provider}) or [""],
+				)
+			},
+			fields=["name", "supplier_name"],
+			as_list=True,
+		)
+	)
 	return [
 		{
 			"truck": r.name,
-			"provider": r.custom_service_provider or "",
+			"supplier": r.custom_service_provider or "",
+			"provider": names.get(r.custom_service_provider) or r.custom_service_provider or "",
 			"capacity": flt(r.custom_capacity_m3),
 			"cost": flt(r.custom_trip_cost),
 		}
-		for r in frappe.get_all(
-			"Vehicle",
-			filters={"custom_dispatch_truck": 1, "custom_capacity_m3": (">", 0)},
-			fields=["name", "custom_capacity_m3", "custom_service_provider", "custom_trip_cost"],
-			order_by="name asc",
-		)
+		for r in rows
 	]
 
 
