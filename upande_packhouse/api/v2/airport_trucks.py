@@ -128,7 +128,7 @@ def pack(points, trucks, floor=0.0, max_steps=MAX_STEPS):
 		if steps[0] > max_steps:
 			return False
 		# what is still to load must be able to bring every truck up to its floor
-		if sum(max(0.0, floor * c - ld) for c, ld in zip(caps, loads)) > left[i] + 1e-6:
+		if sum(max(0.0, floor * c - ld) for c, ld in zip(caps, loads, strict=True)) > left[i] + 1e-6:
 			return False
 		if i == len(pts):
 			return all(bins)
@@ -154,7 +154,7 @@ def pack(points, trucks, floor=0.0, max_steps=MAX_STEPS):
 def _loaded(key, trucks, bins, short=None):
 	"""A set of trucks with the delivery points each carries: {key, possible, trucks, capacity, cost, pct, left_m3}."""
 	rows = []
-	for t, b in sorted(zip(trucks, bins), key=lambda x: (-x[0]["capacity"], x[0]["truck"])):
+	for t, b in sorted(zip(trucks, bins, strict=True), key=lambda x: (-x[0]["capacity"], x[0]["truck"])):
 		load = sum(flt(p["m3"]) for p in b)
 		rows.append(
 			{
