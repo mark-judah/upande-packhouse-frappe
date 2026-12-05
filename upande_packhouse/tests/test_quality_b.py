@@ -1,3 +1,4 @@
+import unittest
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -228,6 +229,15 @@ class UnitTestQualityBSkipsHeldStems(UnitTestCase):
 		self.assertEqual([a["qty"] for a in made["al"]], [80.0])
 
 
+def _has_quality():
+	try:
+		import upande_quality  # noqa: F401
+	except ImportError:
+		return False
+	return True
+
+
+@unittest.skipUnless(_has_quality(), "aged_stock reads the discard age from upande_quality")
 class TestAgedStock(UnitTestCase):
 	def _rows(self):
 		return [

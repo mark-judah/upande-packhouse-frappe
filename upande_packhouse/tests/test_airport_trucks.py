@@ -207,7 +207,7 @@ class TestSwapTruck(IntegrationTestCase):
 		day = "2030-01-07"
 		old = frappe.get_doc(
 			{"doctype": "Loading Plan", "delivery_date": day, "location": "Ravine", "vehicle": "KBF 149N"}
-		).insert()
+		).insert(ignore_links=True)  # a fresh site has no such Vehicle
 		new = at.swap_truck(old.name, "KAR 025H", day, "Ravine")
 		self.assertEqual(new, f"LP-{day}-Ravine-KAR 025H")
 		self.assertEqual(frappe.db.get_value("Loading Plan", new, "vehicle"), "KAR 025H")
