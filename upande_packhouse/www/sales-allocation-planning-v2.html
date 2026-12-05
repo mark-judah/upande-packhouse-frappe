@@ -12,6 +12,7 @@
   <div><h1 class="apx-h1" id="pg-title">Plan</h1><div class="apx-sub" id="pg-sub"></div></div>
   <div class="apx-ctrls">
     <label class="apx-pill">Sales farm<select id="pg-farm" aria-label="Sales farm">{% for f in sales_farms %}<option value="{{ f }}"{% if f == default_farm %} selected{% endif %}>{{ f }}</option>{% endfor %}</select></label>
+    <div class="apx-seg pg-dispatch" id="pg-disp" role="tablist" aria-label="Dispatch from" hidden><button type="button" data-disp="all">All</button><button type="button" data-disp="Ravine">Kapkolia</button><button type="button" data-disp="Karen">Karen</button></div>
     <label class="apx-pill" id="pg-date-wrap"><span id="pg-date-lbl">Delivery</span><input type="date" id="pg-date" aria-label="Delivery date"></label>
     <label class="apx-pill" id="pg-week-wrap">Week<select id="pg-week" aria-label="Week"></select></label>
     <label class="apx-pill" id="pg-okind-wrap">Orders<select id="pg-okind" aria-label="Orders" autocomplete="off"><option value="">Export</option><option value="qualityb">Quality B</option><option value="seafreight">Sea freight</option></select></label>
@@ -479,6 +480,7 @@
   .pg-airdrawer td.ph-mono{white-space:nowrap}
   .apx #pg-air .pg-airpage .pg-tiles{gap:16px}
   .pg-airfoot{display:flex;justify-content:flex-end}
+  .pg-rec__t td small.pg-rec__stops,.pg-airdrawer small.pg-rec__stops{white-space:normal;max-width:none;color:var(--ink-3)}
   .apx #pg-air .pg-recs{padding:18px 20px;display:flex;flex-direction:column;gap:14px}
   .apx #pg-air .pg-recs h3{margin:0;font:600 16px var(--sans)}
   .pg-recs__grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px}
@@ -489,9 +491,32 @@
   .pg-rec__t th.is-num,.pg-rec__t td.is-num{text-align:right;white-space:nowrap}
   .pg-rec__t td{padding:4px 0;border-top:1px solid var(--hairline,#EEE)}
   .pg-rec__t th + th,.pg-rec__t td + td{padding-left:14px}
-  .pg-rec__t td small{display:block;color:var(--ink-mute);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:150px}
+  .pg-rec__t td small{display:block;color:var(--ink-mute);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:96px}
+  .pg-rec__t th + th,.pg-rec__t td + td{padding-left:10px}
   .pg-rec.is-on{border-color:var(--ink,#171717);box-shadow:0 0 0 1px var(--ink,#171717)}
   .pg-rec h4{margin:0;font:600 13px var(--sans)}
+  .ph-overlay--drawer .ph-modal.pg-fit{width:fit-content;min-width:min(480px,100vw);max-width:100vw}
+  .pg-fit .ph-table{width:auto;min-width:100%}
+  .pg-fit .ph-table th,.pg-fit .ph-table td{white-space:nowrap}
+  .pg-tkfilters{display:flex;flex-wrap:wrap;gap:8px}
+  .pg-airdrawer .pg-tile small.ph-bad{color:var(--bad,#c4302b)}
+  .pg-tk[hidden]{display:none}
+  .pg-tks{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}
+  .pg-tk{display:flex;flex-direction:column;gap:6px;border:1px solid var(--hairline,#E4E0D8);border-radius:14px;padding:12px 14px;background:#fff;cursor:pointer}
+
+  .pg-tk{position:relative;border-width:2px;border-color:transparent;box-shadow:inset 0 0 0 1px var(--hairline,#E4E0D8)}
+  .pg-tk:not(.is-on):not(.is-locked):hover{box-shadow:inset 0 0 0 1px var(--ink-mute,#8a8780)}
+  .pg-tk.is-on{border-color:var(--ink,#171717);box-shadow:none;background:#EEF6EF}
+  .pg-tk.is-on::after{content:"Selected";position:absolute;top:10px;right:12px;font:600 10px var(--sans);letter-spacing:.6px;text-transform:uppercase;color:#fff;background:var(--ink,#171717);border-radius:999px;padding:3px 8px}
+  .pg-tk.is-on .pg-tk__head em{display:none}
+  .pg-tk.is-locked{opacity:.55;cursor:default}
+  .pg-tk__head{display:flex;align-items:center;gap:8px}
+  .pg-tk__head b{font-size:14px}
+  .pg-tk__head em{margin-left:auto;font-style:normal;font-size:11px;color:var(--ink-mute)}
+  .pg-tk__prov{color:var(--ink-mute);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .pg-tk__grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px 10px;margin-top:2px}
+  .pg-tk__grid span{display:block;font:500 10px var(--sans);text-transform:uppercase;letter-spacing:.8px;color:var(--ink-mute)}
+  .pg-tk__grid b{font-size:13px;font-weight:600;white-space:nowrap}
   .pg-airdrawer tr.pg-rec-truck td{background:var(--tint,#F6F4EF);font-weight:600}
   .pg-airdrawer tr.pg-rec-dp td:first-child{padding-left:28px}
   .pg-airdrawer td small{display:block;color:var(--ink-mute);font-family:var(--sans);font-size:11px}
@@ -759,7 +784,8 @@
     $("pg-group").hidden = S.orderKind === "seafreight";
     paintWeek();
     paintDate();
-    $("pg-farm").closest("label").hidden = S.mode === "people" || S.mode === "summary" || PLAN_MODES.includes(S.mode);
+    $("pg-farm").closest("label").hidden = S.mode === "people" || S.mode === "summary" || S.mode === "airport" || PLAN_MODES.includes(S.mode);
+    $("pg-disp").hidden = S.mode !== "airport";
     PH.$$("#pg-modes button").forEach((x) => x.classList.toggle("is-on", x.dataset.value === (tabOf[S.mode] || S.mode)));
   }
   // the plan's two panes fill the window below the header, so only they scroll
@@ -2228,10 +2254,16 @@
 
   /* ── Airport trucks: the day's planned boxes by box type, their volume, and the trucks to the airport. ── */
   let airSeq = 0;
+  $("pg-disp").addEventListener("click", (e) => {
+    const x = e.target.closest("[data-disp]");
+    if (!x || (S.air && x.dataset.disp === S.air.dispatch)) return;
+    S.airDispatch = x.dataset.disp;
+    loadAir();
+  });
   function loadAir() {
     const my = ++airSeq;
     PH.set($("pg-air"), '<div class="ph-card" style="padding:16px">' + skTable(4) + "</div>");
-    return pgCall("upande_packhouse.api.v2.airport_trucks.get_airport_trucks", { delivery_date: S.date, farm: S.farm }, { silent: true })
+    return pgCall("upande_packhouse.api.v2.airport_trucks.get_airport_trucks", { delivery_date: S.date, farm: S.farm, dispatch: S.airDispatch || "" }, { silent: true })
       .then((d) => { if (my === airSeq && d) drawAir(d); })
       .catch(() => PH.set($("pg-air"), '<div class="ph-card"><div class="pg-empty">Could not load the trucks.</div></div>'));
   }
@@ -2243,14 +2275,15 @@
     setHead();
     const tile = (go, label, value, small, bad) => (go ? '<button type="button" class="pg-tile pg-tile--btn' : '<div class="pg-tile') + (bad ? " pg-tile--bad" : "") + '"' + (go ? ' data-air="' + go + '"' : "") + "><span>" + label + "</span><b>" + value + "</b><small>" + small + "</small>" + (go ? "</button>" : "</div>");
     const boxes = d.boxes.filter((b) => b.boxes || b.ordered_boxes);
+    PH.$$("#pg-disp button").forEach((x) => x.classList.toggle("is-on", x.dataset.disp === d.dispatch));
     PH.set($("pg-air"), '<div class="pg-tiles pg-tiles--4">' +
       tile("points", "Boxes planned", n(d.total_boxes), "of " + n(d.ordered_boxes) + " ordered", d.no_size.length) +
       tile("", "Volume", m3(d.volume), "m³ · " + m3(d.ordered_volume) + " m³ ordered") +
-      tile("trucks", d.picked ? "Trucks" : "Suggested trucks", n(d.plan.length), m3(d.capacity) + " m³" + (d.short_m3 > 0 ? " · " + m3(d.short_m3) + " m³ short" : ""), d.short_m3 > 0) +
-      tile("trucks", "Cost", n(d.cost), "KES") + "</div>" + recommendedHtml(d) +
+      tile("trucks", "Trucks", n(d.plan.length), m3(d.capacity) + " m³" + (d.short_m3 > 0 ? " · " + m3(d.short_m3) + " m³ short" : ""), d.short_m3 > 0) +
+      tile("cost", "Cost", n(d.cost), "KES") + "</div>" + recommendedHtml(d) +
       tbl('<th>Box type</th><th class="is-num">Boxes planned</th><th class="is-num">Ordered</th><th class="is-num">m³ a box</th><th class="is-num">m³</th>',
         boxes.length ? boxes.map((b) => "<tr" + (b.boxes && b.m3 == null ? ' class="ph-bad"' : "") + "><td>" + PH.esc(b.box_type || "No box type") + '</td><td class="is-num">' + n(b.boxes) + '</td><td class="is-num">' + n(b.ordered_boxes) + '</td><td class="is-num">' + (b.m3_each == null ? "No size" : PH.fmt.qty(b.m3_each, 4)) + '</td><td class="is-num">' + m3(b.m3) + "</td></tr>").join("") : emptyRow(5, "No boxes planned")));
-    $("pg-air").querySelectorAll("[data-air]").forEach((x) => x.addEventListener("click", () => (x.dataset.air === "points" ? openPoints(d) : openTruckPicker(d))));
+    $("pg-air").querySelectorAll("[data-air]").forEach((x) => x.addEventListener("click", () => (x.dataset.air === "points" ? openPoints(d) : x.dataset.air === "cost" ? openCost(d) : openTruckPicker(d))));
     const recOf = (key) => (d.recommended || []).find((r) => r.key === key);
     $("pg-air").querySelectorAll("[data-rec]").forEach((x) => {
       x.addEventListener("click", (e) => { if (!e.target.closest("[data-use]")) openRec(d, recOf(x.dataset.rec)); });
@@ -2259,33 +2292,37 @@
     $("pg-air").querySelectorAll("[data-use]").forEach((x) => x.addEventListener("click", () => {
       const o = recOf(x.dataset.use);
       x.disabled = true;
-      pgCall("upande_packhouse.api.v2.airport_trucks.set_airport_trucks", { delivery_date: d.delivery_date, farm: S.farm, trucks: JSON.stringify(o.trucks.map((t) => t.truck)) })
+      pgCall("upande_packhouse.api.v2.airport_trucks.set_airport_trucks", { delivery_date: d.delivery_date, farm: S.farm, dispatch: d.dispatch, trucks: JSON.stringify(o.trucks.map((t) => t.truck)) })
         .then((r) => { if (r) { drawAir(r); PH.toast("Trucks saved", "good"); } })
         .catch(() => { x.disabled = false; });
     }));
     requestAnimationFrame(fitGrid);
   }
   // the recommended trucks: one truck for everything, two or more each at least so full, trucks all full
-  const REC_LABEL = { one: "One Truck", share50: "2+ Trucks · Each 50%+ Full", share70: "2+ Trucks · Each 70%+ Full", share80: "2+ Trucks · Each 80%+ Full", share100: "2+ Trucks · Each 100% Full" };
+  const recLabel = (o) => o.pct + "% Full · " + n(o.trucks.length) + (o.trucks.length === 1 ? " Truck" : " Trucks");
   const recSame = (d, o) => {
     const picked = new Set(d.trucks.filter((t) => t.picked).map((t) => t.truck));
     return picked.size && o.trucks.length === picked.size && o.trucks.every((t) => picked.has(t.truck));
   };
   function recommendedHtml(d) {
     const recs = d.recommended || [];
-    if (!recs.length) return "";
     const card = (o) => {
       const same = recSame(d, o);
-      return '<div class="pg-rec pg-rec--link' + (same ? " is-on" : "") + '" data-rec="' + o.key + '" role="button" tabindex="0"><h4>' + REC_LABEL[o.key] + "</h4>" +
+      return '<div class="pg-rec pg-rec--link' + (same ? " is-on" : "") + '" data-rec="' + o.key + '" role="button" tabindex="0"><h4>' + recLabel(o) + "</h4>" +
         '<table class="pg-rec__t"><thead><tr><th>Truck</th><th class="is-num">m³</th><th class="is-num">Boxes</th><th class="is-num">Full</th></tr></thead><tbody>' +
-        o.trucks.map((t) => '<tr><td><b class="ph-mono">' + PH.esc(t.truck) + "</b><small>" + PH.esc(t.provider || "") + '</small></td><td class="is-num">' + m3(t.load) + " / " + m3(t.capacity) + '</td><td class="is-num">' + n(t.boxes) + '</td><td class="is-num">' + t.pct + "%</td></tr>").join("") +
+        o.trucks.map((t) => '<tr><td><b class="ph-mono">' + PH.esc(t.truck) + "</b><small>" + PH.esc(t.provider || "") + "</small>" + (t.stops && t.stops.length > 1 ? '<small class="pg-rec__stops">' + t.stops.map((x) => PH.esc(x.pickup) + " " + m3(x.m3) + " m³").join(" → ") + "</small>" : "") + '</td><td class="is-num">' + m3(t.load) + " / " + m3(t.capacity) + '</td><td class="is-num">' + n(t.boxes) + '</td><td class="is-num">' + t.pct + "%</td></tr>").join("") +
         "</tbody></table>" +
         '<div class="pg-rec__foot"><span>' + n(o.cost) + " KES</span>" +
         (same ? '<span class="ph-muted">In use</span>' : '<button type="button" class="ph-btn ph-btn--primary ph-btn--sm" data-use="' + o.key + '">Use</button>') + "</div></div>";
     };
     const shown = recs.filter((o) => o.possible);
-    if (!shown.length) return "";
-    return '<div class="ph-card pg-recs"><h3>Recommended Trucks</h3><div class="pg-recs__grid">' + shown.map(card).join("") + "</div></div>";
+    const truckTable = (rows) => '<table class="pg-rec__t"><thead><tr><th>Truck</th><th class="is-num">m³</th><th class="is-num">Boxes</th><th class="is-num">Full</th></tr></thead><tbody>' +
+      rows.map((t) => '<tr><td><b class="ph-mono">' + PH.esc(t.truck) + "</b><small>" + PH.esc(t.provider || "") + '</small></td><td class="is-num">' + m3(t.load) + " / " + m3(t.capacity) + '</td><td class="is-num">' + n(t.boxes) + '</td><td class="is-num' + (t.capacity && t.load / t.capacity < 0.9 - 1e-9 ? " ph-bad" : "") + '">' + t.pct + "%</td></tr>").join("") + "</tbody></table>";
+    const own = d.picked
+      ? '<div class="pg-rec pg-rec--own is-on"><h4>Planned Truck' + (d.plan.length === 1 ? "" : "s") + "</h4>" + truckTable(d.plan) +
+        '<div class="pg-rec__foot"><span>' + n(d.cost) + ' KES</span><button type="button" class="ph-btn ph-btn--primary ph-btn--sm" data-air="trucks">Update</button></div></div>'
+      : '<div class="pg-rec pg-rec--own"><h4>Plan Trucks</h4><div class="pg-rec__foot"><span></span><button type="button" class="ph-btn ph-btn--primary ph-btn--sm" data-air="trucks">Plan</button></div></div>';
+    return '<div class="ph-card pg-recs"><h3>Recommended Trucks</h3><div class="pg-recs__grid">' + shown.map(card).join("") + own + "</div></div>";
   }
   // one recommendation: each truck with the delivery points it carries; Use saves it as the day's trucks
   function openRec(d, o) {
@@ -2295,11 +2332,26 @@
       '<div class="pg-tile"><span>Full</span><b>' + o.pct + "%</b><small>&nbsp;</small></div>" +
       '<div class="pg-tile"><span>Cost</span><b>' + n(o.cost) + "</b><small>KES</small></div></div>" +
       tbl('<th>Truck · delivery point</th><th class="is-num">m³</th><th class="is-num">Boxes</th><th class="is-num">Full</th><th class="is-num">Cost (KES)</th>',
-        o.trucks.map((t) => '<tr class="pg-rec-truck"><td><b class="ph-mono">' + PH.esc(t.truck) + "</b><small>" + PH.esc(t.provider || "") + '</small></td><td class="is-num">' + m3(t.load) + " / " + m3(t.capacity) + '</td><td class="is-num">' + n(t.boxes) + '</td><td class="is-num">' + t.pct + '%</td><td class="is-num">' + n(t.cost) + "</td></tr>" +
-          (t.point_rows || []).map((p) => '<tr class="pg-rec-dp"><td>' + PH.esc(p.delivery_point) + '</td><td class="is-num">' + m3(p.m3) + '</td><td class="is-num">' + n(p.boxes) + "</td><td></td><td></td></tr>").join("")).join("")) + "</div>";
+        o.trucks.map((t) => '<tr class="pg-rec-truck"><td><b class="ph-mono">' + PH.esc(t.truck) + "</b><small>" + PH.esc(t.provider || "") + "</small>" + (t.stops && t.stops.length > 1 ? '<small class="pg-rec__stops">' + t.stops.map((x) => PH.esc(x.pickup) + " " + m3(x.m3) + " m³").join(" → ") + "</small>" : "") + '</td><td class="is-num">' + m3(t.load) + " / " + m3(t.capacity) + '</td><td class="is-num">' + n(t.boxes) + '</td><td class="is-num">' + t.pct + '%</td><td class="is-num">' + n(t.cost) + "</td></tr>" +
+          (t.point_rows || []).map((p) => '<tr class="pg-rec-dp"><td>' + PH.esc(p.delivery_point) + (p.pickups && Object.keys(p.pickups).length > 1 ? "<small>" + Object.entries(p.pickups).map(([k, v]) => PH.esc(k) + " " + m3(v.m3)).join(" · ") + "</small>" : "") + '</td><td class="is-num">' + m3(p.m3) + '</td><td class="is-num">' + n(p.boxes) + "</td><td></td><td></td></tr>").join("")).join("")) + "</div>";
     const same = recSame(d, o);
-    PH.modal({ title: REC_LABEL[o.key], sub: (d.location || S.farm) + " · " + PH.fmt.date(d.delivery_date, true), body, size: "xl", drawer: true,
-      actions: same ? [{ label: "Close" }] : [{ label: "Cancel" }, { label: "Use", primary: true, onClick: () => pgCall("upande_packhouse.api.v2.airport_trucks.set_airport_trucks", { delivery_date: d.delivery_date, farm: S.farm, trucks: JSON.stringify(o.trucks.map((t) => t.truck)) }).then((r) => { if (r) { drawAir(r); PH.toast("Trucks saved", "good"); } }) }] });
+    const rm = PH.modal({ title: recLabel(o), sub: (d.location || S.farm) + " · " + PH.fmt.date(d.delivery_date, true), body, size: "lg", drawer: true,
+      actions: same ? [{ label: "Close" }] : [{ label: "Cancel" }, { label: "Use", primary: true, onClick: () => pgCall("upande_packhouse.api.v2.airport_trucks.set_airport_trucks", { delivery_date: d.delivery_date, farm: S.farm, dispatch: d.dispatch, trucks: JSON.stringify(o.trucks.map((t) => t.truck)) }).then((r) => { if (r) { drawAir(r); PH.toast("Trucks saved", "good"); } }) }] });
+    rm.el.classList.add("pg-fit");
+  }
+  // the trucks' cost per customer: each truck's cost shared by the space each order takes on it
+  function openCost(d) {
+    const cs = d.customers || [];
+    const body = '<div class="pg-airdrawer"><div class="pg-tiles pg-tiles--3 pg-airtiles">' +
+      '<div class="pg-tile"><span>Cost</span><b>' + n(d.cost) + "</b><small>KES</small></div>" +
+      '<div class="pg-tile"><span>Customers</span><b>' + n(cs.length) + "</b><small>&nbsp;</small></div>" +
+      '<div class="pg-tile"><span>Trucks</span><b>' + n(d.plan.length) + "</b><small>" + PH.esc(d.plan.map((t) => t.truck).join(", ")) + "</small></div></div>" +
+      tbl('<th>Customer · order</th><th>Truck</th><th class="is-num">Boxes</th><th class="is-num">m³</th><th class="is-num">Share</th><th class="is-num">Cost (KES)</th>',
+        cs.length ? cs.map((c) => '<tr class="pg-rec-truck"><td>' + PH.esc(c.customer) + '</td><td></td><td class="is-num">' + n(c.boxes) + '</td><td class="is-num">' + m3(c.m3) + '</td><td class="is-num">' + PH.fmt.qty(c.share, 1) + '%</td><td class="is-num">' + n(Math.round(c.cost)) + "</td></tr>" +
+          c.orders.map((o) => '<tr class="pg-rec-dp"><td class="ph-mono">' + PH.esc(o.sales_order) + "<small>" + PH.esc(o.delivery_point) + '</small></td><td class="ph-mono">' + PH.esc(o.truck) + '</td><td class="is-num">' + n(o.boxes) + '</td><td class="is-num">' + m3(o.m3) + '</td><td></td><td class="is-num">' + n(Math.round(o.cost)) + "</td></tr>").join("")).join("")
+          : emptyRow(6, d.plan.length ? "No boxes on the trucks" : "No trucks")) + "</div>";
+    const m = PH.modal({ title: "Cost per Customer · " + (d.location || S.farm), sub: PH.fmt.date(d.delivery_date, true), body, size: "lg", drawer: true });
+    m.el.classList.add("pg-fit");
   }
   // the day's planned boxes by delivery point; each opens its own drawer
   function openPoints(d) {
@@ -2327,42 +2379,69 @@
     const row = (t) => {
       const locked = !!t.elsewhere || (t.picked && t.orders > 0);
       const note = t.elsewhere ? "On " + t.elsewhere : t.orders ? n(t.orders) + " orders loaded" : suggested.has(t.truck) ? "Suggested" : "";
-      return '<tr data-row="' + PH.esc(t.truck) + '"><td><input type="checkbox" class="pg-ck" data-truck="' + PH.esc(t.truck) + '"' + (ticks.has(t.truck) ? " checked" : "") + (locked ? " disabled" : "") + ' aria-label="' + PH.esc(t.truck) + '"></td><td class="ph-mono is-strong">' + PH.esc(t.truck) + "</td><td>" + PH.esc(t.provider) + '</td><td class="is-num">' + m3(t.capacity) + '</td><td class="is-num" data-boxes></td><td class="is-num" data-load></td><td class="is-num" data-full></td><td class="is-num">' + n(t.cost) + '</td><td class="ph-muted">' + PH.esc(note) + "</td></tr>";
+      const f = (label, attr) => '<div><span>' + label + "</span><b " + attr + "></b></div>";
+      return '<label class="pg-tk' + (ticks.has(t.truck) ? " is-on" : "") + (locked ? " is-locked" : "") + '" data-row="' + PH.esc(t.truck) + '">' +
+        '<div class="pg-tk__head"><input type="checkbox" class="pg-ck" data-truck="' + PH.esc(t.truck) + '"' + (ticks.has(t.truck) ? " checked" : "") + (locked ? " disabled" : "") + ' aria-label="' + PH.esc(t.truck) + '">' +
+        '<b class="ph-mono">' + PH.esc(t.truck) + "</b>" + (note ? '<em>' + PH.esc(note) + "</em>" : "") + "</div>" +
+        '<small class="pg-tk__prov">' + PH.esc(t.provider || "—") + "</small>" +
+        '<div class="pg-tk__grid"><div><span>Capacity</span><b>' + m3(t.capacity) + " m³</b></div>" + f("Boxes", "data-boxes") + f("Load", "data-load") + f("Full", "data-full") +
+        "<div><span>Cost</span><b>" + n(t.cost) + " KES</b></div></div></label>";
     };
     const body = document.createElement("div");
     body.className = "pg-airdrawer";
+    const providers = [...new Set(sorted.map((t) => t.provider || ""))].sort();
     body.innerHTML = '<div class="pg-tiles pg-tiles--4 pg-airtiles" data-sum></div>' +
-      tbl('<th></th><th>Truck</th><th>Service provider</th><th class="is-num">Capacity m³</th><th class="is-num">Boxes</th><th class="is-num">Load m³</th><th class="is-num">Full</th><th class="is-num">Cost (KES)</th><th></th>', sorted.length ? sorted.map(row).join("") : emptyRow(9, "No dispatch trucks with a capacity"));
+      '<div class="ph-filters pg-tkfilters"><select class="ph-select" data-f="truck" aria-label="Truck"><option value="">All trucks</option>' + sorted.map((t) => '<option value="' + PH.esc(t.truck) + '">' + PH.esc(t.truck) + "</option>").join("") + "</select>" +
+      '<select class="ph-select" data-f="provider" aria-label="Service provider"><option value="*">All providers</option>' + providers.map((v) => '<option value="' + PH.esc(v) + '">' + PH.esc(v || "No provider") + "</option>").join("") + "</select></div>" +
+      (sorted.length ? '<div class="pg-tks">' + sorted.map(row).join("") + "</div>" : '<div class="pg-empty">No dispatch trucks with a capacity</div>');
+    const fTruck = body.querySelector('[data-f="truck"]'), fProv = body.querySelector('[data-f="provider"]');
+    const filter = () => body.querySelectorAll(".pg-tk").forEach((el) => {
+      const t = sorted.find((x) => x.truck === el.dataset.row);
+      el.hidden = (fTruck.value && t.truck !== fTruck.value) || (fProv.value !== "*" && (t.provider || "") !== fProv.value);
+    });
+    fTruck.addEventListener("change", filter);
+    fProv.addEventListener("change", filter);
     const sum = () => {
       const on = sorted.filter((t) => ticks.has(t.truck)), cap = on.reduce((a, t) => a + t.capacity, 0), cost = on.reduce((a, t) => a + t.cost, 0), gap = cap - d.volume;
-      // whole delivery points on the ticked trucks, as saved: the biggest point on the truck with the most room
-      const load = {}, boxes = {}, room = {};
-      on.forEach((t) => { load[t.truck] = 0; boxes[t.truck] = 0; room[t.truck] = t.capacity; });
-      let left = 0;
-      (d.points || []).slice().sort((a, b) => b.m3 - a.m3).forEach((p) => {
-        const t = on.slice().sort((a, b) => room[b.truck] - room[a.truck])[0];
-        if (!t || room[t.truck] < p.m3 - 1e-6) { left += p.m3; return; }
-        room[t.truck] -= p.m3; load[t.truck] += p.m3; boxes[t.truck] += p.boxes;
+      // whole delivery points on the ticked trucks, as saved: the biggest truck first takes the biggest points that
+      // still fit, until none does; then the next truck
+      const load = {}, boxes = {};
+      let rest = (d.points || []).slice().sort((a, b) => b.m3 - a.m3 || String(a.delivery_point).localeCompare(String(b.delivery_point)));
+      on.slice().sort((a, b) => b.capacity - a.capacity || a.truck.localeCompare(b.truck)).forEach((t) => {
+        let room = t.capacity;
+        load[t.truck] = 0; boxes[t.truck] = 0;
+        rest = rest.filter((p) => {
+          if (p.m3 > room + 1e-6) return true;
+          room -= p.m3; load[t.truck] += p.m3; boxes[t.truck] += p.boxes;
+          return false;
+        });
       });
+      const left = rest.reduce((a, p) => a + p.m3, 0);
+      const under = on.filter((t) => t.capacity && load[t.truck] / t.capacity < 0.9 - 1e-9);
       const shortBy = Math.max(left, d.volume - cap);
-      body.querySelectorAll("tr[data-row]").forEach((tr) => {
+      body.querySelectorAll("[data-row]").forEach((tr) => {
         const t = sorted.find((x) => x.truck === tr.dataset.row), l = load[tr.dataset.row];
-        tr.querySelector("[data-boxes]").textContent = l == null ? "" : n(boxes[tr.dataset.row] || 0);
-        tr.querySelector("[data-load]").textContent = l == null ? "" : m3(l);
-        tr.querySelector("[data-full]").textContent = l == null || !t.capacity ? "" : Math.round((100 * l) / t.capacity) + "%";
+        tr.classList.toggle("is-on", ticks.has(tr.dataset.row));
+        tr.querySelector("[data-boxes]").textContent = l == null ? "—" : n(boxes[tr.dataset.row] || 0);
+        tr.querySelector("[data-load]").textContent = l == null ? "—" : m3(l) + " m³";
+        tr.querySelector("[data-full]").textContent = l == null || !t.capacity ? "—" : Math.round((100 * l) / t.capacity) + "%";
+        tr.querySelector("[data-full]").classList.toggle("ph-bad", l != null && !!t.capacity && l / t.capacity < 0.9 - 1e-9);
       });
       body.querySelector("[data-sum]").innerHTML =
         '<div class="pg-tile"><span>Planned</span><b>' + m3(d.volume) + "</b><small>m³ · " + n(d.total_boxes) + " boxes</small></div>" +
         '<div class="pg-tile"><span>Ordered</span><b>' + m3(d.ordered_volume) + "</b><small>m³ · " + n(d.ordered_boxes) + " boxes</small></div>" +
-        '<div class="pg-tile' + (shortBy > 1e-9 ? " pg-tile--bad" : "") + '"><span>' + n(on.length) + (on.length === 1 ? " truck" : " trucks") + "</span><b>" + m3(cap) + "</b><small>m³ · " + (shortBy > 1e-9 ? m3(shortBy) + " m³ left behind" : m3(gap) + " m³ spare") + "</small></div>" +
+        '<div class="pg-tile' + (shortBy > 1e-9 ? " pg-tile--bad" : "") + '"><span>' + n(on.length) + (on.length === 1 ? " truck" : " trucks") + "</span><b>" + m3(cap) + "</b><small>m³ · " + (shortBy > 1e-9 ? m3(shortBy) + " m³ left behind" : m3(gap) + " m³ spare") + "</small>" +
+          (under.length ? '<small class="ph-bad">' + PH.esc(under.map((t) => t.truck).join(", ")) + " under 90% full</small>" : "") + "</div>" +
         '<div class="pg-tile"><span>Cost</span><b>' + n(cost) + "</b><small>KES</small></div>";
     };
     body.addEventListener("change", (e) => { const c = e.target.closest(".pg-ck"); if (!c) return; if (c.checked) ticks.add(c.dataset.truck); else ticks.delete(c.dataset.truck); sum(); });
     sum();
     PH.modal({ title: "Trucks · " + (d.location || S.farm), sub: PH.fmt.date(d.delivery_date, true), body, size: "xl", drawer: true, actions: [
       { label: "Cancel" },
-      { label: "Save", primary: true, onClick: () => pgCall("upande_packhouse.api.v2.airport_trucks.set_airport_trucks", { delivery_date: d.delivery_date, farm: S.farm, trucks: JSON.stringify([...ticks]) }).then((r) => { if (r) { drawAir(r); PH.toast("Trucks saved", "good"); } }) },
+      { label: "Save", primary: true, onClick: () => pgCall("upande_packhouse.api.v2.airport_trucks.set_airport_trucks", { delivery_date: d.delivery_date, farm: S.farm, dispatch: d.dispatch, trucks: JSON.stringify([...ticks]) }).then((r) => { if (r) { drawAir(r); PH.toast("Trucks saved", "good"); } }) },
     ] });
+    PH.searchSelect(fTruck, { placeholder: "Search trucks" });
+    PH.searchSelect(fProv, { placeholder: "Search providers" });
   }
 
   /* ── Team crops: the crops each Packing Team packs, one default, the others its fall-back. ── */

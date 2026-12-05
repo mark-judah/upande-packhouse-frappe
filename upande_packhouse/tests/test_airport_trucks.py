@@ -76,8 +76,8 @@ class UnitTestAirportTrucks(UnitTestCase):
 		pts = [_pt("A", 20, 200), _pt("B", 15, 150), _pt("C", 10, 100)]
 		got, short = at.load_trucks(pts, [FLEET[4], FLEET[1]])  # 35 and 38 m3
 		by = {t["truck"]: sorted(t["points"]) for t in got["trucks"]}
-		# A on the 38 m3 truck; then B and C on the 35 m3 one, which has the most room left each time
-		self.assertEqual(by, {"KDE 138P": ["A"], "KCV 150R": ["B", "C"]})
+		# the 38 m3 truck is filled first (A + B = 35 m3, 92%), the rest goes on the next
+		self.assertEqual(by, {"KDE 138P": ["A", "B"], "KCV 150R": ["C"]})
 		self.assertEqual(short, 0)
 		self.assertEqual(at.load_trucks([_pt("A", 40, 1)], [FLEET[4]])[1], 40.0)
 
@@ -103,32 +103,47 @@ class UnitTestAirportTrucks(UnitTestCase):
 		self.assertEqual([o["sales_order"] for o in points["AIRFLO"]["orders"]], ["SO-1"])
 
 	def recs(self, pts, fleet=FLEET):
-		return {o["key"]: o for o in at.recommend(pts, fleet)}
+		return at.recommend(pts, fleet)
 
-	def test_one_truck_takes_everything_cheapest(self):
-		o = self.recs([_pt("A", 20, 200), _pt("B", 17.1, 171)])["one"]
-		self.assertEqual([t["truck"] for t in o["trucks"]], ["KCF 700Z"])
-		self.assertEqual(o["pct"], 53)
-		self.assertFalse(self.recs([_pt("A", 60, 1), _pt("B", 40, 1)])["one"]["possible"])
+	def test_the_fullest_set_comes_first(self):
+		# 37.1 m3: a 38 m3 truck alone is fuller than the 70 m3 one or any two trucks
+		got = self.recs([_pt("A", 20, 200), _pt("B", 17.1, 171)])
+		self.assertEqual([t["capacity"] for t in got[0]["trucks"]], [38.0])
+		self.assertEqual(got[0]["pct"], 98)
+		self.assertEqual([o["pct"] for o in got], sorted((o["pct"] for o in got), reverse=True))
+		self.assertLessEqual(len(got), at.TOP)
 
-	def test_no_box_left_behind_and_points_never_split(self):
+	def test_every_box_goes_and_points_are_never_split(self):
 		pts = [_pt("P%d" % i, v, int(v * 10)) for i, v in enumerate((14, 12, 10, 9, 8, 7))]  # 60 m3
-		r = self.recs(pts)
-		for key, floor in (("share50", 50), ("share70", 70), ("share80", 80)):
-			o = r[key]
-			self.assertTrue(o["possible"], key)
-			self.assertGreaterEqual(len(o["trucks"]), 2)
+		for o in self.recs(pts):
 			carried = [p for t in o["trucks"] for p in t["points"]]
-			self.assertEqual(
-				sorted(carried), sorted(p["delivery_point"] for p in pts)
-			)  # each point once, all of them
+			self.assertEqual(sorted(carried), sorted(p["delivery_point"] for p in pts))
 			self.assertEqual(sum(t["boxes"] for t in o["trucks"]), sum(p["boxes"] for p in pts))
-			self.assertTrue(all(t["pct"] >= floor for t in o["trucks"]), key)
-			self.assertTrue(all(t["load"] <= t["capacity"] for t in o["trucks"]), key)
+			self.assertTrue(all(0 < t["load"] <= t["capacity"] for t in o["trucks"]))
 
-	def test_a_rule_no_set_of_trucks_can_meet(self):
-		r = self.recs([_pt("A", 20, 200), _pt("B", 17.1, 171)])
-		self.assertFalse(r["share70"]["possible"])  # the smallest two trucks already hold 58 m3
-		self.assertFalse(r["share100"]["possible"])
-		# a point bigger than every truck there is cannot be carried whole by two trucks
-		self.assertFalse(self.recs([_pt("A", 45, 1), _pt("B", 30, 1)], FLEET[1:])["share50"]["possible"])
+	def test_nothing_carries_a_point_bigger_than_every_truck(self):
+		self.assertEqual(self.recs([_pt("A", 80, 1)]), [])
+
+	def test_cost_is_shared_by_the_space_each_order_takes(self):
+		points = [
+			{
+				"delivery_point": "A",
+				"orders": [
+					{"sales_order": "SO-1", "customer": "Oasis", "boxes": 30, "m3": 3.0},
+					{"sales_order": "SO-2", "customer": "Xpol", "boxes": 10, "m3": 1.0},
+				],
+			},
+			{
+				"delivery_point": "B",
+				"orders": [{"sales_order": "SO-3", "customer": "Oasis", "boxes": 20, "m3": 2.0}],
+			},
+		]
+		plan = [
+			{"truck": "T1", "cost": 30000.0, "load": 4.0, "points": ["A"]},
+			{"truck": "T2", "cost": 10000.0, "load": 2.0, "points": ["B"]},
+		]
+		got = {c["customer"]: c for c in at.cost_split(plan, points)}
+		self.assertAlmostEqual(got["Oasis"]["cost"], 30000 * 3 / 4 + 10000)
+		self.assertAlmostEqual(got["Xpol"]["cost"], 30000 * 1 / 4)
+		self.assertAlmostEqual(sum(c["cost"] for c in got.values()), 40000)
+		self.assertEqual([o["truck"] for o in got["Oasis"]["orders"]], ["T1", "T2"])  # dearest first
