@@ -2260,20 +2260,26 @@
     const row = (t) => {
       const locked = !!t.elsewhere || (t.picked && t.orders > 0);
       const note = t.elsewhere ? "On " + t.elsewhere : t.orders ? n(t.orders) + " orders loaded" : suggested.has(t.truck) ? "Suggested" : "";
-      return '<tr data-row="' + PH.esc(t.truck) + '"><td><input type="checkbox" class="pg-ck" data-truck="' + PH.esc(t.truck) + '"' + (ticks.has(t.truck) ? " checked" : "") + (locked ? " disabled" : "") + ' aria-label="' + PH.esc(t.truck) + '"></td><td class="ph-mono is-strong">' + PH.esc(t.truck) + "</td><td>" + PH.esc(t.provider) + '</td><td class="is-num">' + m3(t.capacity) + '</td><td class="is-num" data-load></td><td class="is-num" data-full></td><td class="is-num">' + n(t.cost) + '</td><td class="ph-muted">' + PH.esc(note) + "</td></tr>";
+      return '<tr data-row="' + PH.esc(t.truck) + '"><td><input type="checkbox" class="pg-ck" data-truck="' + PH.esc(t.truck) + '"' + (ticks.has(t.truck) ? " checked" : "") + (locked ? " disabled" : "") + ' aria-label="' + PH.esc(t.truck) + '"></td><td class="ph-mono is-strong">' + PH.esc(t.truck) + "</td><td>" + PH.esc(t.provider) + '</td><td class="is-num">' + m3(t.capacity) + '</td><td class="is-num" data-boxes></td><td class="is-num" data-load></td><td class="is-num" data-full></td><td class="is-num">' + n(t.cost) + '</td><td class="ph-muted">' + PH.esc(note) + "</td></tr>";
     };
     const body = document.createElement("div");
     body.className = "pg-airdrawer";
     body.innerHTML = '<div class="pg-tiles pg-tiles--4 pg-airtiles" data-sum></div>' +
-      tbl('<th></th><th>Truck</th><th>Service provider</th><th class="is-num">Capacity m³</th><th class="is-num">Load m³</th><th class="is-num">Full</th><th class="is-num">Cost (KES)</th><th></th>', sorted.length ? sorted.map(row).join("") : emptyRow(8, "No dispatch trucks with a capacity"));
+      tbl('<th></th><th>Truck</th><th>Service provider</th><th class="is-num">Capacity m³</th><th class="is-num">Boxes</th><th class="is-num">Load m³</th><th class="is-num">Full</th><th class="is-num">Cost (KES)</th><th></th>', sorted.length ? sorted.map(row).join("") : emptyRow(9, "No dispatch trucks with a capacity"));
     const sum = () => {
       const on = sorted.filter((t) => ticks.has(t.truck)), cap = on.reduce((a, t) => a + t.capacity, 0), cost = on.reduce((a, t) => a + t.cost, 0), gap = cap - d.volume;
       // the planned volume on the ticked trucks, the biggest filled first (as saved)
       let left = d.volume;
       const load = {};
       on.slice().sort((a, b) => b.capacity - a.capacity || a.truck.localeCompare(b.truck)).forEach((t) => { load[t.truck] = Math.max(0, Math.min(left, t.capacity)); left -= load[t.truck]; });
+      // the planned boxes each truck carries, by the volume it takes; the last truck loaded takes what rounding leaves
+      const boxes = {};
+      let given = 0;
+      const loaded = on.slice().sort((a, b) => b.capacity - a.capacity || a.truck.localeCompare(b.truck)).filter((t) => load[t.truck] > 0);
+      loaded.forEach((t, i) => { boxes[t.truck] = i === loaded.length - 1 ? Math.max(0, Math.min(d.total_boxes, Math.round((d.total_boxes * (d.volume - Math.max(0, left))) / (d.volume || 1))) - given) : Math.round((d.total_boxes * load[t.truck]) / (d.volume || 1)); given += boxes[t.truck]; });
       body.querySelectorAll("tr[data-row]").forEach((tr) => {
         const t = sorted.find((x) => x.truck === tr.dataset.row), l = load[tr.dataset.row];
+        tr.querySelector("[data-boxes]").textContent = l == null ? "" : n(boxes[tr.dataset.row] || 0);
         tr.querySelector("[data-load]").textContent = l == null ? "" : m3(l);
         tr.querySelector("[data-full]").textContent = l == null || !t.capacity ? "" : Math.round((100 * l) / t.capacity) + "%";
       });
