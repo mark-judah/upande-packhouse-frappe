@@ -2347,7 +2347,7 @@
       '<div class="pg-tile"><span>Customers</span><b>' + n(cs.length) + "</b><small>&nbsp;</small></div>" +
       '<div class="pg-tile"><span>Trucks</span><b>' + n(d.plan.length) + "</b><small>" + PH.esc(d.plan.map((t) => t.truck).join(", ")) + "</small></div></div>" +
       tbl('<th>Customer · order</th><th>Truck</th><th class="is-num">Boxes</th><th class="is-num">m³</th><th class="is-num">Share</th><th class="is-num">Cost (KES)</th>',
-        cs.length ? cs.map((c) => '<tr class="pg-rec-truck"><td>' + PH.esc(c.customer) + '</td><td></td><td class="is-num">' + n(c.boxes) + '</td><td class="is-num">' + m3(c.m3) + '</td><td class="is-num">' + PH.fmt.qty(c.share, 1) + '%</td><td class="is-num">' + n(Math.round(c.cost)) + "</td></tr>" +
+        cs.length ? cs.map((c) => '<tr class="pg-rec-truck"><td>' + PH.esc(c.customer) + '</td><td></td><td class="is-num">' + n(c.boxes) + '</td><td class="is-num">' + m3(c.m3) + '</td><td class="is-num">' + PH.fmt.qty(c.share, 1) + '%</td><td class="is-num">' + n(Math.round(c.cost)) + " KES</td></tr>" +
           c.orders.map((o) => '<tr class="pg-rec-dp"><td class="ph-mono">' + PH.esc(o.sales_order) + "<small>" + PH.esc(o.delivery_point) + '</small></td><td class="ph-mono">' + PH.esc(o.truck) + '</td><td class="is-num">' + n(o.boxes) + '</td><td class="is-num">' + m3(o.m3) + '</td><td></td><td class="is-num">' + n(Math.round(o.cost)) + "</td></tr>").join("")).join("")
           : emptyRow(6, d.plan.length ? "No boxes on the trucks" : "No trucks")) + "</div>";
     const m = PH.modal({ title: "Cost per Customer · " + (d.location || S.farm), sub: PH.fmt.date(d.delivery_date, true), body, size: "lg", drawer: true });
