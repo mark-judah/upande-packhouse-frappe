@@ -1,19 +1,26 @@
-"""Airport trucks: the trucks a delivery day's planned boxes need to get to the airport.
+"""Airport trucks: the trucks a delivery day's planned boxes need to get to the airport, by dispatch location.
 
-The day's planned boxes are the export lines of the sales farm, as far as they are allocated or confirmed on the
-plan: a straight line's planned stems over its stems per box (whole boxes), a mix as many of its boxes as its most
-planned variety fills. Each box takes the volume of its box type (Box Type length x width x height). The trucks are
-the dispatch trucks (Vehicle "Dispatch Truck?") with a capacity in m3: the cheapest per m3 first, and the last load
+A dispatch location (Loading Plan > Location: Ravine, Karen) dispatches the export orders of its sales farms. Its
+planned boxes are those orders' lines as far as they are allocated or confirmed on the plan: a straight line's
+planned stems over its stems per box (whole boxes), a mix as many of its boxes as its most planned variety fills.
+Each box takes the volume of its box type (Box Type length x width x height).
+
+The trucks are the dispatch trucks (Vehicle "Dispatch Truck?") with a capacity in m3. The trucks a planner picks
+for a day are that day's Loading Plans of the location, one per truck: the loading app reads them and fills their
+orders at loading. Until any is picked the cheapest set is suggested: the cheapest per m3 first, and the last load
 on the cheapest truck that takes all of it."""
 
 import math
 from collections import defaultdict
 
 import frappe
+from frappe import _
 from frappe.utils import cint, flt
 
 from upande_packhouse.api.v2 import allocation_playground as pg
 from upande_packhouse.api.v2.allocation_checks import mix_key, per_box
+
+CLOSED = ("Closed", "Completed", "On Hold")
 
 
 def box_volumes():
@@ -76,72 +83,265 @@ def plan_trucks(volume, trucks):
 	return chosen, round(max(0.0, left), 3)
 
 
-def planned_boxes(lines, planned):
-	"""[{box_type, boxes, ordered_boxes}] of `lines`: what is allocated or confirmed (`planned`, _planned_by_line)
-	in whole boxes, and the boxes ordered."""
-	by_type = defaultdict(lambda: {"boxes": 0, "ordered_boxes": 0})
-	mixes = defaultdict(list)
+def load_trucks(volume, trucks):
+	"""`volume` m3 on the trucks picked, the biggest filled first: ([{**truck, load, pct}], m3 none of them takes)."""
+	left, out = flt(volume), []
+	for t in sorted(trucks, key=lambda t: (-t["capacity"], t["truck"])):
+		load = min(max(0.0, left), t["capacity"])
+		out.append(
+			{**t, "load": round(load, 3), "pct": round(100.0 * load / t["capacity"]) if t["capacity"] else 0}
+		)
+		left -= load
+	return out, round(max(0.0, left), 3)
+
+
+def _planned_stems(ln, planned):
+	got = planned.get(ln.name) or {}
+	return min(
+		flt(ln.ordered_stems), flt(ln.allocated_stems) + flt(got.get("real")) + flt(got.get("expected"))
+	)
+
+
+def box_parts(lines, planned):
+	"""[{sales_order, customer, delivery_point, box_type, boxes, ordered_boxes}]: each straight line and each mix of
+	`lines`, its boxes planned (allocated or confirmed, `planned` from _planned_by_line) and ordered."""
+	parts, mixes = [], defaultdict(list)
 	for ln in lines:
 		key = mix_key(ln)
 		if key:
 			mixes[key].append(ln)
 			continue
 		ordered = flt(ln.ordered_stems)
-		got = planned.get(ln.name) or {}
-		stems = min(ordered, flt(ln.allocated_stems) + flt(got.get("real")) + flt(got.get("expected")))
 		size = per_box(ln)
-		row = by_type[ln.custom_box_type or ""]
-		row["ordered_boxes"] += cint(ln.custom_number_of_boxes) or (
-			math.ceil(ordered / size - 1e-9) if size else 0
+		stems = _planned_stems(ln, planned)
+		parts.append(
+			{
+				"ln": ln,
+				"boxes": math.ceil(stems / size - 1e-9) if size and stems > 0 else 0,
+				"ordered_boxes": cint(ln.custom_number_of_boxes)
+				or (math.ceil(ordered / size - 1e-9) if size else 0),
+			}
 		)
-		if size and stems > 0:
-			row["boxes"] += math.ceil(stems / size - 1e-9)
 	for members in mixes.values():
 		boxes = max(cint(m.custom_number_of_boxes) for m in members) or 1
-		share = 0.0
-		for m in members:
-			ordered = flt(m.ordered_stems)
-			got = planned.get(m.name) or {}
-			stems = min(ordered, flt(m.allocated_stems) + flt(got.get("real")) + flt(got.get("expected")))
-			if ordered > 0:
-				share = max(share, stems / ordered)
-		row = by_type[members[0].custom_box_type or ""]
-		row["ordered_boxes"] += boxes
-		row["boxes"] += math.ceil(boxes * share - 1e-9)
+		share = max(
+			(_planned_stems(m, planned) / flt(m.ordered_stems) for m in members if flt(m.ordered_stems) > 0),
+			default=0.0,
+		)
+		parts.append({"ln": members[0], "boxes": math.ceil(boxes * share - 1e-9), "ordered_boxes": boxes})
+	return [
+		{
+			"sales_order": p["ln"].parent,
+			"customer": p["ln"].customer_name or p["ln"].customer or "",
+			"delivery_point": p["ln"].custom_delivery_point or "",
+			"box_type": p["ln"].custom_box_type or "",
+			"boxes": p["boxes"],
+			"ordered_boxes": p["ordered_boxes"],
+		}
+		for p in parts
+	]
+
+
+def by_box_type(parts):
+	"""[{box_type, boxes, ordered_boxes}] of box_parts."""
+	by_type = defaultdict(lambda: {"boxes": 0, "ordered_boxes": 0})
+	for p in parts:
+		by_type[p["box_type"]]["boxes"] += p["boxes"]
+		by_type[p["box_type"]]["ordered_boxes"] += p["ordered_boxes"]
 	return [{"box_type": k, **v} for k, v in sorted(by_type.items())]
+
+
+def planned_boxes(lines, planned):
+	"""[{box_type, boxes, ordered_boxes}] of `lines`, by box type."""
+	return by_box_type(box_parts(lines, planned))
+
+
+def _with_volume(row, vol):
+	each = vol.get(row["box_type"])
+	row["m3_each"] = round(each, 5) if each else None
+	row["m3"] = round(each * row["boxes"], 3) if each else None
+	row["ordered_m3"] = round(each * row["ordered_boxes"], 3) if each else None
+	return row
+
+
+def by_delivery_point(parts, vol):
+	"""[{delivery_point, boxes, ordered_boxes, m3, ordered_m3, box_types: [...], orders: [...]}], most boxes first."""
+	points = {}
+	for p in parts:
+		d = points.setdefault(
+			p["delivery_point"], {"types": defaultdict(lambda: [0, 0]), "orders": {}, "no_size": False}
+		)
+		d["types"][p["box_type"]][0] += p["boxes"]
+		d["types"][p["box_type"]][1] += p["ordered_boxes"]
+		o = d["orders"].setdefault(
+			p["sales_order"],
+			{
+				"sales_order": p["sales_order"],
+				"customer": p["customer"],
+				"boxes": 0,
+				"ordered_boxes": 0,
+				"m3": 0.0,
+			},
+		)
+		o["boxes"] += p["boxes"]
+		o["ordered_boxes"] += p["ordered_boxes"]
+		o["m3"] = round(o["m3"] + (vol.get(p["box_type"]) or 0) * p["boxes"], 3)
+	out = []
+	for name, d in points.items():
+		types = [
+			_with_volume({"box_type": t, "boxes": b, "ordered_boxes": ob}, vol)
+			for t, (b, ob) in sorted(d["types"].items())
+		]
+		out.append(
+			{
+				"delivery_point": name,
+				"boxes": sum(t["boxes"] for t in types),
+				"ordered_boxes": sum(t["ordered_boxes"] for t in types),
+				"m3": round(sum(t["m3"] or 0 for t in types), 3),
+				"ordered_m3": round(sum(t["ordered_m3"] or 0 for t in types), 3),
+				"no_size": any(t["boxes"] and t["m3"] is None for t in types),
+				"box_types": types,
+				"orders": sorted(d["orders"].values(), key=lambda o: (-o["boxes"], o["customer"])),
+			}
+		)
+	return sorted(out, key=lambda x: (-x["boxes"], x["delivery_point"]))
+
+
+def location_of(farm):
+	"""The Loading Plan location (Ravine, Karen) that dispatches `farm`'s orders, else None."""
+	from upande_packhouse.mobile.api import _plan_location
+
+	return _plan_location(farm) if farm else None
+
+
+def location_lines(day, location, farm):
+	"""The day's open export lines the location dispatches: those of every sales farm it covers (each line once)."""
+	farms = [r.farm for r in pg._farms() if location_of(r.farm) == location] if location else [farm]
+	seen, out = set(), []
+	for f in farms or [farm]:
+		for ln in pg._lines_for(day, f):
+			if ln.name in seen or ln.so_docstatus != 1 or (ln.so_status or "") in CLOSED:
+				continue
+			seen.add(ln.name)
+			out.append(ln)
+	return out, farms
+
+
+def picked(day, location=None):
+	"""{truck: {plan, location, orders}} of the day's Loading Plans (every location's, or `location`'s)."""
+	filters = {"delivery_date": day}
+	if location:
+		filters["location"] = location
+	plans = frappe.get_all("Loading Plan", filters=filters, fields=["name", "vehicle", "location"])
+	rows = defaultdict(int)
+	for r in frappe.get_all(
+		"Loading Plan Item",
+		filters={"parent": ("in", [p.name for p in plans] or [""]), "parenttype": "Loading Plan"},
+		fields=["parent"],
+	):
+		rows[r.parent] += 1
+	return {
+		p.vehicle: {"plan": p.name, "location": p.location, "orders": rows[p.name]}
+		for p in plans
+		if p.vehicle
+	}
 
 
 @frappe.whitelist()
 def get_airport_trucks(delivery_date: str | None = None, farm: str | None = None):
-	"""The day's planned boxes by box type, their volume, and the trucks to the airport they need."""
+	"""The day's planned boxes of the farm's dispatch location -- by box type and by delivery point -- their volume,
+	the trucks picked for it (its Loading Plans), the suggested trucks, and every truck there is."""
 	day = pg._day(delivery_date)
 	farm = farm or pg._default_farm()
-	lines = [
-		ln
-		for ln in pg._lines_for(day, farm)
-		if ln.so_docstatus == 1 and (ln.so_status or "") not in ("Closed", "Completed", "On Hold")
-	]
+	location = location_of(farm)
+	lines, farms = location_lines(day, location, farm)
 	vol = box_volumes()
-	boxes = planned_boxes(lines, pg._planned_by_line(day, farm, every_plan=True))
-	for b in boxes:
-		each = vol.get(b["box_type"])
-		b["m3_each"] = round(each, 5) if each else None
-		b["m3"] = round(each * b["boxes"], 3) if each else None
-	volume = sum(b["m3"] or 0 for b in boxes)
+	parts = box_parts(lines, pg._planned_by_line(day, farm, every_plan=True))
+	boxes = [_with_volume(b, vol) for b in by_box_type(parts)]
+	volume = round(sum(b["m3"] or 0 for b in boxes), 3)
+	ordered_volume = round(sum(b["ordered_m3"] or 0 for b in boxes), 3)
 	trucks = airport_trucks()
-	chosen, short = plan_trucks(volume, trucks)
+	everyday = picked(day)
+	mine = {t: p for t, p in everyday.items() if p["location"] == location}
+	for t in trucks:
+		p = everyday.get(t["truck"])
+		t["picked"] = bool(p and p["location"] == location)
+		t["elsewhere"] = p["location"] if p and p["location"] != location else ""
+		t["orders"] = p["orders"] if p else 0
+	chosen = [t for t in trucks if t["truck"] in mine]
+	# a Loading Plan for a truck with no capacity set still counts as picked
+	for name, p in mine.items():
+		if not any(t["truck"] == name for t in chosen):
+			chosen.append(
+				{
+					"truck": name,
+					"supplier": "",
+					"provider": "",
+					"capacity": 0.0,
+					"cost": 0.0,
+					"picked": True,
+					"elsewhere": "",
+					"orders": p["orders"],
+				}
+			)
+	if chosen:
+		plan, short = load_trucks(volume, chosen)
+	else:
+		plan, short = plan_trucks(volume, [t for t in trucks if not t["elsewhere"]])
 	return {
 		"success": True,
 		"delivery_date": day,
 		"farm": farm,
+		"location": location or "",
+		"farms": farms,
 		"boxes": boxes,
+		"points": by_delivery_point(parts, vol),
 		"total_boxes": sum(b["boxes"] for b in boxes),
 		"ordered_boxes": sum(b["ordered_boxes"] for b in boxes),
-		"volume": round(volume, 3),
+		"volume": volume,
+		"ordered_volume": ordered_volume,
 		"no_size": [b for b in boxes if b["boxes"] and b["m3"] is None],
-		"plan": chosen,
-		"cost": sum(t["cost"] for t in chosen),
-		"capacity": sum(t["capacity"] for t in chosen),
+		"picked": bool(chosen),
+		"plan": plan,
+		"cost": sum(t["cost"] for t in plan),
+		"capacity": round(sum(t["capacity"] for t in plan), 3),
 		"short_m3": short,
 		"trucks": trucks,
 	}
+
+
+@frappe.whitelist(methods=["POST"])
+def set_airport_trucks(delivery_date: str, farm: str, trucks: str | list | None = None):
+	"""The trucks picked for the day's dispatch location: a truck added gets its Loading Plan for the day (its orders
+	are filled at loading); a truck taken off loses its plan only while that plan has no orders on it."""
+	frappe.only_for(pg.PLANNERS)
+	day = pg._day(delivery_date)
+	location = location_of(farm)
+	if not location:
+		frappe.throw(_("{0} has no dispatch location.").format(farm))
+	want = set(frappe.parse_json(trucks) if isinstance(trucks, str) else (trucks or []))
+	known = {t["truck"] for t in airport_trucks()}
+	for t in want - known:
+		frappe.throw(_("{0} is not a dispatch truck with a capacity.").format(t))
+	everyday = picked(day)
+	for t in want:
+		p = everyday.get(t)
+		if p and p["location"] != location:
+			frappe.throw(_("{0} is already on {1}'s plan for {2}.").format(t, p["location"], day))
+	mine = {t: p for t, p in everyday.items() if p["location"] == location}
+	for t, p in mine.items():
+		if t not in want and p["orders"]:
+			frappe.throw(
+				_("{0} already has {1} order(s) on its loading plan {2}: it stays.").format(
+					t, p["orders"], p["plan"]
+				)
+			)
+	for t in sorted(want - set(mine)):
+		doc = frappe.new_doc("Loading Plan")
+		doc.update({"delivery_date": day, "location": location, "vehicle": t})
+		doc.insert()
+	for t, p in mine.items():
+		if t not in want:
+			# a plan picked on this tab that never got an order: picking the truck off undoes it
+			frappe.delete_doc("Loading Plan", p["plan"])
+	return get_airport_trucks(day, farm)

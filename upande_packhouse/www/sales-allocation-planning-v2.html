@@ -473,6 +473,16 @@
   .apx .pg-plantiles .pg-tile__bar{height:6px;border-radius:999px;background:var(--ax-ground);overflow:hidden;margin-top:4px}
   .apx .pg-plantiles .pg-tile__bar i{display:block;height:100%;border-radius:inherit;background:var(--ax-grn)}
   .apx #pg-air .pg-tiles{gap:16px;margin:0}
+  .apx #pg-air .pg-airhead{display:flex;align-items:center;justify-content:space-between;gap:12px}
+  .apx #pg-air .pg-airhead h3{margin:0;font:600 16px var(--sans)}
+  .apx #pg-air tr[data-dp]{cursor:pointer}
+  .pg-airdrawer{display:flex;flex-direction:column;gap:16px}
+  .pg-airdrawer .pg-tiles{display:grid;gap:10px;margin:0}
+  .pg-airdrawer .pg-tiles--3{grid-template-columns:repeat(3,minmax(0,1fr))}.pg-airdrawer .pg-tiles--4{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .pg-airdrawer .pg-tile b{font-size:20px}
+  .pg-ck{-webkit-appearance:none;appearance:none;width:14px;height:14px;margin:0;border:1px solid #c0c6cc;border-radius:4px;background:#fff center/10px 10px no-repeat;cursor:pointer;vertical-align:middle}
+  .pg-ck:checked{background-color:var(--ink,#171717);border-color:var(--ink,#171717);background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 8 7' fill='none'%3E%3Cpath d='M1 4.00001L2.66667 5.80001L7 1.20001' stroke='white' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E")}
+  .pg-ck:disabled{opacity:.45;cursor:default}
   @media (max-width:980px){.apx #pg-air .pg-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
   .apx #pg-air .pg-tiles .pg-tile,.apx #pg-sum .pg-tiles .pg-tile,.apx #pg-people .pg-tiles .pg-tile{background:#fff;border-radius:16px;padding:18px 20px;gap:6px;min-width:0;box-sizing:border-box}
   .apx #pg-air .pg-tiles .pg-tile b,.apx #pg-sum .pg-tiles .pg-tile b,.apx #pg-people .pg-tiles .pg-tile b{font-size:26px}
@@ -854,7 +864,7 @@
   // The title row: what the tab is about, for the day chosen.
   function setHead(sub) {
     const day = S.date ? PH.fmt.date(S.date, true) : "", pday = realDate(S.date) ? PH.fmt.date(procDay(S.date), true) : day, wk = weekScope() ? "week " + Number(S.week.split("-W")[1]) : day;
-    const T = { unconfirmed: "Plan for " + wk, checks: "Plan for " + wk, nonmoving: "Plan for " + wk, sequence: "Team sequence · " + day, summary: "Confirmation summary · " + wk, confirmed: "Confirmed · " + wk, crops: "Packing team crops", airport: "Airport trucks · " + day, people: "Attendance · " + pday, workforce: "Workforce · " + pday };
+    const T = { unconfirmed: "Plan for " + wk, checks: "Plan for " + wk, nonmoving: "Plan for " + wk, sequence: "Team sequence · " + day, summary: "Confirmation summary · " + wk, confirmed: "Confirmed · " + wk, crops: "Packing team crops", airport: "Airport trucks · " + day + (S.air && S.air.location ? " · " + S.air.location : ""), people: "Attendance · " + pday, workforce: "Workforce · " + pday };
     $("pg-title").textContent = T[S.mode] || "Plan for " + day;
     if (sub !== undefined) S.subs = { ...(S.subs || {}), [S.mode]: sub };
     $("pg-sub").textContent = (S.subs || {})[S.mode] || "";
@@ -2203,23 +2213,67 @@
       .then((d) => { if (my === airSeq && d) drawAir(d); })
       .catch(() => PH.set($("pg-air"), '<div class="ph-card"><div class="pg-empty">Could not load the trucks.</div></div>'));
   }
+  const m3 = (v) => (v == null ? "—" : PH.fmt.qty(v, 2));
+  const tbl = (head, body) => '<div class="ph-card apx-tablecard"><div class="ph-table-wrap"><table class="ph-table"><thead><tr>' + head + "</tr></thead><tbody>" + body + "</tbody></table></div></div>";
+  const emptyRow = (cols, text) => '<tr><td colspan="' + cols + '"><div class="pg-empty">' + text + "</div></td></tr>";
   function drawAir(d) {
-    const m3 = (v) => (v == null ? "—" : PH.fmt.qty(v, 2));
+    S.air = d;
+    setHead();
     const tiles = '<div class="pg-tiles pg-tiles--4">' +
       '<div class="pg-tile"><span>Boxes planned</span><b>' + n(d.total_boxes) + "</b><small>of " + n(d.ordered_boxes) + " ordered</small></div>" +
-      '<div class="pg-tile"><span>Volume</span><b>' + m3(d.volume) + "</b><small>m³</small></div>" +
+      '<div class="pg-tile"><span>Volume</span><b>' + m3(d.volume) + "</b><small>m³ · " + m3(d.ordered_volume) + " m³ ordered</small></div>" +
       '<div class="pg-tile' + (d.short_m3 > 0 ? " pg-tile--bad" : "") + '"><span>Trucks</span><b>' + n(d.plan.length) + "</b><small>" + m3(d.capacity) + " m³" + (d.short_m3 > 0 ? " · " + m3(d.short_m3) + " m³ short" : "") + "</small></div>" +
       '<div class="pg-tile"><span>Cost</span><b>' + n(d.cost) + "</b><small>KES</small></div></div>";
+    const points = tbl('<th>Delivery point</th><th class="is-num">Boxes planned</th><th class="is-num">Ordered</th><th class="is-num">m³</th><th class="is-num">Orders</th>',
+      d.points.length ? d.points.map((p, i) => '<tr class="is-link' + (p.no_size ? " ph-bad" : "") + '" data-dp="' + i + '"><td>' + PH.esc(p.delivery_point || "No delivery point") + '</td><td class="is-num">' + n(p.boxes) + '</td><td class="is-num">' + n(p.ordered_boxes) + '</td><td class="is-num">' + m3(p.m3) + '</td><td class="is-num">' + n(p.orders.length) + "</td></tr>").join("") : emptyRow(5, "No boxes planned"));
     const boxes = d.boxes.filter((b) => b.boxes || b.ordered_boxes);
-    const boxTable = '<div class="ph-card apx-tablecard"><div class="ph-table-wrap"><table class="ph-table"><thead><tr><th>Box type</th><th class="is-num">Boxes planned</th><th class="is-num">Ordered</th><th class="is-num">m³ a box</th><th class="is-num">m³</th></tr></thead><tbody>' +
-      (boxes.length ? boxes.map((b) => "<tr" + (b.boxes && b.m3 == null ? ' class="ph-bad"' : "") + "><td>" + PH.esc(b.box_type || "No box type") + '</td><td class="is-num">' + n(b.boxes) + '</td><td class="is-num">' + n(b.ordered_boxes) + '</td><td class="is-num">' + (b.m3_each == null ? "No size" : PH.fmt.qty(b.m3_each, 4)) + '</td><td class="is-num">' + m3(b.m3) + "</td></tr>").join("")
-        : '<tr><td colspan="5"><div class="pg-empty">No boxes planned</div></td></tr>') + "</tbody></table></div></div>";
-    const truckTable = '<div class="ph-card apx-tablecard"><div class="ph-table-wrap"><table class="ph-table"><thead><tr><th>Truck</th><th>Service provider</th><th class="is-num">Capacity m³</th><th class="is-num">Load m³</th><th class="is-num">Full</th><th class="is-num">Cost (KES)</th></tr></thead><tbody>' +
-      (d.plan.length ? d.plan.map((t) => '<tr><td class="ph-mono is-strong">' + PH.esc(t.truck) + "</td><td>" + PH.esc(t.provider) + '</td><td class="is-num">' + m3(t.capacity) + '</td><td class="is-num">' + m3(t.load) + '</td><td class="is-num">' + t.pct + '%</td><td class="is-num">' + n(t.cost) + "</td></tr>").join("")
-        : '<tr><td colspan="6"><div class="pg-empty">' + (d.trucks.length ? "No trucks needed" : "No dispatch trucks with a capacity") + "</div></td></tr>") +
-      "</tbody></table></div></div>";
-    PH.set($("pg-air"), tiles + boxTable + truckTable);
+    const boxTable = tbl('<th>Box type</th><th class="is-num">Boxes planned</th><th class="is-num">Ordered</th><th class="is-num">m³ a box</th><th class="is-num">m³</th>',
+      boxes.length ? boxes.map((b) => "<tr" + (b.boxes && b.m3 == null ? ' class="ph-bad"' : "") + "><td>" + PH.esc(b.box_type || "No box type") + '</td><td class="is-num">' + n(b.boxes) + '</td><td class="is-num">' + n(b.ordered_boxes) + '</td><td class="is-num">' + (b.m3_each == null ? "No size" : PH.fmt.qty(b.m3_each, 4)) + '</td><td class="is-num">' + m3(b.m3) + "</td></tr>").join("") : emptyRow(5, "No boxes planned"));
+    const truckHead = '<div class="pg-airhead"><h3>' + (d.picked ? "Trucks" : "Suggested trucks") + '</h3><button type="button" class="ph-btn ph-btn--primary ph-btn--sm" id="pg-air-pick">Choose trucks</button></div>';
+    const truckTable = tbl('<th>Truck</th><th>Service provider</th><th class="is-num">Capacity m³</th><th class="is-num">Load m³</th><th class="is-num">Full</th><th class="is-num">Cost (KES)</th>',
+      d.plan.length ? d.plan.map((t) => '<tr><td class="ph-mono is-strong">' + PH.esc(t.truck) + "</td><td>" + PH.esc(t.provider) + '</td><td class="is-num">' + m3(t.capacity) + '</td><td class="is-num">' + m3(t.load) + '</td><td class="is-num">' + t.pct + '%</td><td class="is-num">' + n(t.cost) + "</td></tr>").join("")
+        : emptyRow(6, d.trucks.length ? "No trucks needed" : "No dispatch trucks with a capacity"));
+    PH.set($("pg-air"), tiles + points + boxTable + truckHead + truckTable);
+    $("pg-air").querySelectorAll("tr[data-dp]").forEach((tr) => tr.addEventListener("click", () => openPoint(d.points[+tr.dataset.dp])));
+    $("pg-air-pick").onclick = () => openTruckPicker(d);
     requestAnimationFrame(fitGrid);
+  }
+  // one delivery point: its boxes and volume by box type, and its orders
+  function openPoint(p) {
+    const body = '<div class="pg-tiles pg-tiles--3 pg-airtiles"><div class="pg-tile"><span>Boxes planned</span><b>' + n(p.boxes) + "</b><small>of " + n(p.ordered_boxes) + ' ordered</small></div><div class="pg-tile"><span>Volume</span><b>' + m3(p.m3) + "</b><small>m³ · " + m3(p.ordered_m3) + ' m³ ordered</small></div><div class="pg-tile"><span>Orders</span><b>' + n(p.orders.length) + "</b><small>&nbsp;</small></div></div>" +
+      tbl('<th>Box type</th><th class="is-num">Boxes planned</th><th class="is-num">Ordered</th><th class="is-num">m³</th>', p.box_types.map((t) => "<tr" + (t.boxes && t.m3 == null ? ' class="ph-bad"' : "") + "><td>" + PH.esc(t.box_type || "No box type") + '</td><td class="is-num">' + n(t.boxes) + '</td><td class="is-num">' + n(t.ordered_boxes) + '</td><td class="is-num">' + m3(t.m3) + "</td></tr>").join("")) +
+      tbl('<th>Customer</th><th>Order</th><th class="is-num">Boxes planned</th><th class="is-num">Ordered</th><th class="is-num">m³</th>', p.orders.map((o) => "<tr><td>" + PH.esc(o.customer) + '</td><td class="ph-mono">' + PH.esc(o.sales_order) + '</td><td class="is-num">' + n(o.boxes) + '</td><td class="is-num">' + n(o.ordered_boxes) + '</td><td class="is-num">' + m3(o.m3) + "</td></tr>").join(""));
+    PH.modal({ title: p.delivery_point || "No delivery point", sub: n(p.boxes) + " boxes · " + m3(p.m3) + " m³", body: '<div class="pg-airdrawer">' + body + "</div>", size: "lg", drawer: true });
+  }
+  // the trucks of the day's dispatch location: tick one or several against what is planned and ordered
+  function openTruckPicker(d) {
+    const pickedNow = new Set(d.trucks.filter((t) => t.picked).map((t) => t.truck));
+    const suggested = new Set(d.picked ? [] : d.plan.map((t) => t.truck));
+    const ticks = new Set(pickedNow.size ? pickedNow : suggested);
+    const sorted = d.trucks.slice().sort((a, b) => (b.capacity - a.capacity) || (a.cost - b.cost) || a.truck.localeCompare(b.truck));
+    const row = (t) => {
+      const locked = !!t.elsewhere || (t.picked && t.orders > 0);
+      const note = t.elsewhere ? "On " + t.elsewhere : t.orders ? n(t.orders) + " orders loaded" : suggested.has(t.truck) ? "Suggested" : "";
+      return "<tr><td><input type=\"checkbox\" class=\"pg-ck\" data-truck=\"" + PH.esc(t.truck) + "\"" + (ticks.has(t.truck) ? " checked" : "") + (locked ? " disabled" : "") + ' aria-label="' + PH.esc(t.truck) + '"></td><td class="ph-mono is-strong">' + PH.esc(t.truck) + "</td><td>" + PH.esc(t.provider) + '</td><td class="is-num">' + m3(t.capacity) + '</td><td class="is-num">' + n(t.cost) + '</td><td class="ph-muted">' + PH.esc(note) + "</td></tr>";
+    };
+    const body = document.createElement("div");
+    body.className = "pg-airdrawer";
+    body.innerHTML = '<div class="pg-tiles pg-tiles--4 pg-airtiles" data-sum></div>' +
+      tbl('<th></th><th>Truck</th><th>Service provider</th><th class="is-num">Capacity m³</th><th class="is-num">Cost (KES)</th><th></th>', sorted.length ? sorted.map(row).join("") : emptyRow(6, "No dispatch trucks with a capacity"));
+    const sum = () => {
+      const on = sorted.filter((t) => ticks.has(t.truck)), cap = on.reduce((a, t) => a + t.capacity, 0), cost = on.reduce((a, t) => a + t.cost, 0), gap = cap - d.volume;
+      body.querySelector("[data-sum]").innerHTML =
+        '<div class="pg-tile"><span>Planned</span><b>' + m3(d.volume) + "</b><small>m³ · " + n(d.total_boxes) + " boxes</small></div>" +
+        '<div class="pg-tile"><span>Ordered</span><b>' + m3(d.ordered_volume) + "</b><small>m³ · " + n(d.ordered_boxes) + " boxes</small></div>" +
+        '<div class="pg-tile' + (gap < -1e-9 ? " pg-tile--bad" : "") + '"><span>' + n(on.length) + (on.length === 1 ? " truck" : " trucks") + "</span><b>" + m3(cap) + "</b><small>m³ · " + (gap < -1e-9 ? m3(-gap) + " m³ short" : m3(gap) + " m³ spare") + "</small></div>" +
+        '<div class="pg-tile"><span>Cost</span><b>' + n(cost) + "</b><small>KES</small></div>";
+    };
+    body.addEventListener("change", (e) => { const c = e.target.closest(".pg-ck"); if (!c) return; if (c.checked) ticks.add(c.dataset.truck); else ticks.delete(c.dataset.truck); sum(); });
+    sum();
+    PH.modal({ title: "Trucks · " + (d.location || S.farm), sub: PH.fmt.date(d.delivery_date, true), body, size: "lg", drawer: true, actions: [
+      { label: "Cancel" },
+      { label: "Save", primary: true, onClick: () => pgCall("upande_packhouse.api.v2.airport_trucks.set_airport_trucks", { delivery_date: d.delivery_date, farm: S.farm, trucks: JSON.stringify([...ticks]) }).then((r) => { if (r) drawAir(r); }) },
+    ] });
   }
 
   /* ── Team crops: the crops each Packing Team packs, one default, the others its fall-back. ── */

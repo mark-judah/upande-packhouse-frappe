@@ -67,3 +67,31 @@ class UnitTestAirportTrucks(UnitTestCase):
 		planned = {"a": {"expected": 150}, "m1": {"real": 200}}
 		got = {r["box_type"]: (r["boxes"], r["ordered_boxes"]) for r in at.planned_boxes(lines, planned)}
 		self.assertEqual(got, {"Flower Pack Pro": (5, 9), "Standard": (0, 2)})
+
+	def test_picked_trucks_fill_the_biggest_first(self):
+		picked = [FLEET[4], FLEET[1]]  # 35 and 38 m3
+		trucks, short = at.load_trucks(50, picked)
+		self.assertEqual([(t["truck"], t["load"]) for t in trucks], [("KDE 138P", 38.0), ("KCV 150R", 12.0)])
+		self.assertEqual(short, 0)
+		self.assertEqual(at.load_trucks(80, picked)[1], 7.0)
+
+	def test_boxes_grouped_by_delivery_point(self):
+		lines = [
+			_line("a", 400, 2),
+			_line("b", 400, 2, box_type="Standard"),
+			_line("c", 200, 1),
+		]
+		lines[0].custom_delivery_point = lines[1].custom_delivery_point = "AIRFLO"
+		lines[2].custom_delivery_point = "DHL"
+		lines[2].parent = "SO-2"
+		for ln in lines:
+			ln.customer_name = "Buyer"
+		parts = at.box_parts(lines, {"a": {"real": 400}, "b": {"expected": 200}, "c": {"real": 200}})
+		vol = {"Flower Pack Pro": 0.1, "Standard": 0.05}
+		points = {p["delivery_point"]: p for p in at.by_delivery_point(parts, vol)}
+		self.assertEqual(
+			(points["AIRFLO"]["boxes"], points["AIRFLO"]["ordered_boxes"], points["AIRFLO"]["m3"]),
+			(3, 4, 0.25),
+		)
+		self.assertEqual((points["DHL"]["boxes"], points["DHL"]["m3"]), (1, 0.1))
+		self.assertEqual([o["sales_order"] for o in points["AIRFLO"]["orders"]], ["SO-1"])
