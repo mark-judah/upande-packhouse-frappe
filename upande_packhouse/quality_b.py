@@ -17,7 +17,7 @@ from collections import defaultdict
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, cint, date_diff, flt, getdate, today
+from frappe.utils import cint, flt
 
 ORDER_TYPE = "Shopping Cart"
 
@@ -296,8 +296,9 @@ def grade_b_buckets(item_code, farms):
 def aged_stock(farms=None, delivery_date=None):
 	"""The shelf stock a Quality B order may take, per shelf bucket row (core.stock.bucket_rows) with `qb_free`:
 	a bucket on a discard request (moved to Grade B, or queued for discard) gives its stems no order holds; any
-	other bucket gives its free stems once it is at or past its variety's discard age (Production Settings) on
-	the processing day -- the day before `delivery_date`, else today."""
+	other bucket gives its free stems once it has reached its variety's discard age (Production Settings) --
+	today, whatever the delivery date: an order placed a week ahead must not count fresh export stock as aged
+	(`delivery_date` is kept for the callers)."""
 	from upande_quality.upande_quality.doctype.production_settings.production_settings import (
 		discard_age_resolver,
 	)
@@ -305,12 +306,11 @@ def aged_stock(farms=None, delivery_date=None):
 	from upande_packhouse.api.v2.core import stock
 
 	age_for = discard_age_resolver()
-	ahead = max(0, date_diff(add_days(getdate(delivery_date), -1), today())) if delivery_date else 0
 	out = []
 	for r in stock.bucket_rows(farms=farms):
 		if r.in_discard_request:
 			stems = flt(r.stems) - flt(r.allocated_in_held)
-		elif cint(r.age_days) + ahead >= flt(age_for(r.variety)):
+		elif cint(r.age_days) >= flt(age_for(r.variety)):
 			stems = flt(r.free)
 		else:
 			continue
