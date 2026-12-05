@@ -83,9 +83,12 @@ def plan_trucks(volume, trucks):
 	return chosen, round(max(0.0, left), 3)
 
 
-#: the recommendations: one truck for everything, then two or more trucks each at least this full, then trucks
-#: all completely full (the rest left over)
-SHARES = (0.5, 0.7, 0.8)
+#: the recommendations: one truck for everything, then two or more trucks each at least this full. Every box goes, and
+#: a delivery point is never split between trucks: each goes whole on one truck.
+SHARES = (0.5, 0.7, 0.8, 1.0)
+#: how many sets of trucks (cheapest first) a recommendation tries, and how many steps one packing may take
+MAX_SETS = 250
+MAX_STEPS = 4000
 
 
 def _combos(trucks, max_trucks=12):
@@ -111,74 +114,112 @@ def _combos(trucks, max_trucks=12):
 	return out
 
 
-def _option(key, trucks, volume, total_boxes, carried=None):
-	"""One recommendation: the trucks with the volume shared so each is as full as the others."""
-	cap = sum(t["capacity"] for t in trucks)
-	carried = flt(volume) if carried is None else carried
-	share = carried / cap if cap else 0.0
-	rows, given = [], 0
-	for i, t in enumerate(sorted(trucks, key=lambda t: (-t["capacity"], t["truck"]))):
-		load = t["capacity"] * share
-		boxes = (
-			round(total_boxes * carried / volume) - given
-			if i == len(trucks) - 1 and volume
-			else round(total_boxes * load / volume)
-			if volume
-			else 0
+def pack(points, trucks, floor=0.0, max_steps=MAX_STEPS):
+	"""Whole delivery points (`points` [{delivery_point, m3, boxes}]) onto `trucks`, every point on one truck, every
+	truck carrying something and filled at least `floor` of its capacity: [[point, ...] per truck], else None."""
+	pts = sorted(points, key=lambda p: (-flt(p["m3"]), p["delivery_point"]))
+	caps = [flt(t["capacity"]) for t in trucks]
+	loads, bins = [0.0] * len(trucks), [[] for _ in trucks]
+	left = [sum(flt(p["m3"]) for p in pts[i:]) for i in range(len(pts) + 1)]
+	steps = [0]
+
+	def go(i):
+		steps[0] += 1
+		if steps[0] > max_steps:
+			return False
+		# what is still to load must be able to bring every truck up to its floor
+		if sum(max(0.0, floor * c - ld) for c, ld in zip(caps, loads)) > left[i] + 1e-6:
+			return False
+		if i == len(pts):
+			return all(bins)
+		v, tried = flt(pts[i]["m3"]), set()
+		for j in sorted(range(len(trucks)), key=lambda j: -(caps[j] - loads[j])):
+			if loads[j] + v > caps[j] + 1e-6:
+				continue
+			same = (caps[j], round(loads[j], 6), not bins[j])
+			if same in tried:
+				continue
+			tried.add(same)
+			loads[j] += v
+			bins[j].append(pts[i])
+			if go(i + 1):
+				return True
+			loads[j] -= v
+			bins[j].pop()
+		return False
+
+	return [list(b) for b in bins] if go(0) else None
+
+
+def _loaded(key, trucks, bins, short=None):
+	"""A set of trucks with the delivery points each carries: {key, possible, trucks, capacity, cost, pct, left_m3}."""
+	rows = []
+	for t, b in sorted(zip(trucks, bins), key=lambda x: (-x[0]["capacity"], x[0]["truck"])):
+		load = sum(flt(p["m3"]) for p in b)
+		rows.append(
+			{
+				**t,
+				"load": round(load, 3),
+				"pct": round(100.0 * load / t["capacity"]) if t["capacity"] else 0,
+				"boxes": sum(cint(p["boxes"]) for p in b),
+				"points": [p["delivery_point"] or "No delivery point" for p in b],
+			}
 		)
-		given += boxes
-		rows.append({**t, "load": round(load, 3), "pct": round(100 * share), "boxes": boxes})
+	cap = sum(t["capacity"] for t in trucks)
+	load = sum(r["load"] for r in rows)
 	return {
 		"key": key,
 		"possible": True,
 		"trucks": rows,
 		"capacity": round(cap, 3),
 		"cost": sum(t["cost"] for t in trucks),
-		"pct": round(100 * share),
-		"left_m3": round(max(0.0, volume - carried), 3),
+		"pct": round(100.0 * load / cap) if cap else 0,
+		"left_m3": round(flt(short), 3) if short else 0.0,
 	}
 
 
-def recommend(volume, trucks, total_boxes):
-	"""[{key, possible, trucks, capacity, cost, pct, left_m3}]: "one" one truck that takes everything; "share50",
-	"share70", "share80" two or more trucks that take everything, each at least that full; "full" trucks all
-	completely full, what does not fill a truck left over. The cheapest of each, then fewer trucks, then fuller."""
-	volume = flt(volume)
+def recommend(points, trucks):
+	"""[{key, ...}]: "one" one truck that takes every box; "share50" / "share70" / "share80" / "share100" two or more
+	trucks that take every box, each at least that full -- delivery points never split between trucks. The cheapest
+	set that packs, then fewer trucks, then fuller."""
+	points = [p for p in points if cint(p["boxes"]) or flt(p["m3"])]
+	volume = sum(flt(p["m3"]) for p in points)
 	if volume <= 1e-9 or not trucks:
 		return []
-	combos = _combos(trucks)
-	best = lambda cs: min(cs, key=lambda c: (c[2], len(c[0]), c[1]))  # noqa: E731
+	combos = sorted(_combos(trucks), key=lambda c: (c[2], len(c[0]), c[1]))
 	out = []
-	one = [c for c in combos if len(c[0]) == 1 and c[1] >= volume - 1e-9]
-	out.append(
-		_option("one", best(one)[0], volume, total_boxes) if one else {"key": "one", "possible": False}
-	)
+	one = next((c for c in combos if len(c[0]) == 1 and c[1] >= volume - 1e-9), None)
+	out.append(_loaded("one", one[0], [points]) if one else {"key": "one", "possible": False})
 	for share in SHARES:
 		key = "share%d" % round(share * 100)
-		fits = [c for c in combos if len(c[0]) >= 2 and volume - 1e-9 <= c[1] <= volume / share + 1e-9]
-		out.append(
-			_option(key, best(fits)[0], volume, total_boxes) if fits else {"key": key, "possible": False}
-		)
-	full = [c for c in combos if c[1] <= volume + 1e-9]
-	if full:
-		most = max(c[1] for c in full)
-		pick = best([c for c in full if c[1] >= most - 1e-9])
-		out.append(_option("full", pick[0], volume, total_boxes, carried=pick[1]))
-	else:
-		out.append({"key": "full", "possible": False})
+		found, tried = None, 0
+		for c in combos:
+			if len(c[0]) < 2 or c[1] < volume - 1e-9 or volume < share * c[1] - 1e-6:
+				continue
+			tried += 1
+			if tried > MAX_SETS:
+				break
+			bins = pack(points, c[0], share)
+			if bins:
+				found = _loaded(key, c[0], bins)
+				break
+		out.append(found or {"key": key, "possible": False})
 	return out
 
 
-def load_trucks(volume, trucks):
-	"""`volume` m3 on the trucks picked, the biggest filled first: ([{**truck, load, pct}], m3 none of them takes)."""
-	left, out = flt(volume), []
-	for t in sorted(trucks, key=lambda t: (-t["capacity"], t["truck"])):
-		load = min(max(0.0, left), t["capacity"])
-		out.append(
-			{**t, "load": round(load, 3), "pct": round(100.0 * load / t["capacity"]) if t["capacity"] else 0}
-		)
-		left -= load
-	return out, round(max(0.0, left), 3)
+def load_trucks(points, trucks):
+	"""The delivery points on the trucks picked, each whole on one truck -- the biggest point on the truck with the
+	most room: ({key, trucks, ...}, m3 none of them takes)."""
+	bins, short = [[] for _ in trucks], 0.0
+	room = [flt(t["capacity"]) for t in trucks]
+	for p in sorted(points, key=lambda p: (-flt(p["m3"]), p["delivery_point"])):
+		j = max(range(len(trucks)), key=lambda j: room[j], default=None)
+		if j is None or room[j] < flt(p["m3"]) - 1e-6:
+			short += flt(p["m3"])
+			continue
+		bins[j].append(p)
+		room[j] -= flt(p["m3"])
+	return _loaded("picked", trucks, bins, short), round(short, 3)
 
 
 def _planned_stems(ln, planned):
@@ -370,10 +411,14 @@ def get_airport_trucks(delivery_date: str | None = None, farm: str | None = None
 					"orders": p["orders"],
 				}
 			)
+	points = by_delivery_point(parts, vol)
+	recommended = recommend(points, [t for t in trucks if not t["elsewhere"] and t["capacity"] > 0])
 	if chosen:
-		plan, short = load_trucks(volume, chosen)
+		picked_load, short = load_trucks(points, chosen)
+		plan = picked_load["trucks"]
 	else:
-		plan, short = plan_trucks(volume, [t for t in trucks if not t["elsewhere"]])
+		first = next((o for o in recommended if o.get("possible")), None)
+		plan, short = (first["trucks"], 0.0) if first else ([], round(volume, 3))
 	return {
 		"success": True,
 		"delivery_date": day,
@@ -381,7 +426,7 @@ def get_airport_trucks(delivery_date: str | None = None, farm: str | None = None
 		"location": location or "",
 		"farms": farms,
 		"boxes": boxes,
-		"points": by_delivery_point(parts, vol),
+		"points": points,
 		"total_boxes": sum(b["boxes"] for b in boxes),
 		"ordered_boxes": sum(b["ordered_boxes"] for b in boxes),
 		"volume": volume,
@@ -393,11 +438,7 @@ def get_airport_trucks(delivery_date: str | None = None, farm: str | None = None
 		"capacity": round(sum(t["capacity"] for t in plan), 3),
 		"short_m3": short,
 		"trucks": trucks,
-		"recommended": recommend(
-			volume,
-			[t for t in trucks if not t["elsewhere"] and t["capacity"] > 0],
-			sum(b["boxes"] for b in boxes),
-		),
+		"recommended": recommended,
 	}
 
 

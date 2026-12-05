@@ -32,6 +32,10 @@ def _line(name, stems, boxes, box_type="Flower Pack Pro", allocated=0, packrate=
 	)
 
 
+def _pt(name, m3, boxes):
+	return {"delivery_point": name, "m3": m3, "boxes": boxes}
+
+
 class UnitTestAirportTrucks(UnitTestCase):
 	def plan(self, m3):
 		chosen, short = at.plan_trucks(m3, FLEET)
@@ -68,12 +72,14 @@ class UnitTestAirportTrucks(UnitTestCase):
 		got = {r["box_type"]: (r["boxes"], r["ordered_boxes"]) for r in at.planned_boxes(lines, planned)}
 		self.assertEqual(got, {"Flower Pack Pro": (5, 9), "Standard": (0, 2)})
 
-	def test_picked_trucks_fill_the_biggest_first(self):
-		picked = [FLEET[4], FLEET[1]]  # 35 and 38 m3
-		trucks, short = at.load_trucks(50, picked)
-		self.assertEqual([(t["truck"], t["load"]) for t in trucks], [("KDE 138P", 38.0), ("KCV 150R", 12.0)])
+	def test_picked_trucks_take_whole_delivery_points(self):
+		pts = [_pt("A", 20, 200), _pt("B", 15, 150), _pt("C", 10, 100)]
+		got, short = at.load_trucks(pts, [FLEET[4], FLEET[1]])  # 35 and 38 m3
+		by = {t["truck"]: sorted(t["points"]) for t in got["trucks"]}
+		# A on the 38 m3 truck; then B and C on the 35 m3 one, which has the most room left each time
+		self.assertEqual(by, {"KDE 138P": ["A"], "KCV 150R": ["B", "C"]})
 		self.assertEqual(short, 0)
-		self.assertEqual(at.load_trucks(80, picked)[1], 7.0)
+		self.assertEqual(at.load_trucks([_pt("A", 40, 1)], [FLEET[4]])[1], 40.0)
 
 	def test_boxes_grouped_by_delivery_point(self):
 		lines = [
@@ -96,30 +102,33 @@ class UnitTestAirportTrucks(UnitTestCase):
 		self.assertEqual((points["DHL"]["boxes"], points["DHL"]["m3"]), (1, 0.1))
 		self.assertEqual([o["sales_order"] for o in points["AIRFLO"]["orders"]], ["SO-1"])
 
-	def recs(self, m3, fleet=FLEET):
-		return {o["key"]: o for o in at.recommend(m3, fleet, 400)}
+	def recs(self, pts, fleet=FLEET):
+		return {o["key"]: o for o in at.recommend(pts, fleet)}
 
 	def test_one_truck_takes_everything_cheapest(self):
-		o = self.recs(37.1)["one"]
+		o = self.recs([_pt("A", 20, 200), _pt("B", 17.1, 171)])["one"]
 		self.assertEqual([t["truck"] for t in o["trucks"]], ["KCF 700Z"])
 		self.assertEqual(o["pct"], 53)
-		self.assertFalse(self.recs(100)["one"]["possible"])
+		self.assertFalse(self.recs([_pt("A", 60, 1), _pt("B", 40, 1)])["one"]["possible"])
 
-	def test_two_or_more_trucks_each_at_least_so_full(self):
-		r = self.recs(60)
+	def test_no_box_left_behind_and_points_never_split(self):
+		pts = [_pt("P%d" % i, v, int(v * 10)) for i, v in enumerate((14, 12, 10, 9, 8, 7))]  # 60 m3
+		r = self.recs(pts)
 		for key, floor in (("share50", 50), ("share70", 70), ("share80", 80)):
 			o = r[key]
 			self.assertTrue(o["possible"], key)
 			self.assertGreaterEqual(len(o["trucks"]), 2)
-			self.assertGreaterEqual(o["capacity"], 60)
+			carried = [p for t in o["trucks"] for p in t["points"]]
+			self.assertEqual(
+				sorted(carried), sorted(p["delivery_point"] for p in pts)
+			)  # each point once, all of them
+			self.assertEqual(sum(t["boxes"] for t in o["trucks"]), sum(p["boxes"] for p in pts))
 			self.assertTrue(all(t["pct"] >= floor for t in o["trucks"]), key)
-			self.assertEqual(sum(t["boxes"] for t in o["trucks"]), 400)
-		# 37.1 m3 cannot fill two trucks 70%: the smallest two hold 58 m3
-		self.assertFalse(self.recs(37.1)["share70"]["possible"])
+			self.assertTrue(all(t["load"] <= t["capacity"] for t in o["trucks"]), key)
 
-	def test_full_trucks_leave_the_rest_over(self):
-		o = self.recs(37.1)["full"]
-		self.assertEqual(o["capacity"], 35.0)
-		self.assertTrue(all(t["pct"] == 100 for t in o["trucks"]))
-		self.assertAlmostEqual(o["left_m3"], 2.1)
-		self.assertFalse(self.recs(5)["full"]["possible"])
+	def test_a_rule_no_set_of_trucks_can_meet(self):
+		r = self.recs([_pt("A", 20, 200), _pt("B", 17.1, 171)])
+		self.assertFalse(r["share70"]["possible"])  # the smallest two trucks already hold 58 m3
+		self.assertFalse(r["share100"]["possible"])
+		# a point bigger than every truck there is cannot be carried whole by two trucks
+		self.assertFalse(self.recs([_pt("A", 45, 1), _pt("B", 30, 1)], FLEET[1:])["share50"]["possible"])

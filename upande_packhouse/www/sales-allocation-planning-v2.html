@@ -491,7 +491,8 @@
   .pg-rec__t th.is-num,.pg-rec__t td.is-num{text-align:right;white-space:nowrap}
   .pg-rec__t td{padding:4px 0;border-top:1px solid var(--hairline,#EEE)}
   .pg-rec__t th + th,.pg-rec__t td + td{padding-left:14px}
-  .pg-rec__t td small{display:block;color:var(--ink-mute);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:120px}
+  .pg-rec__t td small{display:block;color:var(--ink-mute);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:150px}
+  .pg-rec__t td small.pg-rec__dp{white-space:normal;max-width:none;color:var(--ink-3)}
   .pg-rec__foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:auto;font-size:12px}
   .pg-airdrawer{display:flex;flex-direction:column;gap:16px}
   .pg-airdrawer .pg-tiles{display:grid;gap:10px;margin:0}
@@ -2259,7 +2260,7 @@
     requestAnimationFrame(fitGrid);
   }
   // the recommended trucks: one truck for everything, two or more each at least so full, trucks all full
-  const REC_LABEL = { one: "One Truck", share50: "2+ Trucks · Each 50%+ Full", share70: "2+ Trucks · Each 70%+ Full", share80: "2+ Trucks · Each 80%+ Full", full: "Trucks 100% Full" };
+  const REC_LABEL = { one: "One Truck", share50: "2+ Trucks · Each 50%+ Full", share70: "2+ Trucks · Each 70%+ Full", share80: "2+ Trucks · Each 80%+ Full", share100: "2+ Trucks · Each 100% Full" };
   function recommendedHtml(d) {
     const recs = d.recommended || [];
     if (!recs.length) return "";
@@ -2269,10 +2270,10 @@
       const same = picked.size && o.trucks.length === picked.size && o.trucks.every((t) => picked.has(t.truck));
       return '<div class="pg-rec' + (same ? " is-on" : "") + '"><h4>' + REC_LABEL[o.key] + "</h4>" +
         '<table class="pg-rec__t"><thead><tr><th>Truck</th><th class="is-num">m³</th><th class="is-num">Boxes</th><th class="is-num">Full</th></tr></thead><tbody>' +
-        o.trucks.map((t) => '<tr><td><b class="ph-mono">' + PH.esc(t.truck) + "</b><small>" + PH.esc(t.provider || "") + '</small></td><td class="is-num">' + m3(t.load) + " / " + m3(t.capacity) + '</td><td class="is-num">' + n(t.boxes) + '</td><td class="is-num">' + t.pct + "%</td></tr>").join("") +
+        o.trucks.map((t) => '<tr><td><b class="ph-mono">' + PH.esc(t.truck) + "</b><small>" + PH.esc(t.provider || "") + "</small>" + (o.trucks.length > 1 ? '<small class="pg-rec__dp">' + PH.esc((t.points || []).join(", ")) + "</small>" : "") + '</td><td class="is-num">' + m3(t.load) + " / " + m3(t.capacity) + '</td><td class="is-num">' + n(t.boxes) + '</td><td class="is-num">' + t.pct + "%</td></tr>").join("") +
         "</tbody></table>" +
         '<div class="pg-rec__foot"><span>' + n(o.cost) + " KES" + (o.left_m3 > 0 ? ' · <b class="ph-bad">' + m3(o.left_m3) + " m³ left over</b>" : "") + "</span>" +
-        (same ? '<span class="ph-muted">In use</span>' : '<button type="button" class="ph-btn ph-btn--sm" data-use="' + o.key + '">Use These Trucks</button>') + "</div></div>";
+        (same ? '<span class="ph-muted">In use</span>' : '<button type="button" class="ph-btn ph-btn--primary ph-btn--sm" data-use="' + o.key + '">Use</button>') + "</div></div>";
     };
     return '<div class="ph-card pg-recs"><h3>Recommended Trucks</h3><div class="pg-recs__grid">' + recs.map(card).join("") + "</div></div>";
   }
@@ -2310,15 +2311,16 @@
       tbl('<th></th><th>Truck</th><th>Service provider</th><th class="is-num">Capacity m³</th><th class="is-num">Boxes</th><th class="is-num">Load m³</th><th class="is-num">Full</th><th class="is-num">Cost (KES)</th><th></th>', sorted.length ? sorted.map(row).join("") : emptyRow(9, "No dispatch trucks with a capacity"));
     const sum = () => {
       const on = sorted.filter((t) => ticks.has(t.truck)), cap = on.reduce((a, t) => a + t.capacity, 0), cost = on.reduce((a, t) => a + t.cost, 0), gap = cap - d.volume;
-      // the planned volume on the ticked trucks, the biggest filled first (as saved)
-      let left = d.volume;
-      const load = {};
-      on.slice().sort((a, b) => b.capacity - a.capacity || a.truck.localeCompare(b.truck)).forEach((t) => { load[t.truck] = Math.max(0, Math.min(left, t.capacity)); left -= load[t.truck]; });
-      // the planned boxes each truck carries, by the volume it takes; the last truck loaded takes what rounding leaves
-      const boxes = {};
-      let given = 0;
-      const loaded = on.slice().sort((a, b) => b.capacity - a.capacity || a.truck.localeCompare(b.truck)).filter((t) => load[t.truck] > 0);
-      loaded.forEach((t, i) => { boxes[t.truck] = i === loaded.length - 1 ? Math.max(0, Math.min(d.total_boxes, Math.round((d.total_boxes * (d.volume - Math.max(0, left))) / (d.volume || 1))) - given) : Math.round((d.total_boxes * load[t.truck]) / (d.volume || 1)); given += boxes[t.truck]; });
+      // whole delivery points on the ticked trucks, as saved: the biggest point on the truck with the most room
+      const load = {}, boxes = {}, room = {};
+      on.forEach((t) => { load[t.truck] = 0; boxes[t.truck] = 0; room[t.truck] = t.capacity; });
+      let left = 0;
+      (d.points || []).slice().sort((a, b) => b.m3 - a.m3).forEach((p) => {
+        const t = on.slice().sort((a, b) => room[b.truck] - room[a.truck])[0];
+        if (!t || room[t.truck] < p.m3 - 1e-6) { left += p.m3; return; }
+        room[t.truck] -= p.m3; load[t.truck] += p.m3; boxes[t.truck] += p.boxes;
+      });
+      const shortBy = Math.max(left, d.volume - cap);
       body.querySelectorAll("tr[data-row]").forEach((tr) => {
         const t = sorted.find((x) => x.truck === tr.dataset.row), l = load[tr.dataset.row];
         tr.querySelector("[data-boxes]").textContent = l == null ? "" : n(boxes[tr.dataset.row] || 0);
@@ -2328,7 +2330,7 @@
       body.querySelector("[data-sum]").innerHTML =
         '<div class="pg-tile"><span>Planned</span><b>' + m3(d.volume) + "</b><small>m³ · " + n(d.total_boxes) + " boxes</small></div>" +
         '<div class="pg-tile"><span>Ordered</span><b>' + m3(d.ordered_volume) + "</b><small>m³ · " + n(d.ordered_boxes) + " boxes</small></div>" +
-        '<div class="pg-tile' + (gap < -1e-9 ? " pg-tile--bad" : "") + '"><span>' + n(on.length) + (on.length === 1 ? " truck" : " trucks") + "</span><b>" + m3(cap) + "</b><small>m³ · " + (gap < -1e-9 ? m3(-gap) + " m³ short" : m3(gap) + " m³ spare") + "</small></div>" +
+        '<div class="pg-tile' + (shortBy > 1e-9 ? " pg-tile--bad" : "") + '"><span>' + n(on.length) + (on.length === 1 ? " truck" : " trucks") + "</span><b>" + m3(cap) + "</b><small>m³ · " + (shortBy > 1e-9 ? m3(shortBy) + " m³ left behind" : m3(gap) + " m³ spare") + "</small></div>" +
         '<div class="pg-tile"><span>Cost</span><b>' + n(cost) + "</b><small>KES</small></div>";
     };
     body.addEventListener("change", (e) => { const c = e.target.closest(".pg-ck"); if (!c) return; if (c.checked) ticks.add(c.dataset.truck); else ticks.delete(c.dataset.truck); sum(); });
