@@ -55,9 +55,33 @@ def _supplier(provider):
 	)
 
 
+def _supplier_link():
+	"""Supplier shows its trucks (Vehicle > Service Provider). Added here, not as a customization file: on a fresh
+	install that file syncs before the Vehicle field exists and the install fails."""
+	if not frappe.db.has_column("Vehicle", "custom_service_provider") or frappe.db.exists(
+		"DocType Link",
+		{"parent": "Supplier", "link_doctype": "Vehicle", "link_fieldname": "custom_service_provider"},
+	):
+		return
+	frappe.get_doc(
+		{
+			"doctype": "DocType Link",
+			"parent": "Supplier",
+			"parenttype": "Customize Form",
+			"parentfield": "links",
+			"link_doctype": "Vehicle",
+			"link_fieldname": "custom_service_provider",
+			"group": "Fleet",
+			"custom": 1,
+		}
+	).insert(ignore_permissions=True)
+	frappe.clear_cache(doctype="Supplier")
+
+
 def execute():
 	if not frappe.db.has_column("Vehicle", "custom_capacity_m3"):
 		return
+	_supplier_link()
 	for plate, m3, provider_name, cost in TRUCKS:
 		provider = _supplier(provider_name)
 		name = frappe.db.get_value("Vehicle", {"license_plate": plate}) or (

@@ -204,11 +204,12 @@ def after_insert(doc, method=None):
 
 def submit_placed_order(sales_order):
 	"""Submit a webstore Quality B order; one that can't be submitted stays a draft for the sales team."""
-	frappe.set_user("Administrator")
 	doc = frappe.get_doc("Sales Order", sales_order)
 	if doc.docstatus != 0:
 		return
 	try:
+		# the webstore placed it as a system action: its buyer has no right to submit
+		doc.flags.ignore_permissions = True
 		doc.submit()
 		frappe.db.commit()  # nosemgrep: frappe-manual-commit -- background job
 	except Exception:
