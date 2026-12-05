@@ -6,7 +6,7 @@
 <div class="apx" id="pg-head" data-default-date="{{ default_delivery_date }}">
 <header class="apx-bar">
   <div class="apx-brand"><span class="apx-eyebrow">Packhouse</span><span class="apx-name">Allocation Planning</span></div>
-  <nav class="apx-nav" id="pg-modes" aria-label="Planning screens"><button type="button" data-value="unconfirmed">Plan</button><button type="button" data-value="summary">Confirmation summary</button><button type="button" data-value="sequence">Team sequence</button><button type="button" data-value="people">Attendance</button><button type="button" data-value="crops">Team crops</button></nav>
+  <nav class="apx-nav" id="pg-modes" aria-label="Planning screens"><button type="button" data-value="unconfirmed">Plan</button><button type="button" data-value="summary">Confirmation summary</button><button type="button" data-value="sequence">Team sequence</button><button type="button" data-value="people">Attendance</button><button type="button" data-value="crops">Team crops</button><button type="button" data-value="airport">Airport trucks</button></nav>
 </header>
 <div class="apx-titlerow">
   <div><h1 class="apx-h1" id="pg-title">Plan</h1><div class="apx-sub" id="pg-sub"></div></div>
@@ -47,6 +47,7 @@
 <section id="pg-crops" hidden></section>
 <section id="pg-people" hidden></section>
 <section id="pg-work" hidden></section>
+<section id="pg-air" hidden></section>
 </div>
 
 {% include "upande_packhouse/templates/includes/packhouse_v2/shell_end.html" %}
@@ -456,7 +457,7 @@
   .apx .pg-alert{background:var(--ax-red-bg);color:#7A1C16;border-radius:14px;padding:14px 18px}
   .apx .pg-alert__btn{background:var(--ax-red);color:#fff;height:36px;border-radius:999px}
   .apx .pg-tiles .pg-tile{background:var(--ax-ground)}
-  .apx #pg-sum:not([hidden]),.apx #pg-seq:not([hidden]),.apx #pg-crops:not([hidden]),.apx #pg-people:not([hidden]),.apx #pg-work:not([hidden]),.apx #pg-checks:not([hidden]),.apx #pg-old:not([hidden]){display:flex;flex-direction:column;gap:16px;min-width:0}
+  .apx #pg-sum:not([hidden]),.apx #pg-seq:not([hidden]),.apx #pg-crops:not([hidden]),.apx #pg-air:not([hidden]),.apx #pg-people:not([hidden]),.apx #pg-work:not([hidden]),.apx #pg-checks:not([hidden]),.apx #pg-old:not([hidden]){display:flex;flex-direction:column;gap:16px;min-width:0}
   .apx #pg-work .pg-wtiles--4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px;margin:0}
   .apx #pg-work .pg-wtiles--4 .pg-tile{background:#fff;border-radius:16px;padding:18px 20px;gap:6px;min-width:0;box-sizing:border-box}
   .apx #pg-work .pg-wtiles--4 .pg-tile b{font-size:26px}
@@ -471,8 +472,10 @@
   .apx .pg-plantiles .pg-tile__pct{font-size:13px;font-weight:600;color:var(--ax-grn)}
   .apx .pg-plantiles .pg-tile__bar{height:6px;border-radius:999px;background:var(--ax-ground);overflow:hidden;margin-top:4px}
   .apx .pg-plantiles .pg-tile__bar i{display:block;height:100%;border-radius:inherit;background:var(--ax-grn)}
-  .apx #pg-sum .pg-tiles .pg-tile,.apx #pg-people .pg-tiles .pg-tile{background:#fff;border-radius:16px;padding:18px 20px;gap:6px;min-width:0;box-sizing:border-box}
-  .apx #pg-sum .pg-tiles .pg-tile b,.apx #pg-people .pg-tiles .pg-tile b{font-size:26px}
+  .apx #pg-air .pg-tiles{gap:16px;margin:0}
+  @media (max-width:980px){.apx #pg-air .pg-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  .apx #pg-air .pg-tiles .pg-tile,.apx #pg-sum .pg-tiles .pg-tile,.apx #pg-people .pg-tiles .pg-tile{background:#fff;border-radius:16px;padding:18px 20px;gap:6px;min-width:0;box-sizing:border-box}
+  .apx #pg-air .pg-tiles .pg-tile b,.apx #pg-sum .pg-tiles .pg-tile b,.apx #pg-people .pg-tiles .pg-tile b{font-size:26px}
   .apx #pg-sum .pg-tiles .pg-tile{padding:10px 16px;gap:2px;border-radius:14px}
   .apx #pg-sum .pg-tiles .pg-tile b{font-size:22px;line-height:1.2}
   .apx #pg-sum .pg-tiles .pg-tile span{line-height:1.3;min-height:2.6em}
@@ -644,7 +647,7 @@
   const oldDay = st.get("week") === "day";
   // the week always holds the delivery date shown beside it
   const firstWeek = realDate(st.get("date")) ? isoWeek(parseYmd(st.get("date"))) : /^\d{4}-W\d{2}$/.test(st.get("week") || "") ? st.get("week") : nextWeek;
-  const S = { mode: ["confirmed", "teams", "nonmoving", "checks", "sequence", "summary", "crops", "people", "workforce"].includes(st.get("tab")) ? st.get("tab") : "unconfirmed", date: st.get("date"), farm: document.getElementById("pg-farm").value || "", view: "all", group: "order", pick: null, tab: "pg-t-exact", teams: [], week: firstWeek, day: oldDay || st.get("day") === "1", sfOpts: {}, sfGh: {}, orderKind: ["qualityb", "seafreight"].includes(st.get("kind")) ? st.get("kind") : "" };
+  const S = { mode: ["confirmed", "teams", "nonmoving", "checks", "sequence", "summary", "crops", "people", "workforce", "airport"].includes(st.get("tab")) ? st.get("tab") : "unconfirmed", date: st.get("date"), farm: document.getElementById("pg-farm").value || "", view: "all", group: "order", pick: null, tab: "pg-t-exact", teams: [], week: firstWeek, day: oldDay || st.get("day") === "1", sfOpts: {}, sfGh: {}, orderKind: ["qualityb", "seafreight"].includes(st.get("kind")) ? st.get("kind") : "" };
   // the Orders filter is kept in the link: a reload asks for the orders the box shows
   $("pg-okind").value = S.orderKind;
   // Plan & checks and the summary plan the week chosen, or one delivery day of it once a date is picked.
@@ -706,9 +709,9 @@
   $("pg-modes").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) st.set({ tab: b.dataset.value }); });
   // Unconfirmed: the variety workflow. Confirmed: the order view, every line of every confirmed order.
   function paintMode() {
-    S.mode = ["confirmed", "teams", "nonmoving", "checks", "sequence", "summary", "crops", "people", "workforce"].includes(st.get("tab")) ? st.get("tab") : "unconfirmed";
+    S.mode = ["confirmed", "teams", "nonmoving", "checks", "sequence", "summary", "crops", "people", "workforce", "airport"].includes(st.get("tab")) ? st.get("tab") : "unconfirmed";
     $("pg-unconf").hidden = S.mode !== "unconfirmed"; $("pg-conf").hidden = S.mode !== "confirmed"; $("pg-teams").hidden = S.mode !== "teams"; $("pg-old").hidden = S.mode !== "nonmoving"; $("pg-checks").hidden = S.mode !== "checks";
-    $("pg-seq").hidden = S.mode !== "sequence"; $("pg-sum").hidden = S.mode !== "summary"; $("pg-crops").hidden = S.mode !== "crops"; $("pg-people").hidden = S.mode !== "people"; $("pg-work").hidden = S.mode !== "workforce";
+    $("pg-seq").hidden = S.mode !== "sequence"; $("pg-sum").hidden = S.mode !== "summary"; $("pg-crops").hidden = S.mode !== "crops"; $("pg-people").hidden = S.mode !== "people"; $("pg-work").hidden = S.mode !== "workforce"; $("pg-air").hidden = S.mode !== "airport";
     $("pg-kpis").hidden = true;
     $("pg-plantiles").hidden = S.mode !== "unconfirmed" || !board;
     $("pg-sumfarm-wrap").hidden = S.mode !== "summary";
@@ -728,7 +731,7 @@
     PH.$$("#pg-modes button").forEach((x) => x.classList.toggle("is-on", x.dataset.value === (tabOf[S.mode] || S.mode)));
   }
   // the plan's two panes fill the window below the header, so only they scroll
-  const PANES = ["pg-conf", "pg-teams", "pg-old", "pg-checks", "pg-seq", "pg-sum", "pg-crops", "pg-people", "pg-work"];
+  const PANES = ["pg-conf", "pg-teams", "pg-old", "pg-checks", "pg-seq", "pg-sum", "pg-crops", "pg-people", "pg-work", "pg-air"];
   function fitGrid() {
     // the plan's grid, or the open tab's section: it fills the window below the header and scrolls on its own
     const grid = document.querySelector(".apx .pg-grid");
@@ -770,7 +773,7 @@
     paintMode();
     requestAnimationFrame(fitGrid);
     if (S.mode === "confirmed") loadOrders(); else if (S.mode === "teams") loadTeams(); else if (S.mode === "nonmoving") loadOld(); else if (S.mode === "checks") loadChecks();
-    else if (S.mode === "sequence") loadSeq(); else if (S.mode === "summary") loadSum(); else if (S.mode === "crops") loadCrops(); else if (S.mode === "people") loadPeople(); else if (S.mode === "workforce") loadWork();
+    else if (S.mode === "sequence") loadSeq(); else if (S.mode === "summary") loadSum(); else if (S.mode === "crops") loadCrops(); else if (S.mode === "people") loadPeople(); else if (S.mode === "workforce") loadWork(); else if (S.mode === "airport") loadAir();
     // the Plan tab reads the board again: lines confirmed or unconfirmed meanwhile, and every farm's orders
     else load();
   }
@@ -851,7 +854,7 @@
   // The title row: what the tab is about, for the day chosen.
   function setHead(sub) {
     const day = S.date ? PH.fmt.date(S.date, true) : "", pday = realDate(S.date) ? PH.fmt.date(procDay(S.date), true) : day, wk = weekScope() ? "week " + Number(S.week.split("-W")[1]) : day;
-    const T = { unconfirmed: "Plan for " + wk, checks: "Plan for " + wk, nonmoving: "Plan for " + wk, sequence: "Team sequence · " + day, summary: "Confirmation summary · " + wk, confirmed: "Confirmed · " + wk, crops: "Packing team crops", people: "Attendance · " + pday, workforce: "Workforce · " + pday };
+    const T = { unconfirmed: "Plan for " + wk, checks: "Plan for " + wk, nonmoving: "Plan for " + wk, sequence: "Team sequence · " + day, summary: "Confirmation summary · " + wk, confirmed: "Confirmed · " + wk, crops: "Packing team crops", airport: "Airport trucks · " + day, people: "Attendance · " + pday, workforce: "Workforce · " + pday };
     $("pg-title").textContent = T[S.mode] || "Plan for " + day;
     if (sub !== undefined) S.subs = { ...(S.subs || {}), [S.mode]: sub };
     $("pg-sub").textContent = (S.subs || {})[S.mode] || "";
@@ -896,6 +899,7 @@
     if (S.mode === "crops") loadCrops();
     if (S.mode === "people") loadPeople();
     if (S.mode === "workforce") loadWork();
+    if (S.mode === "airport") loadAir();
     loadChecks();
     pgCall(TEAMS + "teams_by_crop", { farm: S.farm || "" }, { silent: true }).then((r) => { if (r) { S.teamsByCrop = r.teams || {}; S.customerTeams = r.customer_teams || {}; } }).catch(() => {});
     return pgCall(API + "get_board", { ...plan(), farm: S.farm, view: S.view }).then((m) => {
@@ -2188,6 +2192,34 @@
     };
     const m = PH.modal({ title: r.designation, sub: PH.fmt.date(d.date, true) + (d.branch ? " · " + d.branch : ""), drawer: true, body: "" });
     draw();
+  }
+
+  /* ── Airport trucks: the day's planned boxes by box type, their volume, and the trucks to the airport. ── */
+  let airSeq = 0;
+  function loadAir() {
+    const my = ++airSeq;
+    PH.set($("pg-air"), '<div class="ph-card" style="padding:16px">' + skTable(4) + "</div>");
+    return pgCall("upande_packhouse.api.v2.airport_trucks.get_airport_trucks", { delivery_date: S.date, farm: S.farm }, { silent: true })
+      .then((d) => { if (my === airSeq && d) drawAir(d); })
+      .catch(() => PH.set($("pg-air"), '<div class="ph-card"><div class="pg-empty">Could not load the trucks.</div></div>'));
+  }
+  function drawAir(d) {
+    const m3 = (v) => (v == null ? "—" : PH.fmt.qty(v, 2));
+    const tiles = '<div class="pg-tiles pg-tiles--4">' +
+      '<div class="pg-tile"><span>Boxes planned</span><b>' + n(d.total_boxes) + "</b><small>of " + n(d.ordered_boxes) + " ordered</small></div>" +
+      '<div class="pg-tile"><span>Volume</span><b>' + m3(d.volume) + "</b><small>m³</small></div>" +
+      '<div class="pg-tile' + (d.short_m3 > 0 ? " pg-tile--bad" : "") + '"><span>Trucks</span><b>' + n(d.plan.length) + "</b><small>" + m3(d.capacity) + " m³" + (d.short_m3 > 0 ? " · " + m3(d.short_m3) + " m³ short" : "") + "</small></div>" +
+      '<div class="pg-tile"><span>Cost</span><b>' + n(d.cost) + "</b><small>KES</small></div></div>";
+    const boxes = d.boxes.filter((b) => b.boxes || b.ordered_boxes);
+    const boxTable = '<div class="ph-card apx-tablecard"><div class="ph-table-wrap"><table class="ph-table"><thead><tr><th>Box type</th><th class="is-num">Boxes planned</th><th class="is-num">Ordered</th><th class="is-num">m³ a box</th><th class="is-num">m³</th></tr></thead><tbody>' +
+      (boxes.length ? boxes.map((b) => "<tr" + (b.boxes && b.m3 == null ? ' class="ph-bad"' : "") + "><td>" + PH.esc(b.box_type || "No box type") + '</td><td class="is-num">' + n(b.boxes) + '</td><td class="is-num">' + n(b.ordered_boxes) + '</td><td class="is-num">' + (b.m3_each == null ? "No size" : PH.fmt.qty(b.m3_each, 4)) + '</td><td class="is-num">' + m3(b.m3) + "</td></tr>").join("")
+        : '<tr><td colspan="5"><div class="pg-empty">No boxes planned</div></td></tr>') + "</tbody></table></div></div>";
+    const truckTable = '<div class="ph-card apx-tablecard"><div class="ph-table-wrap"><table class="ph-table"><thead><tr><th>Truck</th><th>Service provider</th><th class="is-num">Capacity m³</th><th class="is-num">Load m³</th><th class="is-num">Full</th><th class="is-num">Cost (KES)</th></tr></thead><tbody>' +
+      (d.plan.length ? d.plan.map((t) => '<tr><td class="ph-mono is-strong">' + PH.esc(t.truck) + "</td><td>" + PH.esc(t.provider) + '</td><td class="is-num">' + m3(t.capacity) + '</td><td class="is-num">' + m3(t.load) + '</td><td class="is-num">' + t.pct + '%</td><td class="is-num">' + n(t.cost) + "</td></tr>").join("")
+        : '<tr><td colspan="6"><div class="pg-empty">' + (d.trucks.length ? "No trucks needed" : "No dispatch trucks with a capacity") + "</div></td></tr>") +
+      "</tbody></table></div></div>";
+    PH.set($("pg-air"), tiles + boxTable + truckTable);
+    requestAnimationFrame(fitGrid);
   }
 
   /* ── Team crops: the crops each Packing Team packs, one default, the others its fall-back. ── */
