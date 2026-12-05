@@ -87,3 +87,29 @@ class TestLengthBracketPrice(TestCase):
 
 	def test_nothing_priced(self):
 		self.assertIsNone(self.price("52cm", {}))
+
+	def test_every_range_takes_its_own_price(self):
+		# one price per range, at the lengths Kaitet prices (37, 42, 52 ... 92cm): every length of the range takes it
+		priced = {
+			"37cm": 0.2,
+			"42cm": 0.25,
+			"52cm": 0.3,
+			"62cm": 0.35,
+			"72cm": 0.4,
+			"82cm": 0.45,
+			"92cm": 0.5,
+			"102cm": 0.55,
+		}
+		for low in range(30, 110, 10):
+			want = next(v for k, v in priced.items() if int(k[:-2]) // 10 == low // 10)
+			for cm in range(low, low + 10):
+				for spelt in (f"{cm}cm", str(cm), f"{cm} cm"):
+					self.assertEqual(self.price(spelt, priced), want, spelt)
+
+	def test_40s_with_42_and_47_priced(self):
+		priced = {"42cm": 0.25, "47cm": 0.28}
+		self.assertEqual(self.price("40cm", priced), 0.25)
+		self.assertEqual(self.price("44cm", priced), 0.25)
+		self.assertEqual(self.price("45cm", priced), 0.28)
+		self.assertEqual(self.price("47cm", priced), 0.28)
+		self.assertEqual(self.price("49cm", priced), 0.28)
