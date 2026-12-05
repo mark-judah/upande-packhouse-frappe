@@ -231,11 +231,9 @@ def previewRate():
 		if not (item_code and price_list and length):
 			frappe.response["message"] = {"success": True, "rate": 0}
 			return
-		rate = frappe.db.get_value(
-			"Item Price",
-			{"item_code": item_code, "price_list": price_list, "custom_length": length, "selling": 1},
-			"price_list_rate",
-		)
+		from upande_packhouse.sales_order_engine import length_price
+
+		rate = length_price(item_code, price_list, length)
 		frappe.response["message"] = {"success": True, "rate": float(rate or 0)}
 	except Exception as e:
 		frappe.clear_messages()  # discard any frappe.throw() message_log entry the caught exception left behind -- see module docstring note

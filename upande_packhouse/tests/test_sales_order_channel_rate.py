@@ -20,7 +20,7 @@ class TestSalesOrderChannelRate(TestCase):
 		with (
 			patch.object(sales_order_engine, "_resolve_price_list", return_value="EUR Price List"),
 			patch.object(sales_order_engine, "_price_list_fx", return_value=1),
-			patch.object(sales_order_engine.frappe.db, "get_value", return_value=item_price),
+			patch.object(sales_order_engine, "length_price", return_value=item_price),
 		):
 			sales_order_engine.sales_order_price(doc)
 		return doc.items[0]
@@ -60,3 +60,30 @@ class TestSNumberRequired(TestCase):
 
 	def test_not_required_outside_roses(self):
 		self.assertFalse(self.required("FLAMINGO UK", business_unit="Coffee"))
+
+
+class TestLengthBracketPrice(TestCase):
+	"""A line's price: the exact stem length, else the nearest length priced in the same 10cm bracket."""
+
+	def price(self, length, priced):
+		rows = [_dict(custom_length=k, price_list_rate=v) for k, v in priced.items()]
+		with patch.object(sales_order_engine.frappe, "get_all", return_value=rows):
+			return sales_order_engine.length_price("Athena", "EUR Price List", length)
+
+	def test_exact_length_wins(self):
+		self.assertEqual(self.price("50cm", {"50cm": 0.30, "52cm": 0.35}), 0.30)
+
+	def test_50cm_takes_the_52cm_price(self):
+		self.assertEqual(self.price("50cm", {"52cm": 0.35, "62cm": 0.45}), 0.35)
+
+	def test_nearest_in_the_bracket(self):
+		self.assertEqual(self.price("58cm", {"52cm": 0.35, "57cm": 0.40}), 0.40)
+
+	def test_a_tie_takes_the_shorter_length(self):
+		self.assertEqual(self.price("55cm", {"53cm": 0.35, "57cm": 0.40}), 0.35)
+
+	def test_never_crosses_into_the_next_bracket(self):
+		self.assertIsNone(self.price("59cm", {"62cm": 0.45, "42cm": 0.25}))
+
+	def test_nothing_priced(self):
+		self.assertIsNone(self.price("52cm", {}))

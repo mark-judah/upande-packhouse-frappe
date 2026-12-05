@@ -2,7 +2,8 @@
 
 On every save of a Roses SO it:
   1. Prices each line length-aware — standard price lists ignore stem length, so we
-     resolve the Item Price by (item_code, price_list, custom_length). The list is the
+     resolve the Item Price by (item_code, price_list, custom_length) -- the exact length, else the nearest
+     length priced in the same 10cm bracket (50-59cm, 60-69cm, ...; length_price). The list is the
      line's selling_price_list, else the customer's default_price_list. Item Prices are
      per stem (uom Stems); the line rate is expressed in the line's own UOM.
   2. Recomputes qty / stock_qty / conversion_factor from the packrate so the box math
@@ -23,6 +24,45 @@ def _uom_factor(uom):
 		return 1
 	m = re.search(r"\((\d+)\)", uom)
 	return int(m.group(1)) if m else 1
+
+
+def _cm(length):
+	"""'52cm' / '52' / '52 cm' -> 52.0, else None."""
+	m = re.match(r"\s*(\d+(?:\.\d+)?)", str(length or ""))
+	return float(m.group(1)) if m else None
+
+
+def length_price(item_code, price_list, length):
+	"""Per-stem selling price of `item_code` at `length` on `price_list`: the Item Price for that exact stem
+	length, else the one for the nearest length in the same 10cm bracket (a 50cm line takes the 52cm price;
+	52cm before 55cm; never a 62cm price for a 59cm line). None when nothing in the bracket is priced."""
+	if not (item_code and price_list and length):
+		return None
+	rows = frappe.get_all(
+		"Item Price",
+		filters={
+			"item_code": item_code,
+			"price_list": price_list,
+			"selling": 1,
+			"custom_length": ["is", "set"],
+		},
+		fields=["custom_length", "price_list_rate"],
+		order_by="custom_length asc",
+	)
+	for r in rows:
+		if r.custom_length == length:
+			return r.price_list_rate
+	want = _cm(length)
+	if want is None:
+		return None
+	bracket = [
+		(abs(_cm(r.custom_length) - want), _cm(r.custom_length), r)
+		for r in rows
+		if _cm(r.custom_length) is not None and int(_cm(r.custom_length) // 10) == int(want // 10)
+	]
+	if not bracket:
+		return None
+	return min(bracket, key=lambda x: (x[0], x[1]))[2].price_list_rate
 
 
 def _packrate_number(value):
@@ -223,17 +263,8 @@ def sales_order_price(doc, method=None):
 			it.discount_amount = 0
 			it.rate = rate
 			continue
-		per_stem = frappe.db.get_value(
-			"Item Price",
-			{
-				"item_code": it.item_code,
-				"price_list": price_list,
-				"custom_length": it.custom_length,
-				"selling": 1,
-			},
-			"price_list_rate",
-		)
-		# Length-specific price only. If none exists for this variety + length,
+		per_stem = length_price(it.item_code, price_list, it.custom_length)
+		# Length-specific price only (exact, else the nearest in the same 10cm bracket). If none exists,
 		# zero the rate (no length-blind fallback) so the save-time check blocks it.
 		rate = float(per_stem) * (_uom_factor(it.uom) or 1) * fx if per_stem is not None else 0
 		it.price_list_rate = rate
@@ -325,7 +356,7 @@ def sales_order_validate(doc, method=None):
 		)
 
 	# 3. every line must be priced. sales_order_price zeroes the rate when there
-	#    is no Item Price for this exact variety + stem length, so a zero rate here
+	#    is no Item Price for this variety in the line's 10cm length bracket, so a zero rate here
 	#    means "no length-specific price" — block so the user adds it.
 	unpriced = []
 	for it in doc.items:
@@ -334,8 +365,8 @@ def sales_order_validate(doc, method=None):
 	if unpriced:
 		frappe.throw(
 			_(
-				"No price found for: <b>{0}</b>. Add an Item Price for that variety and stem "
-				"length in the order's price list before saving."
+				"No price found for: <b>{0}</b>. Add an Item Price for that variety at that stem "
+				"length, or another length in the same 10cm range, in the order's price list before saving."
 			).format(", ".join(unpriced)),
 			title=_("Missing Price"),
 		)
