@@ -4,7 +4,7 @@ from collections import defaultdict
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, cint, date_diff, flt, now_datetime, nowdate
+from frappe.utils import add_days, cint, flt, now_datetime, nowdate
 
 from upande_packhouse import allocation_plan, availability, quality_b, stock_movement
 from upande_packhouse.box_groups import box_keys
@@ -1128,45 +1128,6 @@ ORPHAN_PICKS_SQL = """
 """
 
 
-def _local_cache(name):
-	"""A dict kept for this request only."""
-	cache = getattr(frappe.local, name, None)
-	if cache is None:
-		cache = {}
-		setattr(frappe.local, name, cache)
-	return cache
-
-
-def days_to_delivery(sales_order):
-	"""Days from today to the order's delivery date (0 when it is today or past, or unknown)."""
-	cache = _local_cache("sa2_days_to_delivery")
-	if sales_order not in cache:
-		so = frappe.db.get_value("Sales Order", sales_order, ["delivery_date", "order_type"], as_dict=True)
-		days = 0
-		# Quality B packs aged stock on purpose: no look-ahead for it
-		if so and so.delivery_date and so.order_type != "Shopping Cart":
-			days = max(0, date_diff(so.delivery_date, nowdate()))
-		cache[sales_order] = days
-	return cache[sales_order]
-
-
-def reaches_discard_by_delivery(age_days, item_code, sales_order, default_discard_age):
-	"""Would this bucket be at or past its variety's discard age on the order's delivery day? An export order never
-	takes one: it would be shipped old (SAL-ORD-2026-05816's Fuchsiana, 5 days old for a delivery the next day at a
-	6-day discard age)."""
-	if not sales_order:
-		return False
-	ahead = days_to_delivery(sales_order)
-	if not ahead:
-		return False  # delivering today: the discard-age filter on the shelf query already applies
-	ages = _local_cache("sa2_variety_discard_age")
-	if item_code not in ages:
-		ages[item_code] = variety_discard_ages([item_code], default_discard_age).get(item_code) or flt(
-			default_discard_age
-		)
-	return flt(age_days) + ahead >= ages[item_code]
-
-
 def variety_discard_ages(item_codes, default):
 	"""{variety: its discard age}: its own (Item), its item group's row, else `default` (discard_age_resolver)."""
 	try:
@@ -1730,7 +1691,6 @@ def get_sales_order_items_with_buckets(
 		b
 		for b in buckets
 		if b["age_days"] <= farm_max_age.get(b["shelf_farm"], _get_production_config()["discard_age"])
-		and not reaches_discard_by_delivery(b["age_days"], b["item_code"], sales_order, discard_age)
 	]
 	if tr is not None:
 		tr["st_age"] = _tsnap(buckets)
@@ -2755,7 +2715,6 @@ def get_bucket_visibility_diagnostics(
 		("cooling", "Still cooling since it was received"),
 		("past_discard_age", "Past the discard-age threshold"),
 		("past_max_age", "Past this farm's allocation-age limit"),
-		("discard_by_delivery", "Reaches discard age by delivery"),
 		("too_short", "Shorter than the order needs"),
 		("wrong_cut_stage", "Doesn't match the active cut-stage filter"),
 		("transfer_held", "Going to another order's sales farm"),
@@ -2844,11 +2803,6 @@ def get_bucket_visibility_diagnostics(
 			reason = "past_max_age"
 			detail = _("{0} days old — past {1}'s {2}-day allocation-age limit").format(
 				age_days, b["shelf_farm"] or "this farm", farm_max_age
-			)
-		elif reaches_discard_by_delivery(age_days, item_code, sales_order, discard_age):
-			reason = "discard_by_delivery"
-			detail = _("{0} days old — reaches its discard age by the {1}-day wait to delivery").format(
-				age_days, days_to_delivery(sales_order)
 			)
 		elif b_cm <= 0 or b_cm < req_cm:
 			reason = "too_short"

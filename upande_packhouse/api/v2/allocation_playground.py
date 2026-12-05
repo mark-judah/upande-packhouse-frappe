@@ -606,13 +606,7 @@ def _stock_by_pool(farm, varieties, day=None, everything=False):
 			lambda: stock.bucket_rows(farms=farms),
 		),
 	)
-	# for a delivery day ahead, a bucket that reaches its discard age by then is never offered to it (Allocate skips
-	# it too: sales_allocation_v2.reaches_discard_by_delivery)
-	ahead = max(0, (getdate(day) - getdate(today())).days) if day else 0
-	age_of = _discard_ages() if ahead else None
 	for r in every if wanted is None else (r for r in every if r.variety in wanted):
-		if ahead and (r.age_days or 0) + ahead >= age_of(r.variety):
-			continue
 		p = entry((r.variety, r.stem_length or ""))
 		p["free"] += r.allocatable
 		if r.allocatable > 0:
@@ -625,7 +619,7 @@ def _stock_by_pool(farm, varieties, day=None, everything=False):
 	recv = received.received_unshelved(farms=farms, varieties=sorted(varieties) if varieties else None)
 	for r in recv:
 		free = max(0.0, flt(r.stems))
-		if free <= 0 or (ahead and (r.age_days or 0) + ahead >= age_of(r.variety)):
+		if free <= 0:
 			continue
 		p = entry((r.variety, r.stem_length or ""))
 		p["received"] += free
