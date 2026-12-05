@@ -83,6 +83,92 @@ def plan_trucks(volume, trucks):
 	return chosen, round(max(0.0, left), 3)
 
 
+#: the recommendations: one truck for everything, then two or more trucks each at least this full, then trucks
+#: all completely full (the rest left over)
+SHARES = (0.5, 0.7, 0.8)
+
+
+def _combos(trucks, max_trucks=12):
+	"""Every set of trucks, as (count per kind) over trucks of the same capacity and cost: [(trucks, capacity, cost)]."""
+	kinds = defaultdict(list)
+	for t in trucks:
+		kinds[(t["capacity"], t["cost"])].append(t)
+	keys = sorted(kinds, key=lambda k: (-k[0], k[1]))
+	out = []
+
+	def walk(i, chosen, cap, cost):
+		if i == len(keys):
+			if chosen:
+				out.append((list(chosen), cap, cost))
+			return
+		k = keys[i]
+		for n in range(0, len(kinds[k]) + 1):
+			if len(chosen) + n > max_trucks:
+				break
+			walk(i + 1, chosen + kinds[k][:n], cap + k[0] * n, cost + k[1] * n)
+
+	walk(0, [], 0.0, 0.0)
+	return out
+
+
+def _option(key, trucks, volume, total_boxes, carried=None):
+	"""One recommendation: the trucks with the volume shared so each is as full as the others."""
+	cap = sum(t["capacity"] for t in trucks)
+	carried = flt(volume) if carried is None else carried
+	share = carried / cap if cap else 0.0
+	rows, given = [], 0
+	for i, t in enumerate(sorted(trucks, key=lambda t: (-t["capacity"], t["truck"]))):
+		load = t["capacity"] * share
+		boxes = (
+			round(total_boxes * carried / volume) - given
+			if i == len(trucks) - 1 and volume
+			else round(total_boxes * load / volume)
+			if volume
+			else 0
+		)
+		given += boxes
+		rows.append({**t, "load": round(load, 3), "pct": round(100 * share), "boxes": boxes})
+	return {
+		"key": key,
+		"possible": True,
+		"trucks": rows,
+		"capacity": round(cap, 3),
+		"cost": sum(t["cost"] for t in trucks),
+		"pct": round(100 * share),
+		"left_m3": round(max(0.0, volume - carried), 3),
+	}
+
+
+def recommend(volume, trucks, total_boxes):
+	"""[{key, possible, trucks, capacity, cost, pct, left_m3}]: "one" one truck that takes everything; "share50",
+	"share70", "share80" two or more trucks that take everything, each at least that full; "full" trucks all
+	completely full, what does not fill a truck left over. The cheapest of each, then fewer trucks, then fuller."""
+	volume = flt(volume)
+	if volume <= 1e-9 or not trucks:
+		return []
+	combos = _combos(trucks)
+	best = lambda cs: min(cs, key=lambda c: (c[2], len(c[0]), c[1]))  # noqa: E731
+	out = []
+	one = [c for c in combos if len(c[0]) == 1 and c[1] >= volume - 1e-9]
+	out.append(
+		_option("one", best(one)[0], volume, total_boxes) if one else {"key": "one", "possible": False}
+	)
+	for share in SHARES:
+		key = "share%d" % round(share * 100)
+		fits = [c for c in combos if len(c[0]) >= 2 and volume - 1e-9 <= c[1] <= volume / share + 1e-9]
+		out.append(
+			_option(key, best(fits)[0], volume, total_boxes) if fits else {"key": key, "possible": False}
+		)
+	full = [c for c in combos if c[1] <= volume + 1e-9]
+	if full:
+		most = max(c[1] for c in full)
+		pick = best([c for c in full if c[1] >= most - 1e-9])
+		out.append(_option("full", pick[0], volume, total_boxes, carried=pick[1]))
+	else:
+		out.append({"key": "full", "possible": False})
+	return out
+
+
 def load_trucks(volume, trucks):
 	"""`volume` m3 on the trucks picked, the biggest filled first: ([{**truck, load, pct}], m3 none of them takes)."""
 	left, out = flt(volume), []
@@ -307,6 +393,11 @@ def get_airport_trucks(delivery_date: str | None = None, farm: str | None = None
 		"capacity": round(sum(t["capacity"] for t in plan), 3),
 		"short_m3": short,
 		"trucks": trucks,
+		"recommended": recommend(
+			volume,
+			[t for t in trucks if not t["elsewhere"] and t["capacity"] > 0],
+			sum(b["boxes"] for b in boxes),
+		),
 	}
 
 

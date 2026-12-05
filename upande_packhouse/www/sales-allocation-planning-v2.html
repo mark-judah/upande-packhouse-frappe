@@ -479,6 +479,20 @@
   .pg-airdrawer td.ph-mono{white-space:nowrap}
   .apx #pg-air .pg-airpage .pg-tiles{gap:16px}
   .pg-airfoot{display:flex;justify-content:flex-end}
+  .apx #pg-air .pg-recs{padding:18px 20px;display:flex;flex-direction:column;gap:14px}
+  .apx #pg-air .pg-recs h3{margin:0;font:600 16px var(--sans)}
+  .pg-recs__grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px}
+  .pg-rec{border:1px solid var(--hairline,#E4E0D8);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:8px;background:#fff}
+  .pg-rec.is-on{border-color:var(--ink,#171717);box-shadow:0 0 0 1px var(--ink,#171717)}
+  .pg-rec h4{margin:0;font:600 13px var(--sans)}
+  .pg-rec--none{opacity:.6}
+  .pg-rec__t{width:100%;border-collapse:collapse;font-size:12px}
+  .pg-rec__t th{font:500 10px var(--sans);text-transform:uppercase;letter-spacing:.8px;color:var(--ink-mute);text-align:left;padding:2px 0}
+  .pg-rec__t th.is-num,.pg-rec__t td.is-num{text-align:right;white-space:nowrap}
+  .pg-rec__t td{padding:4px 0;border-top:1px solid var(--hairline,#EEE)}
+  .pg-rec__t th + th,.pg-rec__t td + td{padding-left:14px}
+  .pg-rec__t td small{display:block;color:var(--ink-mute);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:120px}
+  .pg-rec__foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:auto;font-size:12px}
   .pg-airdrawer{display:flex;flex-direction:column;gap:16px}
   .pg-airdrawer .pg-tiles{display:grid;gap:10px;margin:0}
   .pg-airdrawer .pg-tiles--3{grid-template-columns:repeat(3,minmax(0,1fr))}.pg-airdrawer .pg-tiles--4{grid-template-columns:repeat(4,minmax(0,1fr))}
@@ -2230,11 +2244,37 @@
       tile("points", "Boxes planned", n(d.total_boxes), "of " + n(d.ordered_boxes) + " ordered", d.no_size.length) +
       tile("", "Volume", m3(d.volume), "m³ · " + m3(d.ordered_volume) + " m³ ordered") +
       tile("trucks", d.picked ? "Trucks" : "Suggested trucks", n(d.plan.length), m3(d.capacity) + " m³" + (d.short_m3 > 0 ? " · " + m3(d.short_m3) + " m³ short" : ""), d.short_m3 > 0) +
-      tile("trucks", "Cost", n(d.cost), "KES") + "</div>" +
+      tile("trucks", "Cost", n(d.cost), "KES") + "</div>" + recommendedHtml(d) +
       tbl('<th>Box type</th><th class="is-num">Boxes planned</th><th class="is-num">Ordered</th><th class="is-num">m³ a box</th><th class="is-num">m³</th>',
         boxes.length ? boxes.map((b) => "<tr" + (b.boxes && b.m3 == null ? ' class="ph-bad"' : "") + "><td>" + PH.esc(b.box_type || "No box type") + '</td><td class="is-num">' + n(b.boxes) + '</td><td class="is-num">' + n(b.ordered_boxes) + '</td><td class="is-num">' + (b.m3_each == null ? "No size" : PH.fmt.qty(b.m3_each, 4)) + '</td><td class="is-num">' + m3(b.m3) + "</td></tr>").join("") : emptyRow(5, "No boxes planned")));
     $("pg-air").querySelectorAll("[data-air]").forEach((x) => x.addEventListener("click", () => (x.dataset.air === "points" ? openPoints(d) : openTruckPicker(d))));
+    $("pg-air").querySelectorAll("[data-use]").forEach((x) => x.addEventListener("click", () => {
+      const o = (d.recommended || []).find((r) => r.key === x.dataset.use);
+      if (!o) return;
+      x.disabled = true;
+      pgCall("upande_packhouse.api.v2.airport_trucks.set_airport_trucks", { delivery_date: d.delivery_date, farm: S.farm, trucks: JSON.stringify(o.trucks.map((t) => t.truck)) })
+        .then((r) => { if (r) { drawAir(r); PH.toast("Trucks saved", "good"); } })
+        .catch(() => { x.disabled = false; });
+    }));
     requestAnimationFrame(fitGrid);
+  }
+  // the recommended trucks: one truck for everything, two or more each at least so full, trucks all full
+  const REC_LABEL = { one: "One Truck", share50: "2+ Trucks · Each 50%+ Full", share70: "2+ Trucks · Each 70%+ Full", share80: "2+ Trucks · Each 80%+ Full", full: "Trucks 100% Full" };
+  function recommendedHtml(d) {
+    const recs = d.recommended || [];
+    if (!recs.length) return "";
+    const picked = new Set(d.trucks.filter((t) => t.picked).map((t) => t.truck));
+    const card = (o) => {
+      if (!o.possible) return '<div class="pg-rec pg-rec--none"><h4>' + REC_LABEL[o.key] + '</h4><div class="ph-muted">No set of trucks</div></div>';
+      const same = picked.size && o.trucks.length === picked.size && o.trucks.every((t) => picked.has(t.truck));
+      return '<div class="pg-rec' + (same ? " is-on" : "") + '"><h4>' + REC_LABEL[o.key] + "</h4>" +
+        '<table class="pg-rec__t"><thead><tr><th>Truck</th><th class="is-num">m³</th><th class="is-num">Boxes</th><th class="is-num">Full</th></tr></thead><tbody>' +
+        o.trucks.map((t) => '<tr><td><b class="ph-mono">' + PH.esc(t.truck) + "</b><small>" + PH.esc(t.provider || "") + '</small></td><td class="is-num">' + m3(t.load) + " / " + m3(t.capacity) + '</td><td class="is-num">' + n(t.boxes) + '</td><td class="is-num">' + t.pct + "%</td></tr>").join("") +
+        "</tbody></table>" +
+        '<div class="pg-rec__foot"><span>' + n(o.cost) + " KES" + (o.left_m3 > 0 ? ' · <b class="ph-bad">' + m3(o.left_m3) + " m³ left over</b>" : "") + "</span>" +
+        (same ? '<span class="ph-muted">In use</span>' : '<button type="button" class="ph-btn ph-btn--sm" data-use="' + o.key + '">Use These Trucks</button>') + "</div></div>";
+    };
+    return '<div class="ph-card pg-recs"><h3>Recommended Trucks</h3><div class="pg-recs__grid">' + recs.map(card).join("") + "</div></div>";
   }
   // the day's planned boxes by delivery point; each opens its own drawer
   function openPoints(d) {

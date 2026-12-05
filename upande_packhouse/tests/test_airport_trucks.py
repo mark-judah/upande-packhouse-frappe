@@ -95,3 +95,31 @@ class UnitTestAirportTrucks(UnitTestCase):
 		)
 		self.assertEqual((points["DHL"]["boxes"], points["DHL"]["m3"]), (1, 0.1))
 		self.assertEqual([o["sales_order"] for o in points["AIRFLO"]["orders"]], ["SO-1"])
+
+	def recs(self, m3, fleet=FLEET):
+		return {o["key"]: o for o in at.recommend(m3, fleet, 400)}
+
+	def test_one_truck_takes_everything_cheapest(self):
+		o = self.recs(37.1)["one"]
+		self.assertEqual([t["truck"] for t in o["trucks"]], ["KCF 700Z"])
+		self.assertEqual(o["pct"], 53)
+		self.assertFalse(self.recs(100)["one"]["possible"])
+
+	def test_two_or_more_trucks_each_at_least_so_full(self):
+		r = self.recs(60)
+		for key, floor in (("share50", 50), ("share70", 70), ("share80", 80)):
+			o = r[key]
+			self.assertTrue(o["possible"], key)
+			self.assertGreaterEqual(len(o["trucks"]), 2)
+			self.assertGreaterEqual(o["capacity"], 60)
+			self.assertTrue(all(t["pct"] >= floor for t in o["trucks"]), key)
+			self.assertEqual(sum(t["boxes"] for t in o["trucks"]), 400)
+		# 37.1 m3 cannot fill two trucks 70%: the smallest two hold 58 m3
+		self.assertFalse(self.recs(37.1)["share70"]["possible"])
+
+	def test_full_trucks_leave_the_rest_over(self):
+		o = self.recs(37.1)["full"]
+		self.assertEqual(o["capacity"], 35.0)
+		self.assertTrue(all(t["pct"] == 100 for t in o["trucks"]))
+		self.assertAlmostEqual(o["left_m3"], 2.1)
+		self.assertFalse(self.recs(5)["full"]["possible"])
