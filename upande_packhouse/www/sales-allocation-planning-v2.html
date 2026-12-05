@@ -6,7 +6,7 @@
 <div class="apx" id="pg-head" data-default-date="{{ default_delivery_date }}">
 <header class="apx-bar">
   <div class="apx-brand"><span class="apx-eyebrow">Packhouse</span><span class="apx-name">Allocation Planning</span></div>
-  <nav class="apx-nav" id="pg-modes" aria-label="Planning screens"><button type="button" data-value="unconfirmed">Plan</button><button type="button" data-value="summary">Confirmation summary</button><button type="button" data-value="sequence">Team sequence</button><button type="button" data-value="people">Attendance</button><button type="button" data-value="crops">Team crops</button><button type="button" data-value="airport">Airport trucks</button></nav>
+  <nav class="apx-nav" id="pg-modes" aria-label="Planning screens"><button type="button" data-value="unconfirmed">Plan</button><button type="button" data-value="summary">Confirmation Summary</button><button type="button" data-value="sequence">Team Sequence</button><button type="button" data-value="airport">Airport Trucks</button><button type="button" data-value="people">Attendance</button><button type="button" data-value="crops">Team Crops</button></nav>
 </header>
 <div class="apx-titlerow">
   <div><h1 class="apx-h1" id="pg-title">Plan</h1><div class="apx-sub" id="pg-sub"></div></div>
@@ -869,7 +869,7 @@
   // The title row: what the tab is about, for the day chosen.
   function setHead(sub) {
     const day = S.date ? PH.fmt.date(S.date, true) : "", pday = realDate(S.date) ? PH.fmt.date(procDay(S.date), true) : day, wk = weekScope() ? "week " + Number(S.week.split("-W")[1]) : day;
-    const T = { unconfirmed: "Plan for " + wk, checks: "Plan for " + wk, nonmoving: "Plan for " + wk, sequence: "Team sequence · " + day, summary: "Confirmation summary · " + wk, confirmed: "Confirmed · " + wk, crops: "Packing team crops", airport: "Airport trucks · " + day + (S.air && S.air.location ? " · " + S.air.location : ""), people: "Attendance · " + pday, workforce: "Workforce · " + pday };
+    const T = { unconfirmed: "Plan for " + wk, checks: "Plan for " + wk, nonmoving: "Plan for " + wk, sequence: "Team Sequence · " + day, summary: "Confirmation Summary · " + wk, confirmed: "Confirmed · " + wk, crops: "Packing Team Crops", airport: "Airport Trucks · " + day + (S.air && S.air.location ? " · " + S.air.location : ""), people: "Attendance · " + pday, workforce: "Workforce · " + pday };
     $("pg-title").textContent = T[S.mode] || "Plan for " + day;
     if (sub !== undefined) S.subs = { ...(S.subs || {}), [S.mode]: sub };
     $("pg-sub").textContent = (S.subs || {})[S.mode] || "";
