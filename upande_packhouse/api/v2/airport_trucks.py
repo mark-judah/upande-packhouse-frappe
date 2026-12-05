@@ -163,6 +163,14 @@ def _loaded(key, trucks, bins, short=None):
 				"pct": round(100.0 * load / t["capacity"]) if t["capacity"] else 0,
 				"boxes": sum(cint(p["boxes"]) for p in b),
 				"points": [p["delivery_point"] or "No delivery point" for p in b],
+				"point_rows": [
+					{
+						"delivery_point": p["delivery_point"] or "No delivery point",
+						"m3": round(flt(p["m3"]), 3),
+						"boxes": cint(p["boxes"]),
+					}
+					for p in sorted(b, key=lambda p: (-flt(p["m3"]), p["delivery_point"]))
+				],
 			}
 		)
 	cap = sum(t["capacity"] for t in trucks)

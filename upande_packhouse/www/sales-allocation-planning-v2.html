@@ -492,6 +492,8 @@
   .pg-rec__t td small{display:block;color:var(--ink-mute);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:150px}
   .pg-rec.is-on{border-color:var(--ink,#171717);box-shadow:0 0 0 1px var(--ink,#171717)}
   .pg-rec h4{margin:0;font:600 13px var(--sans)}
+  .pg-airdrawer tr.pg-rec-truck td{background:var(--tint,#F6F4EF);font-weight:600}
+  .pg-airdrawer tr.pg-rec-dp td:first-child{padding-left:28px}
   .pg-airdrawer td small{display:block;color:var(--ink-mute);font-family:var(--sans);font-size:11px}
   .pg-rec__foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:auto;font-size:12px}
   .pg-airdrawer{display:flex;flex-direction:column;gap:16px}
@@ -2292,8 +2294,9 @@
       '<div class="pg-tile"><span>Boxes</span><b>' + n(o.trucks.reduce((a, t) => a + t.boxes, 0)) + "</b><small>" + m3(d.volume) + " m³</small></div>" +
       '<div class="pg-tile"><span>Full</span><b>' + o.pct + "%</b><small>&nbsp;</small></div>" +
       '<div class="pg-tile"><span>Cost</span><b>' + n(o.cost) + "</b><small>KES</small></div></div>" +
-      tbl('<th>Truck</th><th>Delivery points</th><th class="is-num">m³</th><th class="is-num">Boxes</th><th class="is-num">Full</th><th class="is-num">Cost (KES)</th>',
-        o.trucks.map((t) => '<tr><td class="ph-mono is-strong">' + PH.esc(t.truck) + "<small>" + PH.esc(t.provider || "") + "</small></td><td>" + PH.esc((t.points || []).join(", ")) + '</td><td class="is-num">' + m3(t.load) + " / " + m3(t.capacity) + '</td><td class="is-num">' + n(t.boxes) + '</td><td class="is-num">' + t.pct + '%</td><td class="is-num">' + n(t.cost) + "</td></tr>").join("")) + "</div>";
+      tbl('<th>Truck · delivery point</th><th class="is-num">m³</th><th class="is-num">Boxes</th><th class="is-num">Full</th><th class="is-num">Cost (KES)</th>',
+        o.trucks.map((t) => '<tr class="pg-rec-truck"><td><b class="ph-mono">' + PH.esc(t.truck) + "</b><small>" + PH.esc(t.provider || "") + '</small></td><td class="is-num">' + m3(t.load) + " / " + m3(t.capacity) + '</td><td class="is-num">' + n(t.boxes) + '</td><td class="is-num">' + t.pct + '%</td><td class="is-num">' + n(t.cost) + "</td></tr>" +
+          (t.point_rows || []).map((p) => '<tr class="pg-rec-dp"><td>' + PH.esc(p.delivery_point) + '</td><td class="is-num">' + m3(p.m3) + '</td><td class="is-num">' + n(p.boxes) + "</td><td></td><td></td></tr>").join("")).join("")) + "</div>";
     const same = recSame(d, o);
     PH.modal({ title: REC_LABEL[o.key], sub: (d.location || S.farm) + " · " + PH.fmt.date(d.delivery_date, true), body, size: "xl", drawer: true,
       actions: same ? [{ label: "Close" }] : [{ label: "Cancel" }, { label: "Use", primary: true, onClick: () => pgCall("upande_packhouse.api.v2.airport_trucks.set_airport_trucks", { delivery_date: d.delivery_date, farm: S.farm, trucks: JSON.stringify(o.trucks.map((t) => t.truck)) }).then((r) => { if (r) { drawAir(r); PH.toast("Trucks saved", "good"); } }) }] });
