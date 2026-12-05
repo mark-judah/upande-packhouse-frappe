@@ -329,6 +329,7 @@ def box_parts(lines, planned):
 		{
 			"sales_order": p["ln"].parent,
 			"customer": p["ln"].customer_name or p["ln"].customer or "",
+			"customer_id": p["ln"].customer or "",
 			"delivery_point": p["ln"].custom_delivery_point or "",
 			"box_type": p["ln"].custom_box_type or "",
 			"boxes": p["boxes"],
@@ -447,22 +448,33 @@ def _locations(dispatch, farm):
 	return [loc] if loc else []
 
 
+def loaded_boxes(day):
+	"""{truck: boxes scanned onto it} on the day's Loading Sheet: loading has started on those trucks."""
+	ls = "LS-" + str(day)
+	if not frappe.db.exists("Loading Sheet", ls):
+		return {}
+	out = defaultdict(int)
+	for r in frappe.get_all(
+		"Loading Sheet Item", filters={"parent": ls, "parenttype": "Loading Sheet"}, fields=["vehicle"]
+	):
+		if r.vehicle:
+			out[r.vehicle] += 1
+	return out
+
+
 def picked(day):
-	"""{truck: [{plan, location, orders}]} of the day's Loading Plans: a truck can pick up at more than one location."""
+	"""{truck: [{plan, location, loaded}]} of the day's Loading Plans (a truck can pick up at more than one location),
+	`loaded` the boxes already scanned onto the truck."""
 	plans = frappe.get_all(
 		"Loading Plan", filters={"delivery_date": day}, fields=["name", "vehicle", "location"]
 	)
-	rows = defaultdict(int)
-	for r in frappe.get_all(
-		"Loading Plan Item",
-		filters={"parent": ("in", [p.name for p in plans] or [""]), "parenttype": "Loading Plan"},
-		fields=["parent"],
-	):
-		rows[r.parent] += 1
+	loaded = loaded_boxes(day)
 	out = defaultdict(list)
 	for p in plans:
 		if p.vehicle:
-			out[p.vehicle].append({"plan": p.name, "location": p.location, "orders": rows[p.name]})
+			out[p.vehicle].append(
+				{"plan": p.name, "location": p.location, "loaded": loaded.get(p.vehicle, 0)}
+			)
 	return out
 
 
@@ -508,7 +520,7 @@ def get_airport_trucks(
 			if plans and not here
 			else ""
 		)
-		t["orders"] = sum(p["orders"] for p in here)
+		t["loaded"] = max((p["loaded"] for p in here), default=0)
 	chosen = [t for t in trucks if t["picked"]]
 	known = {t["truck"] for t in trucks}
 	# a Loading Plan for a truck with no capacity set still counts as picked
@@ -524,7 +536,7 @@ def get_airport_trucks(
 					"cost": 0.0,
 					"picked": True,
 					"elsewhere": "",
-					"orders": sum(p["orders"] for p in here),
+					"loaded": max((p["loaded"] for p in here), default=0),
 				}
 			)
 	points = by_delivery_point(parts, vol)
@@ -562,6 +574,48 @@ def get_airport_trucks(
 	}
 
 
+def plan_rows(trucks, parts, locs):
+	"""{(truck, location): [Loading Plan Item rows]}: the orders each truck carries -- its delivery points, as loaded --
+	one row per order and box type with the planned boxes, at the location the boxes are picked up at; loading
+	position = the delivery point's place on the truck."""
+	back = {v: k for k, v in PICKUP.items()}
+	opls = defaultdict(list)
+	sos = list({p["sales_order"] for p in parts})
+	for o in frappe.get_all(
+		"Order Pick List",
+		filters={"sales_order": ("in", sos or [""]), "docstatus": ("<", 2)},
+		fields=["name", "sales_order"],
+		order_by="creation asc",
+	):
+		opls[o.sales_order].append(o.name)
+	out = defaultdict(list)
+	for t in trucks:
+		order = {name: i for i, name in enumerate(t.get("points") or [], start=1)}
+		rows = defaultdict(int)
+		for p in parts:
+			dp = p["delivery_point"] or "No delivery point"
+			if dp not in order or not p["boxes"] or not p["delivery_point"] or not p.get("customer_id"):
+				continue
+			loc = back.get(p.get("pickup"), p.get("pickup")) if len(locs) > 1 else locs[0]
+			rows[
+				(loc, order[dp], p["customer_id"], p["delivery_point"], p["sales_order"], p["box_type"])
+			] += p["boxes"]
+		for (loc, pos, cust, dp, so, box_type), boxes in sorted(rows.items(), key=lambda kv: kv[0][:2]):
+			out[(t["truck"], loc)].append(
+				{
+					"customer": cust,
+					"delivery_point": dp,
+					"loading_position": pos,
+					"box_type": box_type,
+					"number_of_boxes": boxes,
+					"sales_order": so,
+					# the order's pick list when it has just one; with several the app pairs them at loading
+					"order_pick_list": opls[so][0] if len(opls[so]) == 1 else None,
+				}
+			)
+	return out
+
+
 @frappe.whitelist(methods=["POST"])
 def set_airport_trucks(
 	delivery_date: str,
@@ -569,11 +623,13 @@ def set_airport_trucks(
 	trucks: str | list | None = None,
 	dispatch: str | None = None,
 ):
-	"""The trucks picked for the day: each gets a Loading Plan at every dispatch location it picks up at (one
-	location, or for "all" where its delivery points are); a plan of a truck taken off goes only while it has no
-	orders on it."""
+	"""The trucks picked for the day, as Loading Plans the loading app reads: each truck gets a plan at every dispatch
+	location it picks up at, with the orders it carries as rows (customer, delivery point, order, pick list, box type,
+	boxes, loading position). Saving again rewrites the rows of a truck nothing is loaded on yet; a truck with boxes
+	scanned onto it keeps its plan as it is. A truck taken off loses its plan only while nothing is loaded on it."""
 	frappe.only_for(pg.PLANNERS)
 	day = pg._day(delivery_date)
+	farm = farm or pg._default_farm()
 	locs = _locations(dispatch, farm)
 	if not locs:
 		frappe.throw(_("{0} has no dispatch location.").format(farm))
@@ -591,33 +647,34 @@ def set_airport_trucks(
 					t, PICKUP.get(away[0]["location"], away[0]["location"]), day
 				)
 			)
-	# where each truck picks up: its one location, or for "all" the locations of the delivery points it carries
-	stops = {t: {locs[0]} for t in want}
-	if len(locs) > 1 and want:
-		lines, _farms = _day_lines(day, locs, farm)
-		points = by_delivery_point(
-			box_parts(lines, pg._planned_by_line(day, farm or pg._default_farm(), every_plan=True)),
-			box_volumes(),
-		)
-		loaded, _short = load_trucks(points, [fleet[t] for t in want])
-		back = {v: k for k, v in PICKUP.items()}
-		for row in loaded["trucks"]:
-			stops[row["truck"]] = {back.get(s["pickup"], s["pickup"]) for s in row["stops"]} or {locs[0]}
+	# what each truck carries, as the tab loads it: whole delivery points, one truck filled before the next
+	lines, _farms = _day_lines(day, locs, farm)
+	parts = box_parts(lines, pg._planned_by_line(day, farm, every_plan=True))
+	points = by_delivery_point(parts, box_volumes())
+	loaded, _short = load_trucks(points, [fleet[t] for t in want])
+	rows = plan_rows(loaded["trucks"], parts, locs)
+	wanted = {key for key in rows} | {(t, locs[0]) for t in want if not any(k[0] == t for k in rows)}
+	scanned = loaded_boxes(day)
 	have = {(t, p["location"]): p for t, plans in everyday.items() for p in plans if p["location"] in locs}
-	wanted = {(t, loc) for t in want for loc in stops[t]}
 	for key, p in have.items():
-		if key not in wanted and p["orders"]:
+		if key not in wanted and scanned.get(key[0]):
 			frappe.throw(
-				_("{0} already has {1} order(s) on its loading plan {2}: it stays.").format(
-					key[0], p["orders"], p["plan"]
+				_("{0} already has {1} box(es) loaded: its loading plan {2} stays.").format(
+					key[0], scanned[key[0]], p["plan"]
 				)
 			)
-	for t, loc in sorted(wanted - set(have)):
-		doc = frappe.new_doc("Loading Plan")
-		doc.update({"delivery_date": day, "location": loc, "vehicle": t})
-		doc.insert()
+	for t, loc in sorted(wanted):
+		name = (have.get((t, loc)) or {}).get("plan")
+		doc = frappe.get_doc("Loading Plan", name) if name else frappe.new_doc("Loading Plan")
+		if not name:
+			doc.update({"delivery_date": day, "location": loc, "vehicle": t})
+		if not scanned.get(t):
+			doc.set("loading_plan_items", rows.get((t, loc)) or [])
+		if name and scanned.get(t):
+			continue
+		doc.save() if name else doc.insert()
 	for key, p in have.items():
 		if key not in wanted:
-			# a plan picked on this tab that never got an order: picking the truck off undoes it
+			# a truck taken off before anything was loaded on it: its plan goes
 			frappe.delete_doc("Loading Plan", p["plan"])
 	return get_airport_trucks(day, farm, dispatch)

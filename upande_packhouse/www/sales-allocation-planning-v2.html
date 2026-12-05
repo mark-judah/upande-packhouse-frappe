@@ -2377,8 +2377,8 @@
     const ticks = new Set(pickedNow.size ? pickedNow : suggested);
     const sorted = d.trucks.slice().sort((a, b) => (b.capacity - a.capacity) || (a.cost - b.cost) || a.truck.localeCompare(b.truck));
     const row = (t) => {
-      const locked = !!t.elsewhere || (t.picked && t.orders > 0);
-      const note = t.elsewhere ? "On " + t.elsewhere : t.orders ? n(t.orders) + " orders loaded" : suggested.has(t.truck) ? "Suggested" : "";
+      const locked = !!t.elsewhere || (t.picked && t.loaded > 0);
+      const note = t.elsewhere ? "On " + t.elsewhere : t.loaded ? n(t.loaded) + " boxes loaded" : suggested.has(t.truck) ? "Suggested" : "";
       const f = (label, attr) => '<div><span>' + label + "</span><b " + attr + "></b></div>";
       return '<label class="pg-tk' + (ticks.has(t.truck) ? " is-on" : "") + (locked ? " is-locked" : "") + '" data-row="' + PH.esc(t.truck) + '">' +
         '<div class="pg-tk__head"><input type="checkbox" class="pg-ck" data-truck="' + PH.esc(t.truck) + '"' + (ticks.has(t.truck) ? " checked" : "") + (locked ? " disabled" : "") + ' aria-label="' + PH.esc(t.truck) + '">' +

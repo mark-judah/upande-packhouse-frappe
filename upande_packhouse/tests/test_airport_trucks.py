@@ -147,3 +147,55 @@ class UnitTestAirportTrucks(UnitTestCase):
 		self.assertAlmostEqual(got["Xpol"]["cost"], 30000 * 1 / 4)
 		self.assertAlmostEqual(sum(c["cost"] for c in got.values()), 40000)
 		self.assertEqual([o["truck"] for o in got["Oasis"]["orders"]], ["T1", "T2"])  # dearest first
+
+	def test_plan_rows_are_the_orders_each_truck_carries(self):
+		from unittest.mock import patch
+
+		parts = [
+			{
+				"sales_order": "SO-1",
+				"customer_id": "Oasis",
+				"delivery_point": "AIRFLO",
+				"box_type": "FPP",
+				"boxes": 30,
+				"pickup": "Kapkolia",
+			},
+			{
+				"sales_order": "SO-1",
+				"customer_id": "Oasis",
+				"delivery_point": "AIRFLO",
+				"box_type": "FPP",
+				"boxes": 4,
+				"pickup": "Karen",
+			},
+			{
+				"sales_order": "SO-2",
+				"customer_id": "Xpol",
+				"delivery_point": "DHL",
+				"box_type": "XPOL",
+				"boxes": 5,
+				"pickup": "Kapkolia",
+			},
+			{
+				"sales_order": "SO-3",
+				"customer_id": "Xpol",
+				"delivery_point": "",
+				"box_type": "XPOL",
+				"boxes": 2,
+				"pickup": "Kapkolia",
+			},
+		]
+		trucks = [{"truck": "T1", "points": ["AIRFLO", "DHL"]}]
+		with patch.object(at.frappe, "get_all", return_value=[_dict(name="OPL-1", sales_order="SO-2")]):
+			one = at.plan_rows(trucks, parts, ["Ravine"])
+			both = at.plan_rows(trucks, parts, ["Ravine", "Karen"])
+		rows = one[("T1", "Ravine")]
+		# one location: both pickups of SO-1 on one row; DHL second on the truck; no delivery point: no row
+		self.assertEqual(
+			[(r["sales_order"], r["loading_position"], r["number_of_boxes"]) for r in rows],
+			[("SO-1", 1, 34), ("SO-2", 2, 5)],
+		)
+		self.assertEqual(rows[1]["order_pick_list"], "OPL-1")
+		# all: each pickup on the plan of its own location
+		self.assertEqual([r["number_of_boxes"] for r in both[("T1", "Karen")]], [4])
+		self.assertEqual([r["number_of_boxes"] for r in both[("T1", "Ravine")]], [30, 5])
