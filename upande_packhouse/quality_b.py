@@ -958,3 +958,94 @@ def mark_arrived(opl_name: str, bucket: str | None = None):
 	for b, its in by_bucket.items():
 		_arrive_bucket(opl, hub, its[0].bucket, its, bu)
 	return {"arrived": sorted(by_bucket), "sales_farm": hub}
+
+
+# ---- Giving back export stock a Quality B order took ---------------------------------------------------------
+# Before aged_stock stopped looking ahead to the processing day, an order placed days ahead counted fresh buckets
+# as aged and took export stock. These release them, deleting and cancelling nothing: the stems go back out of the
+# Sold warehouse by a reversing transfer, the allocation rows are cancelled (kept, flagged) and the pick rows are
+# detached to "<pick list>~released".
+
+
+def _kept(row, age_for):
+	"""Is this pick row's bucket Quality B stock: in a Grade B warehouse, on a discard request, or at its
+	variety's discard age today?"""
+	if "grade b" in (row.source_warehouse or "").lower():
+		return True
+	if frappe.db.sql(
+		"""SELECT 1 FROM `tabDiscard Request Bucket` drb JOIN `tabDiscard Request` dr ON dr.name = drb.parent
+		WHERE drb.parenttype = 'Discard Request' AND dr.docstatus < 2 AND UPPER(drb.bucket_id) = UPPER(%s)
+		  AND IFNULL(drb.discarded, 0) = 0 LIMIT 1""",
+		row.bucket,
+	):
+		return True
+	age = frappe.db.sql(
+		"""SELECT DATEDIFF(CURDATE(), MIN(COALESCE(harvest_date, DATE(date_added)))) FROM `tabShelf Item`
+		WHERE bucket_id = %s AND variety = %s""",
+		(row.bucket, row.item_code),
+	)[0][0]
+	return age is not None and flt(age) >= flt(age_for(row.item_code))
+
+
+def export_rows(sales_order):
+	"""The unissued pick rows of a Quality B order whose buckets are not Quality B stock (see _kept)."""
+	from upande_quality.upande_quality.doctype.production_settings.production_settings import (
+		discard_age_resolver,
+	)
+
+	age_for = discard_age_resolver()
+	rows = frappe.db.sql(
+		"""SELECT p.name, p.parent, p.bucket, p.item_code, p.stem_length, p.stock_qty, p.source_warehouse,
+		          COALESCE(NULLIF(p.sales_order_item, ''), p.custom_sale_order_item) AS soi
+		FROM `tabPick List Item` p JOIN `tabOrder Pick List` o ON o.name = p.parent
+		WHERE p.parenttype = 'Order Pick List' AND o.sales_order = %s AND o.quality_b = 1 AND o.docstatus = 1
+		  AND IFNULL(p.issued, 0) = 0 AND IFNULL(p.issued_offline, 0) = 0""",
+		sales_order,
+		as_dict=True,
+	)
+	return [r for r in rows if r.bucket and r.soi and not _kept(r, age_for)]
+
+
+@frappe.whitelist(methods=["POST"])
+def release_export_stock(sales_order: str, confirm: int = 0):
+	"""Give back the export buckets a Quality B order took. Without `confirm` it only lists them."""
+	from upande_packhouse import stock_movement as sm
+	from upande_packhouse.allocation_plan import resync_fulfilment
+	from upande_packhouse.stale_release import DETACHED, _cancel_allocation, _detach_pick_rows
+
+	frappe.only_for(("System Manager", "Sales Manager"))
+	if frappe.db.get_value("Sales Order", sales_order, "order_type") != ORDER_TYPE:
+		frappe.throw(_("{0} is not a Quality B order.").format(sales_order))
+	rows = export_rows(sales_order)
+	lines = defaultdict(float)
+	for r in rows:
+		lines[(r.soi, r.bucket, r.item_code, r.stem_length or "")] += flt(r.stock_qty)
+	out = {
+		"buckets": len({r.bucket.upper() for r in rows}),
+		"stems": sum(lines.values()),
+		"lines": [
+			{"sales_order_item": s, "bucket": b, "item_code": i, "stem_length": length, "stems": q}
+			for (s, b, i, length), q in sorted(lines.items())
+		],
+	}
+	if not cint(confirm):
+		return out
+	opls = set()
+	for soi, bucket, item, length in lines:
+		sm.reverse_allocation_movement(soi, bucket_id=bucket, item_code=item)
+		_cancel_allocation(soi, bucket, length)
+		opls |= {o for o, _r, _q in _detach_pick_rows(soi, bucket)}
+		resync_fulfilment(soi)
+	for opl in sorted(opls):
+		total = frappe.db.sql(
+			"SELECT COALESCE(SUM(stock_qty), 0) FROM `tabPick List Item` WHERE parent = %s", opl
+		)[0][0]
+		frappe.db.set_value("Order Pick List", opl, "custom_total_stems", total, update_modified=False)
+		frappe.get_doc("Order Pick List", opl).add_comment(
+			"Info", f"Export buckets given back: their rows moved to {opl}{DETACHED}."
+		)
+	for soi in {s for s, _b, _i, _l in lines}:
+		frappe.db.set_value("Sales Order Item", soi, "custom_fully_allocated", 0, update_modified=False)
+	frappe.db.commit()  # nosemgrep: frappe-manual-commit -- one release, saved whole
+	out["released"] = True
+	return out
