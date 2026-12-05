@@ -481,13 +481,18 @@
   .pg-airfoot{display:flex;justify-content:flex-end}
   .apx #pg-air .pg-recs{padding:18px 20px;display:flex;flex-direction:column;gap:14px}
   .apx #pg-air .pg-recs h3{margin:0;font:600 16px var(--sans)}
-  .pg-recs__grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px}
+  .pg-recs__grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:12px}
   .pg-rec{border:1px solid var(--hairline,#E4E0D8);border-radius:14px;padding:12px 14px;display:flex;flex-direction:column;gap:8px;background:#fff;text-align:left;font:inherit;color:inherit}
-  button.pg-rec{cursor:pointer}button.pg-rec:hover{border-color:var(--ink-mute,#8a8780)}
+  .pg-rec--link{cursor:pointer}.pg-rec--link:hover{border-color:var(--ink-mute,#8a8780)}
+  .pg-rec__t{width:100%;border-collapse:collapse;font-size:12px}
+  .pg-rec__t th{font:500 10px var(--sans);text-transform:uppercase;letter-spacing:.8px;color:var(--ink-mute);text-align:left;padding:2px 0}
+  .pg-rec__t th.is-num,.pg-rec__t td.is-num{text-align:right;white-space:nowrap}
+  .pg-rec__t td{padding:4px 0;border-top:1px solid var(--hairline,#EEE)}
+  .pg-rec__t th + th,.pg-rec__t td + td{padding-left:14px}
+  .pg-rec__t td small{display:block;color:var(--ink-mute);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:150px}
   .pg-rec.is-on{border-color:var(--ink,#171717);box-shadow:0 0 0 1px var(--ink,#171717)}
   .pg-rec h4{margin:0;font:600 13px var(--sans)}
   .pg-rec--none{opacity:.6}
-  .pg-rec__trucks{display:flex;flex-wrap:wrap;gap:4px 12px;font-size:12px}
   .pg-airdrawer td small{display:block;color:var(--ink-mute);font-family:var(--sans);font-size:11px}
   .pg-rec__foot{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:auto;font-size:12px}
   .pg-airdrawer{display:flex;flex-direction:column;gap:16px}
@@ -2245,7 +2250,18 @@
       tbl('<th>Box type</th><th class="is-num">Boxes planned</th><th class="is-num">Ordered</th><th class="is-num">m³ a box</th><th class="is-num">m³</th>',
         boxes.length ? boxes.map((b) => "<tr" + (b.boxes && b.m3 == null ? ' class="ph-bad"' : "") + "><td>" + PH.esc(b.box_type || "No box type") + '</td><td class="is-num">' + n(b.boxes) + '</td><td class="is-num">' + n(b.ordered_boxes) + '</td><td class="is-num">' + (b.m3_each == null ? "No size" : PH.fmt.qty(b.m3_each, 4)) + '</td><td class="is-num">' + m3(b.m3) + "</td></tr>").join("") : emptyRow(5, "No boxes planned")));
     $("pg-air").querySelectorAll("[data-air]").forEach((x) => x.addEventListener("click", () => (x.dataset.air === "points" ? openPoints(d) : openTruckPicker(d))));
-    $("pg-air").querySelectorAll("[data-rec]").forEach((x) => x.addEventListener("click", () => openRec(d, (d.recommended || []).find((r) => r.key === x.dataset.rec))));
+    const recOf = (key) => (d.recommended || []).find((r) => r.key === key);
+    $("pg-air").querySelectorAll("[data-rec]").forEach((x) => {
+      x.addEventListener("click", (e) => { if (!e.target.closest("[data-use]")) openRec(d, recOf(x.dataset.rec)); });
+      x.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target === x) openRec(d, recOf(x.dataset.rec)); });
+    });
+    $("pg-air").querySelectorAll("[data-use]").forEach((x) => x.addEventListener("click", () => {
+      const o = recOf(x.dataset.use);
+      x.disabled = true;
+      pgCall("upande_packhouse.api.v2.airport_trucks.set_airport_trucks", { delivery_date: d.delivery_date, farm: S.farm, trucks: JSON.stringify(o.trucks.map((t) => t.truck)) })
+        .then((r) => { if (r) { drawAir(r); PH.toast("Trucks saved", "good"); } })
+        .catch(() => { x.disabled = false; });
+    }));
     requestAnimationFrame(fitGrid);
   }
   // the recommended trucks: one truck for everything, two or more each at least so full, trucks all full
@@ -2259,9 +2275,13 @@
     if (!recs.length) return "";
     const card = (o) => {
       if (!o.possible) return '<div class="pg-rec pg-rec--none"><h4>' + REC_LABEL[o.key] + '</h4><div class="ph-muted">No set of trucks</div></div>';
-      return '<button type="button" class="pg-rec' + (recSame(d, o) ? " is-on" : "") + '" data-rec="' + o.key + '"><h4>' + REC_LABEL[o.key] + "</h4>" +
-        '<div class="pg-rec__trucks">' + o.trucks.map((t) => '<span><b class="ph-mono">' + PH.esc(t.truck) + "</b> " + t.pct + "%</span>").join("") + "</div>" +
-        '<div class="pg-rec__foot"><span>' + n(o.cost) + " KES</span>" + (recSame(d, o) ? '<span class="ph-muted">In use</span>' : "") + "</div></button>";
+      const same = recSame(d, o);
+      return '<div class="pg-rec pg-rec--link' + (same ? " is-on" : "") + '" data-rec="' + o.key + '" role="button" tabindex="0"><h4>' + REC_LABEL[o.key] + "</h4>" +
+        '<table class="pg-rec__t"><thead><tr><th>Truck</th><th class="is-num">m³</th><th class="is-num">Boxes</th><th class="is-num">Full</th></tr></thead><tbody>' +
+        o.trucks.map((t) => '<tr><td><b class="ph-mono">' + PH.esc(t.truck) + "</b><small>" + PH.esc(t.provider || "") + '</small></td><td class="is-num">' + m3(t.load) + " / " + m3(t.capacity) + '</td><td class="is-num">' + n(t.boxes) + '</td><td class="is-num">' + t.pct + "%</td></tr>").join("") +
+        "</tbody></table>" +
+        '<div class="pg-rec__foot"><span>' + n(o.cost) + " KES</span>" +
+        (same ? '<span class="ph-muted">In use</span>' : '<button type="button" class="ph-btn ph-btn--primary ph-btn--sm" data-use="' + o.key + '">Use</button>') + "</div></div>";
     };
     return '<div class="ph-card pg-recs"><h3>Recommended Trucks</h3><div class="pg-recs__grid">' + recs.map(card).join("") + "</div></div>";
   }
