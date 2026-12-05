@@ -91,7 +91,7 @@
 <div id="view-dashboard">
   <section class="ph-card" id="cap-card">
     <div class="ph-card__head">
-      <h2 class="ph-card__title">Cold room capacity</h2>
+      <h2 class="ph-card__title">Cold Room Capacity</h2>
       <span class="ph-card__meta" id="cap-meta"></span>
     </div>
     <div id="cap"></div>
@@ -99,22 +99,22 @@
 
   <div class="ph-row ph-row--2">
     <section class="ph-card">
-      <div class="ph-card__head"><h2 class="ph-card__title">Stock age</h2><span class="ph-card__meta">days since harvest</span></div>
+      <div class="ph-card__head"><h2 class="ph-card__title">Stock Age</h2><span class="ph-card__meta">days since harvest</span></div>
       <div class="ph-chart ph-chart--lg" id="c-age"></div>
     </section>
     <section class="ph-card">
-      <div class="ph-card__head"><h2 class="ph-card__title">Stems by variety</h2><span class="ph-card__meta" id="variety-meta">top 15</span></div>
+      <div class="ph-card__head"><h2 class="ph-card__title">Stems by Variety</h2><span class="ph-card__meta" id="variety-meta">top 15</span></div>
       <div class="ph-chart ph-chart--lg" id="c-variety"></div>
     </section>
   </div>
 
   <div class="ph-row ph-row--2">
     <section class="ph-card">
-      <div class="ph-card__head"><h2 class="ph-card__title">Stems by length</h2><span class="ph-card__meta">on shelf</span></div>
+      <div class="ph-card__head"><h2 class="ph-card__title">Stems by Length</h2><span class="ph-card__meta">on shelf</span></div>
       <div class="ph-chart ph-chart--lg" id="c-length"></div>
     </section>
     <section class="ph-card">
-      <div class="ph-card__head"><h2 class="ph-card__title">Stems by farm</h2><span class="ph-card__meta">on shelf</span></div>
+      <div class="ph-card__head"><h2 class="ph-card__title">Stems by Farm</h2><span class="ph-card__meta">on shelf</span></div>
       <div class="ph-chart ph-chart--lg" id="c-farm"></div>
     </section>
   </div>
@@ -511,7 +511,7 @@
   function openStemsModal() {
     const subOf = () => { const t = (dash && dash.totals) || {}; return PH.fmt.num(t.stems || 0) + " stems · " + PH.fmt.plural(t.buckets || 0, "bucket"); };
     const keep = {};
-    drill("Stems on shelf", subOf(), "xl", (d) => {
+    drill("Stems on Shelf", subOf(), "xl", (d) => {
       if (!dash) return PH.error(d.body, "Could not load cold room data");
       d.sub(subOf());
       PH.set(d.body, "");
@@ -532,7 +532,7 @@
       const sc = (dash && dash.scope) || {};
       return PH.fmt.plural(ns.buckets || 0, "bucket") + " · " + PH.fmt.num(ns.stems || 0) + " stems" + (sc.flow_defaulted ? " · last " + (sc.flow_days || 5) + " days" : "");
     };
-    drill("Received, not shelved", subOf(), "xl", (d) => {
+    drill("Received, Not Shelved", subOf(), "xl", (d) => {
       d.sub(subOf());
       PH.skeleton(d.body, "rows", 4);
       ensureBuckets().then((b) => {

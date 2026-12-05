@@ -63,7 +63,7 @@
 
 <div class="ph-filters">
   <div class="ph-pills" id="tx-view" role="tablist" aria-label="View">
-    <button data-value="trips">Trips</button><button data-value="orders">Scheduled orders</button>
+    <button data-value="trips">Trips</button><button data-value="orders">Scheduled Orders</button>
   </div>
   <div class="ph-pills" id="f-region" aria-label="Region"></div>
   <select class="ph-select" id="tx-farm" aria-label="Origin farm" title="Origin farm: where the buckets are trucked from"><option value="">All origin farms</option></select>
@@ -559,7 +559,7 @@
   }
   function mergeTrips(vehicle) {
     if (!vehicle || S.tripBusy) return;
-    PH.confirm("Merge trips", "Fold " + vehicle + "’s trips " + ((DATA.duplicate_trips || {})[vehicle] || []).join(", ") + " into the first one? Plans and loads for the same order and farm are added together.", { ok: "Merge" }).then((ok) => {
+    PH.confirm("Merge Trips", "Fold " + vehicle + "’s trips " + ((DATA.duplicate_trips || {})[vehicle] || []).join(", ") + " into the first one? Plans and loads for the same order and farm are added together.", { ok: "Merge" }).then((ok) => {
       if (!ok) return;
       S.tripBusy = true;
       write("mergeTruckTrips", { vehicle }, "Merge failed")
@@ -570,7 +570,7 @@
   }
   function deleteStale(names) {
     if (!names.length || S.tripBusy) return;
-    PH.confirm("Delete trip" + (names.length === 1 ? "" : "s"), "Delete " + names.join(", ") + "? " + (names.length === 1 ? "It" : "They") + " never left and hold" + (names.length === 1 ? "s" : "") + " no buckets.", { ok: "Delete", danger: true }).then((ok) => {
+    PH.confirm("Delete Trip" + (names.length === 1 ? "" : "s"), "Delete " + names.join(", ") + "? " + (names.length === 1 ? "It" : "They") + " never left and hold" + (names.length === 1 ? "s" : "") + " no buckets.", { ok: "Delete", danger: true }).then((ok) => {
       if (!ok) return;
       S.tripBusy = true;
       const fails = [];

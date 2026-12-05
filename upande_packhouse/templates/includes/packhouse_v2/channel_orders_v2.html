@@ -71,7 +71,7 @@
     <div class="ph-row ph-row--2">
       <section class="ph-card">
         <div class="ph-card__head">
-          <h2 class="ph-card__title">Get orders</h2>
+          <h2 class="ph-card__title">Get Orders</h2>
           <span class="ph-card__meta" id="co-poll-meta"></span>
         </div>
         <dl class="ph-kv" id="co-facts"></dl>
@@ -116,7 +116,7 @@
     <section class="ph-card">
       <div class="ph-card__head">
         <div>
-          <h2 class="ph-card__title">Stock offered</h2>
+          <h2 class="ph-card__title">Stock Offered</h2>
           <div class="ph-card__meta" id="co-stock-meta">&nbsp;</div>
         </div>
         <div class="ph-card__tools" id="co-stock-push"></div>
@@ -604,7 +604,7 @@
     body.innerHTML = '<div class="ph-field"><label for="co-cron">Cron expression</label><input class="ph-control ph-mono" id="co-cron" placeholder="0 */2 * * *"><div class="ph-field__hint">minute hour day month weekday — e.g. 0 */2 * * * runs every two hours.</div></div>';
     body.querySelector("input").value = row.cron_format || "";
     PH.modal({
-      title: "Cron schedule", sub: row.label || key, body,
+      title: "Cron Schedule", sub: row.label || key, body,
       actions: [
         { label: "Cancel" },
         { label: "Save", primary: true, onClick: () => {
@@ -1081,7 +1081,7 @@
     min.value = offerLast.minimum;
     split.checked = offerLast.split;
     PH.modal({
-      title: "Post offers to Biflorica",
+      title: "Post Offers to Biflorica",
       sub: "Posts every enabled stock row at its price-list rate. Box types are Biflorica's codes plus this site's Box Types.",
       body,
       actions: [

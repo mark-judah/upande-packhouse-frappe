@@ -365,7 +365,7 @@
   let AT = null;
   RTP.addToTrip = function (opl, farm, orderName) {
     const a = (AT = { opl, farm, order_name: orderName || opl, customer: "", open: 0, choices: [], loading: true, busy: false, err: "", portion: null });
-    a.m = PH.modal({ title: "Add to trip", sub: (orderName || opl) + " · " + farm, size: "lg", actions: [{ label: "Close" }], onClose: () => { if (AT === a) AT = null; } });
+    a.m = PH.modal({ title: "Add to Trip", sub: (orderName || opl) + " · " + farm, size: "lg", actions: [{ label: "Close" }], onClose: () => { if (AT === a) AT = null; } });
     a.m.body.addEventListener("click", (e) => {
       if (a.busy) return;
       const nb = e.target.closest("[data-at-new]");
@@ -537,7 +537,7 @@
     if (e.busy) return;
     const t = e.t, keep = e.rows.filter((x) => x.n > 0);
     if (!keep.length) {
-      PH.confirm("Delete trip", "Every order was taken off " + t.name + ". Delete the trip?", { ok: "Delete", danger: true }).then((ok) => {
+      PH.confirm("Delete Trip", "Every order was taken off " + t.name + ". Delete the trip?", { ok: "Delete", danger: true }).then((ok) => {
         if (!ok) return;
         e.busy = true; paintTripEdit(e);
         RTP.write("deleteBucketTrip", { name: t.name }, "Could not delete it")

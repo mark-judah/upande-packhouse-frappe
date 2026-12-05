@@ -171,7 +171,7 @@
   let listTable = null;
   function renderList() {
     const q = st.get("q");
-    PH.set("#tr-body", `<section class="ph-card ph-card--flush"><div class="ph-card__head"><h2 class="ph-card__title">Saved routes</h2>
+    PH.set("#tr-body", `<section class="ph-card ph-card--flush"><div class="ph-card__head"><h2 class="ph-card__title">Saved Routes</h2>
       <div class="ph-card__tools"><button class="ph-btn ph-btn--sm ph-btn--primary" data-act="rv-new">${PH.icon("plus", 14)}New saved route</button></div></div><div id="tr-list"></div></section>`);
     if (routesErr && !routes) return PH.error("#tr-list", "Couldn’t load routes: " + routesErr, () => load(true));
     const rows = (routes || []).filter(routeInReg).filter((r) => PH.match({ a: r.vehicle, b: (r.farms || []).join(" "), c: r.name }, q)).map((r) => Object.assign({}, r, { _runs: runsOf(r) }));
@@ -203,7 +203,7 @@
   }
   function deleteRoute(name) {
     const r0 = (routes || []).find((x) => x.name === name);
-    PH.confirm("Delete saved route", "Delete " + (r0 ? r0.vehicle + "’s " + tplRange(r0) + " saved route" : "this route") + "? Day routes already copied from it stay; they no longer point at it.", { ok: "Delete", danger: true }).then((ok) => {
+    PH.confirm("Delete Saved Route", "Delete " + (r0 ? r0.vehicle + "’s " + tplRange(r0) + " saved route" : "this route") + "? Day routes already copied from it stay; they no longer point at it.", { ok: "Delete", danger: true }).then((ok) => {
       if (!ok) return;
       RTP.write("deleteRouteTemplate", { name }, "Could not delete the route")
         .then(() => { RTP.toast("Route deleted"); RTP.changed(); })
@@ -477,7 +477,7 @@
   }
   function deleteDayRoute(name) {
     const r0 = (dayRoutes || []).find((x) => x.name === name);
-    PH.confirm("Delete route", "Delete " + (r0 ? r0.vehicle + "’s " + dtRange(r0) + " route" : "this route") + " for " + dayLabel(rday()).toLowerCase() + "? The truck isn’t planned that day until it gets a route again.", { ok: "Delete", danger: true }).then((ok) => {
+    PH.confirm("Delete Route", "Delete " + (r0 ? r0.vehicle + "’s " + dtRange(r0) + " route" : "this route") + " for " + dayLabel(rday()).toLowerCase() + "? The truck isn’t planned that day until it gets a route again.", { ok: "Delete", danger: true }).then((ok) => {
       if (!ok) return;
       RTP.write("deleteBucketLogisticsRoute", { name }, "Could not delete the route")
         .then(() => { RTP.toast("Route deleted"); RTP.changed(); })
@@ -517,7 +517,7 @@
     m.body.addEventListener("click", (e) => { const b = e.target.closest('[data-act="tk-open"]'); if (b) { m.close(); openTruckModal(b.dataset.veh); } });
   }
   function drillFarms(farms) {
-    const m = PH.modal({ title: "Farms reachable", sub: "by road from " + (pack() || "the sales farm"), size: "lg", actions: [{ label: "Close" }] });
+    const m = PH.modal({ title: "Farms Reachable", sub: "by road from " + (pack() || "the sales farm"), size: "lg", actions: [{ label: "Close" }] });
     PH.set(m.body, '<div id="dr-farms"></div>');
     PH.table("#dr-farms", { columns: [
       { key: "farm", label: "Farm", cls: "is-strong" },
@@ -624,7 +624,7 @@
       .catch((e) => { f.busy = false; f.err = e.message; paintRoad(f); });
   }
   function removeRoad(name) {
-    PH.confirm("Remove road", "Remove road " + name + "?", { ok: "Remove", danger: true }).then((ok) => {
+    PH.confirm("Remove Road", "Remove road " + name + "?", { ok: "Remove", danger: true }).then((ok) => {
       if (!ok) return;
       RTP.write("deleteFarmDistance", { name }, "Could not remove the road")
         .then(() => { RTP.toast("Removed " + name); RTP.changed(); })

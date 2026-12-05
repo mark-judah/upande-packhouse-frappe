@@ -59,25 +59,25 @@
 <section class="ph-kpis" id="kpis"></section>
 
 <nav class="ph-tabs" id="tabs" role="tablist">
-  <button class="ph-tab" data-view="rooms" role="tab">Cold rooms</button>
+  <button class="ph-tab" data-view="rooms" role="tab">Cold Rooms</button>
   <button class="ph-tab" data-view="greenhouses" role="tab">Greenhouses <span class="ph-tab__count" id="tc-greenhouses">—</span></button>
-  <button class="ph-tab" data-view="shelvers" role="tab">Who shelved <span class="ph-tab__count" id="tc-shelvers">—</span></button>
-  <button class="ph-tab" data-view="waiting" role="tab">Not shelved <span class="ph-tab__count" id="tc-waiting">—</span></button>
-  <button class="ph-tab" data-view="missing" role="tab">Missing buckets <span class="ph-tab__count" id="tc-missing">—</span></button>
+  <button class="ph-tab" data-view="shelvers" role="tab">Who Shelved <span class="ph-tab__count" id="tc-shelvers">—</span></button>
+  <button class="ph-tab" data-view="waiting" role="tab">Not Shelved <span class="ph-tab__count" id="tc-waiting">—</span></button>
+  <button class="ph-tab" data-view="missing" role="tab">Missing Buckets <span class="ph-tab__count" id="tc-missing">—</span></button>
 </nav>
 
 <div id="view-rooms" hidden>
   <section class="ph-card ph-card--flush">
-    <div class="ph-card__head"><h2 class="ph-card__title">By cold room</h2></div>
+    <div class="ph-card__head"><h2 class="ph-card__title">By Cold Room</h2></div>
     <div id="t-rooms"></div>
   </section>
   <div class="ph-row ph-row--2">
     <section class="ph-card">
-      <div class="ph-card__head"><h2 class="ph-card__title">Shelved on time per day</h2><span class="ph-card__meta">% of the day's receipts</span></div>
+      <div class="ph-card__head"><h2 class="ph-card__title">Shelved on Time per Day</h2><span class="ph-card__meta">% of the day's receipts</span></div>
       <div class="ph-chart" id="c-trend"></div>
     </section>
     <section class="ph-card">
-      <div class="ph-card__head"><h2 class="ph-card__title">Missing buckets by farm</h2><span class="ph-card__meta">% of buckets called from its shelves</span></div>
+      <div class="ph-card__head"><h2 class="ph-card__title">Missing Buckets by Farm</h2><span class="ph-card__meta">% of buckets called from its shelves</span></div>
       <div class="ph-chart" id="c-missing"></div>
     </section>
   </div>
@@ -85,14 +85,14 @@
 
 <div id="view-greenhouses" hidden>
   <section class="ph-card ph-card--flush">
-    <div class="ph-card__head"><h2 class="ph-card__title">By greenhouse</h2><span class="ph-card__meta">buckets harvested, received at the farm, shelved</span></div>
+    <div class="ph-card__head"><h2 class="ph-card__title">By Greenhouse</h2><span class="ph-card__meta">buckets harvested, received at the farm, shelved</span></div>
     <div id="t-greenhouses"></div>
   </section>
 </div>
 
 <div id="view-shelvers" hidden>
   <section class="ph-card ph-card--flush">
-    <div class="ph-card__head"><h2 class="ph-card__title">Who shelved</h2></div>
+    <div class="ph-card__head"><h2 class="ph-card__title">Who Shelved</h2></div>
     <div id="t-shelvers"></div>
   </section>
 </div>

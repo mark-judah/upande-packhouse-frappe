@@ -478,7 +478,7 @@
           // never sees them and their remote buckets never get a truck. Say so loudly.
           if (ok && noTeam.length) {
             PH.modal({
-              title: "Not scheduled — no team",
+              title: "Not Scheduled — No Team",
               body: `<div class="ph-notice ph-notice--warn">${PH.esc(noTeam.length === 1 ? "1 order has no team, so it was left off the schedule and won’t be picked up by Transfer Scheduling." : noTeam.length + " orders have no team, so they were left off the schedule and won’t be picked up by Transfer Scheduling.")}</div>
                 <div class="ph-list ph-list--plain">${noTeam.map((x) => `<div class="ph-list__row"><div><div class="ph-list__name">${PH.esc(x.order_name || x.opl)}</div><div class="ph-list__meta">${PH.esc([x.customer, x.opl].filter(Boolean).join(" · "))}</div></div><a class="ph-link" href="${PH.esc(PH.docUrl("Order Pick List", x.opl))}" target="_blank" rel="noopener">Open</a></div>`).join("")}</div>
                 <p class="ph-muted ph-mt">Set the team on the Order Pick List, then schedule it again.</p>`,
@@ -537,7 +537,7 @@
     const noTeam = todo.filter((o) => !o.custom_team), vv = st.get("status");
     const scope = (vv ? " " + varLabel(vv) : "") + " order" + (todo.length === 1 ? "" : "s") + (st.get("team") ? " for " + st.get("team") : "");
     const msg = todo.length + scope + (todo.length === 1 ? " isn’t" : " aren’t") + " scheduled yet — " + (todo.length === 1 ? "it goes" : "they go") + " to the end of " + (todo.length === 1 ? "its" : "their") + " team’s sequence first" + (noTeam.length ? " (" + noTeam.length + " without a team go to the team with the least work)" : "") + ".";
-    PH.confirm("Distribute to trips", msg, { ok: "Distribute" }).then((ok) => {
+    PH.confirm("Distribute to Trips", msg, { ok: "Distribute" }).then((ok) => {
       if (!ok) return;
       const work = {};
       S.ready.forEach((o) => { if (o.custom_team) { work[o.custom_team] = work[o.custom_team] || 0; if (S.scheduled[o.name]) work[o.custom_team] += num(o.n_buckets); } });

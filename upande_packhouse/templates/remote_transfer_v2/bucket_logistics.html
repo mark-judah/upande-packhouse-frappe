@@ -554,7 +554,7 @@
   }
   function bpShow() {
     if (BP.api) { const old = BP.api; BP.api = null; old.close(); }
-    const api = PH.modal({ title: "Bucket status", sub: BP.name + (BP.farm ? " · " + BP.farm : ""), drawer: true, size: "xl", body: "<div data-bp></div>", onClose: () => { if (BP.api === api) BP.api = null; } });
+    const api = PH.modal({ title: "Bucket Status", sub: BP.name + (BP.farm ? " · " + BP.farm : ""), drawer: true, size: "xl", body: "<div data-bp></div>", onClose: () => { if (BP.api === api) BP.api = null; } });
     BP.api = api;
     api.el.classList.add("bl-wide");
     api.body.addEventListener("click", bpClick);
@@ -583,7 +583,7 @@
   function bpReplace(k, nb) {
     const x = BP.buckets.find((b) => bpKey(b) === k);
     if (!x) return;
-    PH.confirm("Replace bucket " + x.bucket + "?", "Swap " + x.bucket + " for " + nb + " on " + (x._order || BP.name) + ". The replacement is then issued by scanning it.", { ok: "Replace" }).then((yes) => {
+    PH.confirm("Replace Bucket " + x.bucket + "?", "Swap " + x.bucket + " for " + nb + " on " + (x._order || BP.name) + ". The replacement is then issued by scanning it.", { ok: "Replace" }).then((yes) => {
       if (!yes) return;
       BP.busy = k; bpPaint();
       PH.call("upande_packhouse.api.offline_issue.replace_for_issuing", { opl_name: x._opl || BP.opl, bucket: x.bucket, new_bucket_id: nb, reason: "Missing", farm: x.farm || "" }, { silent: true })

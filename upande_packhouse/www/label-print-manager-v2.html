@@ -181,7 +181,7 @@ button.ll-chip:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 </style>
 
 <nav class="ph-tabs" id="tabs" role="tablist">
-  <button class="ph-tab" data-view="print" role="tab">Print labels</button>
+  <button class="ph-tab" data-view="print" role="tab">Print Labels</button>
   <button class="ph-tab" data-view="reprint" role="tab">Reprint <span class="ph-tab__count" id="tc-reprint" hidden>0</span></button>
   <button class="ph-tab" data-view="history" role="tab">History</button>
 </nav>
@@ -192,7 +192,7 @@ button.ll-chip:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
     <div class="ll-main">
       <div id="result" class="ll-res"></div>
       <section class="ph-card">
-        <div class="ph-card__head"><h2 class="ph-card__title" id="form-title">What to print</h2><span class="ph-card__meta" id="form-meta"></span></div>
+        <div class="ph-card__head"><h2 class="ph-card__title" id="form-title">What to Print</h2><span class="ph-card__meta" id="form-meta"></span></div>
         <div id="form"></div>
       </section>
       <div class="ll-bar" id="bar"></div>
@@ -230,7 +230,7 @@ button.ll-chip:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
     <div class="ll-main">
       <div id="rp-result" class="ll-res"></div>
       <section class="ph-card">
-        <div class="ph-card__head"><h2 class="ph-card__title">Reprint a damaged or lost label</h2><span class="ph-card__meta">the same code is printed again - nothing new is created</span></div>
+        <div class="ph-card__head"><h2 class="ph-card__title">Reprint a Damaged or Lost Label</h2><span class="ph-card__meta">the same code is printed again - nothing new is created</span></div>
         <ol class="ll-steps" id="rp-steps" aria-label="Steps"></ol>
         <div class="ph-field">
           <label for="rp-in">Scan, type or paste codes</label>
@@ -1055,21 +1055,21 @@ button.ll-chip:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
     dz.body.innerHTML = `
       <div class="ll-dz"><div class="ll-dz__top"><div class="ll-pv"><div class="ll-pv__img" aria-live="polite"></div><div class="ll-pv__notes"></div><dl class="ll-facts ph-muted" hidden></dl></div></div>
       <div class="ll-dz__main"><div id="dz-tpl"></div>
-      <h3 class="ph-section-title ll-h">Label size</h3>
+      <h3 class="ph-section-title ll-h">Label Size</h3>
       ${pills("preset", presets, curPreset)}
       <div class="ph-form ph-form--2 ll-mt">
         <div class="ph-field"><label for="dz-w">Width (mm)</label><input class="ph-control" id="dz-w" type="number" min="15" max="400" step="0.5" data-p="page.w" value="${d.page.w}"></div>
         <div class="ph-field"><label for="dz-h">Height (mm)</label><input class="ph-control" id="dz-h" type="number" min="10" max="400" step="0.5" data-p="page.h" value="${d.page.h}"></div>
         <div class="ph-field"><label for="dz-m">Margin (mm)</label><input class="ph-control" id="dz-m" type="number" min="0" max="30" step="0.5" data-p="margin" value="${d.margin}"></div>
       </div>
-      <h3 class="ph-section-title ll-h">QR code</h3>
+      <h3 class="ph-section-title ll-h">QR Code</h3>
       <div class="ph-form ph-form--2">
         <div class="ph-field"><label for="dz-q">QR size (mm)</label><input class="ph-control" id="dz-q" type="number" min="0" max="300" step="0.5" data-p="qr.size" value="${d.qr.size || ""}" placeholder="Auto"><div class="ph-field__hint">Leave empty to let the label decide.</div></div>
         <div class="ph-field"><label>Error correction</label>${pills("qr.ec", EC.map((x) => [x[0], x[1]]), d.qr.ec)}<div class="ph-field__hint" id="dz-ec">${esc(EC.find((x) => x[0] === d.qr.ec)[2])}</div></div>
       </div>
       <h3 class="ph-section-title ll-h">Images</h3>
       ${dzImages(d)}
-      <h3 class="ph-section-title ll-h">Text beside the QR</h3>
+      <h3 class="ph-section-title ll-h">Text Beside the QR</h3>
       <div class="ph-field"><label>Position of the text</label>${pills("layout.text_position", POS, d.layout.text_position)}</div>
       <div class="ph-form ph-form--2 ll-mt">
         <div class="ph-field"><label>Line up the text and QR</label>${pills("layout.align", [["start", "Start"], ["center", "Middle"], ["end", "End"]], d.layout.align)}</div>
@@ -1079,7 +1079,7 @@ button.ll-chip:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
         <div class="ph-field"><label for="dz-lg">Space between lines</label><input class="ph-control" id="dz-lg" type="number" min="0" max="2" step="0.05" data-p="layout.line_gap" value="${d.layout.line_gap}"><div class="ph-field__hint">As a fraction of the text size.</div></div>
         <div class="ph-field"><label for="dz-bp">Text size (pt)</label><input class="ph-control" id="dz-bp" type="number" min="0" max="300" step="0.5" data-p="base_pt" value="${d.base_pt || ""}" placeholder="Auto"><div class="ph-field__hint">Auto makes the text as big as fits. Type a size to fix it - it only shrinks if it cannot fit the label.</div></div>
       </div>
-      <h3 class="ph-section-title ll-h">Text lines</h3>
+      <h3 class="ph-section-title ll-h">Text Lines</h3>
       <div id="dz-lines"></div>
       <button type="button" class="ph-btn ph-btn--sm" data-addline${d.lines.length >= 8 ? " disabled" : ""}>${PH.icon("plus", 14)} Add a line</button>
       <div class="ph-field__hint ll-mt">Add fields with the buttons under each line; the label fills them in for every code. Size "auto" fits the longest value across the whole batch, so every label lines up.</div>
@@ -1330,7 +1330,7 @@ button.ll-chip:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
     else if (a === "default") call("save_template", { label_type: t, template_name: d.name, design: JSON.parse(d.base), is_default: 1 }).then((rows) => { applyRows(rows); PH.toast("Now the default for " + tLabel(t).toLowerCase() + " labels", "good"); dzTpl(); });
     else if (a === "delete") PH.confirm("Delete " + (cur ? cur.template_name : d.name) + "?", "The template is removed. Batches already printed keep their own copy of the design.", { ok: "Delete", danger: true }).then((ok) => ok && call("delete_template", { name: d.name }).then((rows) => { applyRows(rows); const def = rows.find((x) => x.label_type === t && x.is_default) || rows.find((x) => x.label_type === t); setTemplate(t, def); PH.toast("Template deleted", "good"); dzRender(); schedulePreview(0); }));
     else if (a === "saveas") {
-      const m = PH.modal({ title: "Save as a new template", body: `<div class="ph-field"><label for="tn">Template name</label><input class="ph-control" id="tn" maxlength="60" placeholder="e.g. Bunch 100×50" autocomplete="off"></div>`,
+      const m = PH.modal({ title: "Save as a New Template", body: `<div class="ph-field"><label for="tn">Template name</label><input class="ph-control" id="tn" maxlength="60" placeholder="e.g. Bunch 100×50" autocomplete="off"></div>`,
         actions: [{ label: "Cancel" }, { label: "Save template", primary: true, onClick: async () => {
           const name = m.body.querySelector("#tn").value.trim();
           if (!name) { PH.toast("Give the template a name", "bad"); return false; }
