@@ -24,7 +24,7 @@ try:
 except ImportError:  # older ERPNext layout
 	from erpnext.stock.doctype.delivery_note.delivery_note import make_sales_invoice
 
-HEADER_FIELDS = ["farm", "business_unit", "custom_flo_id", "custom_flo_id_2"]
+HEADER_FIELDS = ["farm", "business_unit", "custom_flo_id", "custom_flo_id_2", "custom_shipment_date"]
 ITEM_FIELDS = [
 	"custom_length",
 	"custom_total_boxes",
@@ -41,6 +41,17 @@ ITEM_FIELDS = [
 	"custom_brn_ref",
 	"custom_truck_details",
 ]
+
+
+def default_shipment_date(doc, method=None):
+	"""Sales Order validate: the Shipment Date (the flight, what invoices are consolidated by per customer)
+	defaults to the Delivery Date (the delivery to the airport) when nobody set it."""
+	if (
+		doc.meta.get_field("custom_shipment_date")
+		and not doc.get("custom_shipment_date")
+		and doc.get("delivery_date")
+	):
+		doc.custom_shipment_date = doc.delivery_date
 
 
 def sync_sales_order_accounting_dimensions(doc, method=None):

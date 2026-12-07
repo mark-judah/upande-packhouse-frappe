@@ -4805,9 +4805,13 @@ def opl_submit_blockers(opl):
 	awaiting = [
 		loc
 		for loc in opl.table_ytkc
-		if (loc.get("awaiting_transfer") or 0)
-		or (loc.get("in_transit") or 0)
-		or ((loc.get("loaded_in_trolley") or 0) and not loc.get("shelved"))
+		if (
+			(loc.get("awaiting_transfer") or 0)
+			or (loc.get("in_transit") or 0)
+			or ((loc.get("loaded_in_trolley") or 0) and not loc.get("shelved"))
+		)
+		# scanned in off its trolley at the sales farm: here (issuing still waits for its shelf)
+		and not loc.get("arrived_at")
 	]
 	if awaiting:
 		blockers.append(

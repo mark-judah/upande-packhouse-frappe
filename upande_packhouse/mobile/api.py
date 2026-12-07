@@ -980,6 +980,9 @@ def createOrUpdateDispatch():
 				if vehicle:
 					dn.vehicle_no = vehicle
 				dn.custom_delivery_date = delivery_date
+				if dn.meta.get_field("custom_shipment_date"):
+					# The order's flight date: invoices are consolidated per customer per shipment date.
+					dn.custom_shipment_date = first_so.get("custom_shipment_date") or delivery_date
 				dn.currency = first_so.currency
 				dn.selling_price_list = first_so.selling_price_list
 				dn.business_unit = "Roses"
