@@ -32,6 +32,7 @@ def _trolley_rows(trolley_id, include_shelved=False):
 	shelved_ok = "pli.shelved = 1" if include_shelved else "0"
 	shelved_in = "(0, 1)" if include_shelved else "(0)"
 	arrived = "pli.arrived_at" if frappe.db.has_column("Pick List Item", "arrived_at") else "NULL"
+	# nosemgrep: frappe-sql-format-injection -- the holes are this function's fixed SQL fragments; every value is bound
 	return frappe.db.sql(
 		f"""SELECT pli.name, pli.parent, pli.bucket, pli.transit_truck, pli.item_code, pli.stem_length,
 		       pli.stock_qty, {arrived} AS arrived_at, opl.order_name, opl.customer,

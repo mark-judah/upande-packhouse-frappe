@@ -460,7 +460,7 @@ def report_packing_quality_issue(
 @frappe.whitelist(methods=["POST"])
 def report_packing_quality_issues(
 	opl_name: str,
-	buckets,
+	buckets: str | list,
 	defect: str,
 	notes: str | None = None,
 	farm: str | None = None,

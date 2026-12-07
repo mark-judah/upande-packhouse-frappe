@@ -19,6 +19,7 @@ import re
 from collections import defaultdict
 
 import frappe
+from frappe import _
 from frappe.utils import add_days, getdate, now_datetime, today
 
 from upande_packhouse.api.v2.core import region as rgn
@@ -60,6 +61,7 @@ class _Names:
 
 
 def _heads(date_from, date_to):
+	# nosemgrep: frappe-sql-format-injection -- the holes are this module's doctype names; every value is bound
 	return frappe.db.sql(
 		f"""SELECT name, target_farm, vehicle, status, dispatch_datetime, dispatched_by, received_by
 		FROM `tab{DOC}` WHERE DATE(dispatch_datetime) BETWEEN %(f)s AND %(t)s ORDER BY dispatch_datetime DESC""",
@@ -71,6 +73,7 @@ def _heads(date_from, date_to):
 def _items(names):
 	out = defaultdict(list)
 	if names:
+		# nosemgrep: frappe-sql-format-injection -- the holes are this module's doctype names; every value is bound
 		for i in frappe.db.sql(
 			f"""SELECT parent, bucket_id, scanned_time, IFNULL(received, 0) AS received, received_time, received_by
 			FROM `tab{ITEM}` WHERE parent IN %(p)s AND IFNULL(bucket_id, '') != '' ORDER BY idx""",
@@ -375,7 +378,7 @@ def get_bucket_dispatch(
 def get_bucket_return(name: str):
 	"""One dispatch: its buckets, each received or not, used or not and where it is now."""
 	if not _ready():
-		frappe.throw("Bucket Return is not set up on this site.")
+		frappe.throw(_("Bucket Return is not set up on this site."))
 	doc = frappe.get_doc(DOC, name)
 	doc.check_permission("read")
 	day = getdate(doc.get("dispatch_datetime") or today())
