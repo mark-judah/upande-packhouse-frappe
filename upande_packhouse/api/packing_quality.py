@@ -457,6 +457,70 @@ def report_packing_quality_issue(
 	return result
 
 
+@frappe.whitelist(methods=["POST"])
+def report_packing_quality_issues(
+	opl_name: str,
+	buckets: str | list,
+	defect: str,
+	notes: str | None = None,
+	farm: str | None = None,
+):
+	"""Several issued buckets of this order with the same quality issue: each whole
+	bucket goes to Rejects and gets the best replacement from the station packing it
+	(else the sales farm) -- one report_packing_quality_issue per bucket, in turn, so a
+	replacement taken by one bucket is never offered to the next.
+
+	`buckets`: [{"bucket": ..., "sale_order_item": ...}, ...] (a JSON string from the app)."""
+	if isinstance(buckets, str):
+		buckets = frappe.parse_json(buckets)
+	picked, seen = [], set()
+	for b in buckets or []:
+		bucket = (b.get("bucket") or "").strip()
+		soi = (b.get("sale_order_item") or "").strip()
+		if bucket and soi and (bucket, soi) not in seen:
+			seen.add((bucket, soi))
+			picked.append((bucket, soi))
+	if not picked:
+		return _fail(_("Choose the buckets with the quality issue."))
+	if not (defect or "").strip():
+		return _fail(_("Choose the quality issue found."))
+
+	results = []
+	for bucket, soi in picked:
+		options = quality_replacement_options(opl_name, bucket, soi, farm=farm)
+		if options.get("success") is False:
+			results.append({"bucket": bucket, "sale_order_item": soi, **options})
+			continue
+		best = (options.get("sales_farm_candidates") or [None])[0]
+		res = report_packing_quality_issue(
+			opl_name,
+			bucket,
+			soi,
+			defect,
+			scope="bucket",
+			new_bucket_id=best["new_bucket"] if best else None,
+			notes=notes,
+			farm=farm,
+		)
+		results.append({"bucket": bucket, "sale_order_item": soi, **res})
+
+	done = [r for r in results if r.get("success")]
+	replaced = [r for r in done if r.get("new_bucket")]
+	lines = ["{0}: {1}".format(r["bucket"], r.get("message") or r.get("error") or "") for r in results]
+	return {
+		"success": bool(done),
+		"results": results,
+		"reported": len(done),
+		"replaced": len(replaced),
+		"failed": len(results) - len(done),
+		"message": _("{0} of {1} buckets rejected, {2} replaced.").format(
+			len(done), len(results), len(replaced)
+		)
+		+ "\n"
+		+ "\n".join(lines),
+	}
+
+
 # ── Steps (one transaction, committed by report_packing_quality_issue) ──────
 
 

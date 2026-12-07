@@ -321,6 +321,8 @@ doc_events = {
 			# business_unit dimension fields this app actually reads. See
 			# sync_sales_order_accounting_dimensions's own docstring.
 			"upande_packhouse.roses_invoice.sync_sales_order_accounting_dimensions",
+			# Shipment Date (flight) defaults to the Delivery Date (to the airport).
+			"upande_packhouse.roses_invoice.default_shipment_date",
 			# Fill each line's source warehouse (Roses-MAP, the warehouse the
 			# Sold leg issues FROM) and truck. Must run AFTER the sync above,
 			# which is what puts `farm` / `business_unit` on a Floriday-origin
