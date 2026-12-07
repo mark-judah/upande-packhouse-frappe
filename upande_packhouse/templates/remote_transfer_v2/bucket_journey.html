@@ -12,8 +12,9 @@
                api.bucket_replacement.resolveBucketReplacement (POST, existing v1 write),
                frappe.client.set_value ("Correct details", as v1).
 
-    Views (rt-watch-v2.js, ?view=bucket|watch|inactive): Bucket (this page), Watchlist
-    (api/v2/rt_watchlist.py) and Inactive buckets (api/v2/rt_inactive.py).
+    Views (rt-watch-v2.js, ?view=bucket|watch|inactive|dispatch): Bucket (this page), Watchlist
+    (api/v2/rt_watchlist.py), Inactive buckets (api/v2/rt_inactive.py) and Bucket Dispatch
+    (api/v2/rt_bucket_dispatch.py).
 
     State (PH.state, in the URL): mode bucket|bunch, q (the id), limit, from, to (journeys
     started between), j (journey number open), region. ?q=7D0406 opens that bucket. -#}
@@ -23,9 +24,8 @@
 
 <div class="rtw-switch" role="tablist" aria-label="Bucket Journey view">
   <div class="ph-pills" id="rtw-view">
-    <button data-value="bucket" role="tab">Bucket</button><button data-value="watch" role="tab">Watchlist <span class="rtw-count" id="rtw-c-watch" hidden></span></button><button data-value="inactive" role="tab">Inactive <span class="rtw-count" id="rtw-c-inactive" hidden></span></button>
+    <button data-value="bucket" role="tab">Bucket</button><button data-value="watch" role="tab">Watchlist <span class="rtw-count" id="rtw-c-watch" hidden></span></button><button data-value="inactive" role="tab">Inactive <span class="rtw-count" id="rtw-c-inactive" hidden></span></button><button data-value="dispatch" role="tab">Bucket Dispatch</button>
   </div>
-  <span class="rtw-switch__hint" id="rtw-hint"></span>
 </div>
 
 <div id="rtw-bucket">

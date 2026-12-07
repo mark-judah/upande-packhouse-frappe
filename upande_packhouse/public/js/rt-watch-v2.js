@@ -2,24 +2,35 @@
    Views (?view=bucket|watch|inactive) share the Bucket Journey tab. "Bucket" is rt-journey-v2.js; this
    file adds the switch, the Watch button on the bucket summary, the Watchlist and the Inactive list.
    Data: api/v2/rt_watchlist.py (get_watchlist, get_bucket_watch; POST add_watch, add_watches, close_watch,
-   reopen_watch, remove_watch, run_watchlist) and api/v2/rt_inactive.py (get_inactive_buckets).
+   reopen_watch, remove_watch, run_watchlist), api/v2/rt_inactive.py (get_inactive_buckets) and
+   api/v2/rt_bucket_dispatch.py (get_bucket_dispatch, get_bucket_return) for Bucket Dispatch.
    Loaded by templates/remote_transfer_v2/bucket_journey.html after rt-journey-v2.js. */
 (function () {
 	"use strict";
 	const W = "upande_packhouse.api.v2.rt_watchlist.";
 	const I = "upande_packhouse.api.v2.rt_inactive.";
+	const D = "upande_packhouse.api.v2.rt_bucket_dispatch.";
 	const E = PH.esc;
-	const st = PH.state({ view: "bucket", wr: "", ws: "", wq: "", days: "", iq: "", istage: "" });
+	const st = PH.state({
+		view: "bucket",
+		wr: "",
+		ws: "",
+		wq: "",
+		days: "",
+		iq: "",
+		istage: "",
+		df: "",
+		dt: "",
+		dq: "",
+		dfarm: "",
+		dfrom: "",
+		dstate: "",
+	});
 	const $bucket = document.getElementById("rtw-bucket");
 	const $panel = document.getElementById("rtw-panel");
-	const $hint = document.getElementById("rtw-hint");
 	if (!$panel) return;
 
-	const VIEWS = {
-		bucket: "Trace one bucket end to end.",
-		watch: "Buckets you are waiting to see again. Found ones are separated from the truly missing.",
-		inactive: "Buckets still in the process with no activity for a while.",
-	};
+	const VIEWS = { bucket: 1, watch: 1, inactive: 1, dispatch: 1 };
 	const STATUS = {
 		Watching: ["Watching", "warn"],
 		Reappeared: ["Reappeared", "signal"],
@@ -53,12 +64,18 @@
 
 	/* ── Switch ──────────────────────────────────────────────────── */
 	PH.pills("#rtw-view", st, "view");
+	let lastView = null; // the Bucket Dispatch tab opens on today, whatever dates the address held
 	function showView(v) {
+		if (v === "dispatch" && lastView !== "dispatch") {
+			const p = PH.date.preset("today");
+			st.set({ df: p[0], dt: p[1] }, { silent: true });
+		}
+		lastView = v;
 		$bucket.hidden = v !== "bucket";
 		$panel.hidden = v === "bucket";
-		$hint.textContent = VIEWS[v] || "";
 		if (v === "watch") renderWatch();
 		else if (v === "inactive") renderInactive();
+		else if (v === "dispatch") renderDispatch();
 	}
 	st.on((s, ch) => {
 		if (ch.indexOf("view") >= 0) return showView(s.view);
@@ -67,6 +84,11 @@
 		if (s.view === "inactive" && ch.some((k) => k === "wr" || k === "days" || k === "iq"))
 			return loadInactive();
 		if (s.view === "inactive" && ch.indexOf("istage") >= 0) return paintInactive();
+		if (
+			s.view === "dispatch" &&
+			ch.some((k) => ["df", "dt", "dq", "dfarm", "dfrom"].indexOf(k) >= 0)
+		)
+			return loadDispatch();
 	});
 	if (!VIEWS[st.get("view")]) st.set({ view: "bucket" }, { silent: true });
 
@@ -653,6 +675,450 @@
 		}
 	}
 
+	/* ── Bucket Dispatch ─────────────────────────────────────────── */
+	let DS = null,
+		dseq = 0;
+	const STATE_TONE = {
+		"Filled, on a shelf": "",
+		"Filled, in the cold store": "",
+		"Filled, not received": "signal",
+		"Filled, issued / packed": "good",
+		"At the farm, empty": "warn",
+		"Empty, not scanned in": "bad",
+		Discarded: "bad",
+	};
+	const pct = (a, b) => (b ? Math.round((a / b) * 100) + "%" : "—");
+	function renderDispatch() {
+		const s = st.get();
+		if (!s.df || !s.dt) {
+			const p = PH.date.preset("today");
+			st.set({ df: p[0], dt: p[1] }, { silent: true });
+		}
+		PH.set(
+			$panel,
+			`
+      <section class="ph-card rtw-bar">
+        <div class="rtw-bar__row">
+          <select class="ph-select" id="rtw-dfrom" aria-label="From"><option value="">From: All farms</option></select>
+          <select class="ph-select" id="rtw-dfarm" aria-label="To"><option value="">To: All farms</option></select>
+          <div class="ph-pills" id="rtw-dpreset"><button data-value="today">Today</button><button data-value="7d">7 days</button><button data-value="30d">30 days</button></div>
+          <label class="ph-daterange" title="Date sent"><input type="date" id="rtw-df" aria-label="From"><span class="ph-daterange__sep">→</span><input type="date" id="rtw-dt" aria-label="To"></label>
+          ${searchBox("rtw-dq", "Search dispatch, farm, truck, bucket", s.dq)}
+          <span class="rtw-grow"></span>
+          <button type="button" class="ph-btn ph-btn--ghost" id="rtw-dcsv">${PH.icon(
+				"download"
+			)} Export CSV</button>
+        </div>
+      </section>
+      <div class="ph-kpis" id="rtw-kpis"></div>
+      <section class="ph-card"><div class="ph-card__head"><h3 class="ph-card__title">By farm</h3></div><div id="rtw-dfarms"></div></section>
+      <section class="ph-card"><div class="ph-card__head"><h3 class="ph-card__title">Buckets</h3></div><div id="rtw-dstates"></div><div id="rtw-tbl"></div></section>
+      <section class="ph-card"><div class="ph-card__head"><h3 class="ph-card__title">Dispatches</h3></div><div id="rtw-ddisp"></div></section>`
+		);
+		PH.dateRange({
+			pills: "#rtw-dpreset",
+			from: "#rtw-df",
+			to: "#rtw-dt",
+			state: st,
+			fromKey: "df",
+			toKey: "dt",
+		});
+		PH.kpiSkeleton("#rtw-kpis", [
+			"Buckets sent",
+			"Scanned in",
+			"Filled at the farm",
+			"Still empty",
+			"Not scanned in",
+		]);
+		document.getElementById("rtw-dq").addEventListener(
+			"input",
+			PH.debounce((e) => st.set({ dq: e.target.value.trim() }), 300)
+		);
+		document
+			.getElementById("rtw-dfarm")
+			.addEventListener("change", (e) => st.set({ dfarm: e.target.value }));
+		document
+			.getElementById("rtw-dfrom")
+			.addEventListener("change", (e) => st.set({ dfrom: e.target.value }));
+		loadDispatch();
+	}
+	async function loadDispatch() {
+		const my = ++dseq,
+			s = st.get();
+		if (!document.getElementById("rtw-tbl")) return;
+		["#rtw-dfarms", "#rtw-tbl", "#rtw-ddisp"].forEach((x) => PH.skeleton(x, "rows", 4));
+		let r;
+		try {
+			r = await PH.call(
+				D + "get_bucket_dispatch",
+				{
+					date_from: s.df,
+					date_to: s.dt,
+					farm: s.dfarm,
+					from_farm: s.dfrom,
+					search: s.dq,
+				},
+				{ silent: true, type: "GET" }
+			);
+		} catch (e) {
+			return my === dseq && PH.error("#rtw-tbl", e.message, () => loadDispatch());
+		}
+		if (my !== dseq || st.get("view") !== "dispatch") return;
+		DS = r;
+		NOW = parse(r.now_ts) || new Date();
+		const fill = (id, list, cur, word) => {
+			const opts = Array.from(new Set(list.concat(cur ? [cur] : []))).sort();
+			document.getElementById(id).innerHTML =
+				`<option value="">${word}: All farms</option>` +
+				opts
+					.map(
+						(f) =>
+							`<option value="${E(f)}"${f === cur ? " selected" : ""}>${word}: ${E(
+								f
+							)}</option>`
+					)
+					.join("");
+		};
+		fill("rtw-dfrom", r.from_farms, s.dfrom, "From");
+		fill("rtw-dfarm", r.farms, s.dfarm, "To");
+		const k = r.kpi;
+		PH.kpis("#rtw-kpis", [
+			{ label: "Buckets sent", value: k.sent, unit: k.dispatches + " dispatches" },
+			{
+				label: "Scanned in",
+				value: k.received,
+				unit: pct(k.received, k.sent) + " of those sent",
+			},
+			{
+				label: "Filled at the farm",
+				value: k.used,
+				unit:
+					pct(k.used, k.sent) +
+					" harvested into" +
+					(k.used_elsewhere ? " · " + k.used_elsewhere + " at another farm" : ""),
+			},
+			{ label: "Still empty", value: k.not_used, unit: "not filled at the farm yet" },
+			{ label: "Not scanned in", value: k.not_received, unit: "no receipt at the farm" },
+		]);
+		paintDispatch();
+	}
+	function whereHtml(x) {
+		return `${badge(x.state, STATE_TONE[x.state])}<span class="rtw-sub">${E(
+			[x.place, x.last_at ? when(x.last_at) : ""].filter(Boolean).join(" · ")
+		)}</span>`;
+	}
+	function usedHtml(x) {
+		if (x.used)
+			return `${badge("Filled", "good")}<span class="rtw-sub">${E(
+				[when(x.used_at), x.used_variety, x.used_place].filter(Boolean).join(" · ")
+			)}</span>`;
+		if (x.used_elsewhere)
+			return `${badge("Filled at " + x.used_elsewhere, "signal")}<span class="rtw-sub">${E(
+				when(x.used_elsewhere_at)
+			)}</span>`;
+		return badge("Still empty", "warn");
+	}
+	function receivedHtml(x) {
+		return x.received
+			? `${badge("Scanned in", "good")}<span class="rtw-sub">${E(
+					[when(x.received_at), x.received_by].filter(Boolean).join(" · ")
+			  )}</span>`
+			: badge("Not scanned in", "bad");
+	}
+	function bucketColumns(withDispatch) {
+		return [
+			{
+				key: "bucket",
+				label: "Bucket",
+				html: (v) =>
+					`<a href="#" class="rtw-id" data-act="open" data-b="${E(v)}">${E(v)}</a>`,
+			},
+		]
+			.concat(
+				withDispatch
+					? [
+							{
+								key: "farm",
+								label: "From → To",
+								sortValue: (x) => x.farm + x.sent_at,
+								html: (v, x) =>
+									`<b>${E(x.from_farm || "?")} → ${E(
+										v
+									)}</b><span class="rtw-sub"><a href="#" data-act="dopen" data-n="${E(
+										x.dispatch
+									)}">${E(x.dispatch)}</a> · ${E(when(x.sent_at))}${
+										x.vehicle ? " · " + E(x.vehicle) : ""
+									}</span>`,
+							},
+					  ]
+					: []
+			)
+			.concat([
+				{
+					key: "from_place",
+					label: "Last seen before sent",
+					cls: "rtw-hm",
+					html: (v, x) =>
+						v
+							? `${E(x.seen_farm || "")}<span class="rtw-sub">${E(
+									[v, x.from_event, x.from_at ? when(x.from_at) : ""]
+										.filter(Boolean)
+										.join(" · ")
+							  )}</span>`
+							: "—",
+				},
+				{ key: "received", label: "Receipt", html: (v, x) => receivedHtml(x) },
+				{
+					key: "used",
+					label: "Filled at the farm",
+					sortValue: (x) => x.used_at || (x.used_elsewhere ? "1" : ""),
+					html: (v, x) => usedHtml(x),
+				},
+				{ key: "state", label: "Where now", html: (v, x) => whereHtml(x) },
+			]);
+	}
+	function paintDispatch() {
+		if (!DS) return;
+		const s = st.get();
+		const none = DS.ready ? "No buckets sent" : "Bucket Return is not set up on this site";
+		const noneText = DS.ready
+			? "Nothing was sent to the farms in these dates" +
+			  (s.dq || s.dfarm || s.dfrom ? " (with these filters)." : ".")
+			: "";
+		PH.table("#rtw-dfarms", {
+			rows: DS.by_farm,
+			sort: { key: "sent", dir: "desc" },
+			compact: true,
+			empty: none,
+			emptyText: noneText,
+			columns: [
+				{
+					key: "farm",
+					label: "Farm",
+					html: (v) =>
+						`<a href="#" data-act="dfarm" data-f="${E(v)}"><b>${E(v)}</b></a>`,
+				},
+				{
+					key: "from",
+					label: "Sent from",
+					sortable: false,
+					html: (v) =>
+						Object.keys(v || {})
+							.sort((a, b) => v[b] - v[a])
+							.map((k) => E(k) + " " + PH.fmt.num(v[k]))
+							.join("<br>"),
+				},
+				{ key: "dispatches", label: "Dispatches", num: true },
+				{ key: "sent", label: "Sent", num: true },
+				{
+					key: "received",
+					label: "Scanned in",
+					num: true,
+					html: (v, x) =>
+						`${PH.fmt.num(v)} <span class="rtw-sub">${pct(v, x.sent)}</span>`,
+				},
+				{
+					key: "used",
+					label: "Filled",
+					num: true,
+					html: (v, x) =>
+						`${PH.fmt.num(v)} <span class="rtw-sub">${pct(v, x.sent)}</span>`,
+				},
+				{ key: "not_used", label: "Still empty", num: true },
+				{ key: "used_elsewhere", label: "Filled elsewhere", num: true },
+				{ key: "not_received", label: "Not scanned in", num: true },
+				{
+					key: "states",
+					label: "Where they are now",
+					sortable: false,
+					html: (v) =>
+						Object.keys(v)
+							.sort((a, b) => v[b] - v[a])
+							.map((k) => badge(k + " " + v[k], STATE_TONE[k]))
+							.join(" "),
+				},
+			],
+		});
+		const filters = [
+			["", "All", DS.buckets.length],
+			["used", "Filled", DS.kpi.used],
+			["not_used", "Still empty", DS.kpi.not_used],
+			["not_received", "Not scanned in", DS.kpi.not_received],
+		].concat(
+			Object.keys(DS.states)
+				.sort((a, b) => DS.states[b] - DS.states[a])
+				.map((k) => ["s:" + k, k, DS.states[k]])
+		);
+		PH.set(
+			document.getElementById("rtw-dstates"),
+			`<div class="ph-pills" id="rtw-dstatepills">${filters
+				.map(
+					([v, l, n]) => `<button data-value="${E(v)}">${E(l)} ${PH.fmt.num(n)}</button>`
+				)
+				.join("")}</div>`
+		);
+		PH.pills("#rtw-dstatepills", s.dstate || "", (v) => {
+			st.set({ dstate: v }, { silent: true });
+			paintDispatch();
+		});
+		const f = s.dstate || "";
+		const rows = DS.buckets.filter(
+			(x) =>
+				!f ||
+				(f === "used" && x.used) ||
+				(f === "not_used" && !x.used) ||
+				(f === "not_received" && !x.received) ||
+				(f.startsWith("s:") && x.state === f.slice(2))
+		);
+		PH.table("#rtw-tbl", {
+			rows,
+			pageSize: 100,
+			sort: { key: "farm", dir: "asc" },
+			compact: true,
+			empty: none,
+			emptyText: noneText,
+			columns: bucketColumns(true),
+		});
+		if (DS.truncated)
+			document
+				.getElementById("rtw-tbl")
+				.insertAdjacentHTML(
+					"afterbegin",
+					`<div class="ph-notice ph-notice--warn">Showing the first ${PH.fmt.num(
+						DS.buckets.length
+					)} buckets. Narrow the dates or pick a farm.</div>`
+				);
+		PH.table("#rtw-ddisp", {
+			rows: DS.dispatches,
+			pageSize: 50,
+			sort: { key: "sent_at", dir: "desc" },
+			compact: true,
+			empty: none,
+			emptyText: noneText,
+			columns: [
+				{
+					key: "name",
+					label: "Dispatch",
+					html: (v, x) =>
+						`<a href="#" class="rtw-id" data-act="dopen" data-n="${E(v)}">${E(
+							v
+						)}</a><span class="rtw-sub">${E(
+							[(x.from_farm || "?") + " → " + x.farm, x.vehicle]
+								.filter(Boolean)
+								.join(" · ")
+						)}</span>`,
+				},
+				{
+					key: "sent_at",
+					label: "Sent",
+					html: (v, x) =>
+						`<b>${E(when(v))}</b><span class="rtw-sub">${E(x.sent_by || "")}</span>`,
+				},
+				{ key: "sent", label: "Buckets", num: true },
+				{
+					key: "received",
+					label: "Scanned in",
+					num: true,
+					html: (v, x) =>
+						`<b>${PH.fmt.num(v)}</b>${
+							v
+								? `<span class="rtw-sub">${E(when(x.received_at))}${
+										x.received_by ? " · " + E(x.received_by) : ""
+								  }</span>`
+								: ""
+						}`,
+				},
+				{ key: "used", label: "Filled", num: true },
+				{ key: "not_used", label: "Still empty", num: true },
+				{
+					key: "not_received",
+					label: "Not scanned in",
+					num: true,
+					html: (v) =>
+						v ? badge(v + " not scanned in", "bad") : badge("All scanned in", "good"),
+				},
+			],
+		});
+		PH.markUpdated();
+	}
+	async function openDispatch(name) {
+		const m = PH.modal({
+			title: name,
+			sub: "Bucket Dispatch",
+			drawer: true,
+			size: "xl",
+			body: '<div id="rtw-dd"></div>',
+		});
+		PH.skeleton("#rtw-dd", "rows", 6);
+		let r;
+		try {
+			r = await PH.call(D + "get_bucket_return", { name }, { silent: true, type: "GET" });
+		} catch (e) {
+			return PH.error("#rtw-dd", e.message, () => {
+				m.close();
+				openDispatch(name);
+			});
+		}
+		const h = r.head;
+		m.el.querySelector(".ph-modal__sub").textContent = [
+			(h.from_farm || "?") + " → " + h.farm,
+			h.vehicle,
+			when(h.sent_at),
+			h.sent_by,
+			h.sent != null
+				? h.sent + " buckets · " + h.received + " scanned in · " + h.used + " filled"
+				: "",
+		]
+			.filter(Boolean)
+			.join(" · ");
+		PH.table("#rtw-dd", {
+			rows: r.buckets,
+			pageSize: 200,
+			sort: { key: "used", dir: "asc" },
+			compact: true,
+			empty: "No buckets on this dispatch",
+			columns: bucketColumns(false),
+		});
+		m.el.addEventListener("click", (e) => {
+			const a = e.target.closest('[data-act="open"]');
+			if (!a) return;
+			e.preventDefault();
+			m.close();
+			openJourney(a.dataset.b);
+		});
+	}
+	function exportDispatchCsv(btn) {
+		if (!DS) return;
+		btn.disabled = true;
+		try {
+			PH.csv("bucket-dispatch-" + DS.date_from + "-" + DS.date_to + ".csv", DS.buckets, [
+				{ key: "bucket", label: "Bucket" },
+				{ key: "from_farm", label: "Sent from" },
+				{ key: "farm", label: "Sent to" },
+				{ key: "dispatch", label: "Dispatch" },
+				{ key: "vehicle", label: "Truck" },
+				{ key: "sent_at", label: "Sent at" },
+				{ key: "sent_by", label: "Sent by" },
+				{ key: "seen_farm", label: "Last seen farm before sent" },
+				{ key: "from_place", label: "Last seen place before sent" },
+				{ key: "from_at", label: "Last seen at" },
+				{ key: "received", label: "Scanned in", csv: (v) => (v ? "yes" : "no") },
+				{ key: "received_at", label: "Scanned in at" },
+				{ key: "received_by", label: "Scanned in by" },
+				{ key: "used", label: "Filled at the farm", csv: (v) => (v ? "yes" : "no") },
+				{ key: "used_at", label: "Filled at" },
+				{ key: "used_variety", label: "Variety harvested" },
+				{ key: "used_place", label: "Greenhouse" },
+				{ key: "used_elsewhere", label: "Filled at another farm" },
+				{ key: "state", label: "Where now" },
+				{ key: "place", label: "Place" },
+				{ key: "last_at", label: "Last activity" },
+			]);
+		} finally {
+			btn.disabled = false;
+		}
+	}
+
 	/* ── Clicks (both views) ─────────────────────────────────────── */
 	$panel.addEventListener("click", async (e) => {
 		const a = e.target.closest("[data-act]");
@@ -674,10 +1140,13 @@
 				return;
 			}
 			if (act === "watch") return addDialog(a.dataset.b, () => loadInactive());
+			if (act === "dopen") return openDispatch(a.dataset.n);
+			if (act === "dfarm") return st.set({ dfarm: a.dataset.f });
 		}
 		if (e.target.closest("#rtw-add")) return addDialog("", () => loadWatch());
 		if (e.target.closest("#rtw-run")) return runWatch(e.target.closest("#rtw-run"));
 		if (e.target.closest("#rtw-csv")) return exportCsv(e.target.closest("#rtw-csv"));
+		if (e.target.closest("#rtw-dcsv")) return exportDispatchCsv(e.target.closest("#rtw-dcsv"));
 		if (e.target.closest("#rtw-bulk")) {
 			const ids = Array.from(SEL),
 				btn = e.target.closest("#rtw-bulk");
