@@ -4375,6 +4375,7 @@ def getReadySaleOrderItems():
 		ready_orders = [o for o in ready_orders if o.name in mine]
 		opl_names = [o.name for o in ready_orders]
 		opls_with_unissued = set()
+		on_the_way = {}  # opl -> {"buckets": n, "farms": {farm}} still at a remote farm or on the road
 		varieties_by_opl = {}
 		lengths_by_opl = {}
 		pairs_by_opl = {}  # opl -> variety -> stem lengths
@@ -4404,7 +4405,13 @@ def getReadySaleOrderItems():
 				# Listed once it has a bucket here to issue: one still at a remote farm
 				# or on the truck can't be scanned yet -- and, with a station, one at this
 				# station's farms (Karen's buckets are never issued at Kapkolia).
-				if _not_here_yet(r, hub) or (farms is not None and _row_farm(r) not in farms):
+				if farms is not None and _row_farm(r) not in farms:
+					continue
+				if _not_here_yet(r, hub):
+					w = on_the_way.setdefault(r.parent, {"buckets": 0, "farms": set()})
+					w["buckets"] += 1
+					if _row_farm(r):
+						w["farms"].add(_row_farm(r))
 					continue
 				opls_with_unissued.add(r.parent)
 
@@ -4449,8 +4456,15 @@ def getReadySaleOrderItems():
 			if stock_here is not None and finished and opl.name not in stock_here:
 				continue
 			# a pick list waiting for a transfer is listed with nothing here yet: it shows what it waits for
-			if opl.name not in opls_with_unissued and not finished and opl.name not in progress_of:
+			# a submitted one whose remaining buckets are all still coming stays listed too
+			if (
+				opl.name not in opls_with_unissued
+				and not finished
+				and opl.name not in progress_of
+				and not (opl.docstatus and opl.name in on_the_way)
+			):
 				continue
+			coming = on_the_way.get(opl.name) or {"buckets": 0, "farms": set()}
 			shown = all_buckets.get(opl.name) or done
 			orders.append(
 				{
@@ -4478,6 +4492,10 @@ def getReadySaleOrderItems():
 					"total_stems": (stems.get(opl.name) or {}).get("total", 0),
 					"issued_stem_pct": (stems.get(opl.name) or {}).get("pct", 0),
 					"moving_rows": (stems.get(opl.name) or {}).get("moving", 0),
+					# buckets not at the sales farm yet (remote farm / trolley / truck), and from where
+					"coming_buckets": coming["buckets"],
+					"coming_from": sorted(coming["farms"]),
+					"nothing_here": opl.name in on_the_way and opl.name not in opls_with_unissued,
 					"pack_waiting_pct": pack_waiting_pct,
 					# Already sent to packing with what was issued: packing it, and the rest
 					# is issued here as it is found (nothing marked not found).
