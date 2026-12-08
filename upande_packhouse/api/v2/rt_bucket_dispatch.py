@@ -61,9 +61,11 @@ class _Names:
 
 
 def _heads(date_from, date_to):
-	# nosemgrep: frappe-sql-format-injection -- the holes are this module's doctype names; every value is bound
+	# a site's Bucket Return may record who received only on its bucket rows
+	received_by = "received_by" if frappe.db.has_column(DOC, "received_by") else "NULL AS received_by"
+	# nosemgrep: frappe-sql-format-injection -- the holes are this module's doctype and column names; every value is bound
 	return frappe.db.sql(
-		f"""SELECT name, target_farm, vehicle, status, dispatch_datetime, dispatched_by, received_by
+		f"""SELECT name, target_farm, vehicle, status, dispatch_datetime, dispatched_by, {received_by}
 		FROM `tab{DOC}` WHERE DATE(dispatch_datetime) BETWEEN %(f)s AND %(t)s ORDER BY dispatch_datetime DESC""",
 		{"f": date_from, "t": date_to},
 		as_dict=True,
