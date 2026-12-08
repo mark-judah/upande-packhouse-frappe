@@ -217,6 +217,16 @@ def _carried_boxes(order_pick_list, items, num_boxes):
 	return out
 
 
+def _line_bunches_on(order_pick_list, so_item, stems_per_bunch):
+	"""Whole bunches of `so_item` on this pick list's rows."""
+	stems = sum(
+		flt(r.get("stock_qty"))
+		for r in order_pick_list.get("table_ytkc") or []
+		if (r.get("sales_order_item") or r.get("custom_sale_order_item")) == so_item
+	)
+	return int(stems / stems_per_bunch + 1e-9) if stems_per_bunch else 0
+
+
 def sync_packing_guide(order_pick_list, so_items):
 	"""(Re)build every Packing Guide row this OPL should have for `so_items`
 	(a list of Sales Order Item docs/dicts, all belonging to the same OPL --
@@ -291,11 +301,23 @@ def sync_packing_guide(order_pick_list, so_items):
 					rows.extend(box_rows)
 		for row in per_item_rows:
 			per_box = row.pop("_per_box", None)
+			# a straight line split over pick lists: this one's boxes hold only the stems on it
+			left = (
+				_line_bunches_on(order_pick_list, row["sales_order_item"], row["stems_per_bunch"])
+				if carried is not None and row["box_kind"] == "Straight Box"
+				else None
+			)
 			for box_number in range(1, num_boxes + 1):
 				if carried is None or box_number in carried:
 					box_row = {**row, "box_number": box_number}
 					if per_box:
 						box_row["bunches"] = per_box[box_number - 1]
+					if left is not None:
+						box_row["bunches"] = min(box_row["bunches"], left)
+						left -= box_row["bunches"]
+						if box_row["bunches"] <= 0:
+							continue
+					if per_box or left is not None:
 						box_row["stems"] = box_row["bunches"] * row["stems_per_bunch"]
 						# packing reads a guide row's pack_rate as the box's capacity
 						box_row["pack_rate"] = box_row["stems"]
@@ -325,9 +347,9 @@ def resync_submitted_guide(opl_name, so_doc=None):
 	keys = box_keys(so_doc.items)
 	used = {keys.get(r.sales_order_item or r.custom_sale_order_item) for r in opl.table_ytkc}
 	items = [it for it in so_doc.items if keys.get(it.name) in used]
-	before = {(r.sales_order_item, cint(r.box_number)) for r in opl.table_nade}
+	before = {(r.sales_order_item, cint(r.box_number)): flt(r.stems) for r in opl.table_nade}
 	sync_packing_guide(opl, items)
-	after = {(r.sales_order_item, cint(r.box_number)) for r in opl.table_nade}
+	after = {(r.sales_order_item, cint(r.box_number)): flt(r.stems) for r in opl.table_nade}
 	if not opl.table_nade or after == before:
 		return False
 
@@ -342,7 +364,8 @@ def resync_submitted_guide(opl_name, so_doc=None):
 		row.db_insert()
 	frappe.db.set_value("Order Pick List", opl.name, "total_boxes", count_boxes(opl), update_modified=False)
 
-	if after - before:
+	# a new box, or a part box that now holds more, has to be packed again
+	if any(stems > before.get(key, 0) + 0.001 for key, stems in after.items()):
 		_reopen_pack_list(opl.name)
 	return True
 

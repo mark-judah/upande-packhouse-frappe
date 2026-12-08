@@ -4271,9 +4271,11 @@ def _create_pick_list(sales_order, allocations, so_doc, location, confirmed_by_i
 			for group, wants_waiting in ((ready, False), (waiting, True)):
 				if not group:
 					continue
-				done = _route_straight(
-					soi, group, so_doc, location, confirmed_by_item, _line_opl(soi, wants_waiting, team)
-				)
+				target = _line_opl(soi, wants_waiting, team)
+				if wants_waiting and not target:
+					# the rest of a part box already released goes on that box's own pick list
+					target = _part_box_opl(so_item, team)
+				done = _route_straight(soi, group, so_doc, location, confirmed_by_item, target)
 				results += done
 				if not wants_waiting and done:
 					ready_opl = done[0]["name"]
@@ -4384,6 +4386,29 @@ def _line_opl(soi, waiting, team=None):
 		if waiting and r.waits and r.docstatus == 0:
 			return r.name
 		if not waiting and not r.waits:
+			return r.name
+	return None
+
+
+def _part_box_opl(so_item, team=None):
+	"""The line's submitted pick list that ends on a part box (its stems not whole boxes), or None: stems that
+	complete that box belong on it, not on a pick list of their own that can never fill a box."""
+	per_box = _line_capacity(so_item) / (cint(so_item.get("custom_number_of_boxes")) or 1)
+	if per_box <= 0:
+		return None
+	for r in frappe.db.sql(
+		"""SELECT opl.name, SUM(pli.stock_qty) AS stems
+		FROM `tabOrder Pick List` opl
+		INNER JOIN `tabPick List Item` pli ON pli.parent = opl.name
+		WHERE pli.sales_order_item = %(soi)s AND opl.docstatus = 1
+		  AND (%(team)s = '' OR IFNULL(opl.team, '') IN ('', %(team)s))
+		GROUP BY opl.name
+		ORDER BY opl.creation DESC""",
+		{"soi": so_item.name, "team": team or ""},
+		as_dict=True,
+	):
+		part = flt(r.stems) % per_box
+		if part > 0.001 and per_box - part > 0.001:
 			return r.name
 	return None
 
