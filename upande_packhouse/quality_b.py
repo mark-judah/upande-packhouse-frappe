@@ -869,7 +869,7 @@ def _open_quality_b_rows(bucket_id):
 	names = frappe.db.sql_list(
 		"""SELECT DISTINCT o.name FROM `tabPick List Item` p
 		JOIN `tabOrder Pick List` o ON o.name = p.parent
-		WHERE p.parenttype = 'Order Pick List' AND UPPER(p.bucket) = UPPER(%s)
+		WHERE p.parenttype = 'Order Pick List' AND p.bucket = %s
 		  AND o.quality_b = 1 AND o.docstatus = 1 AND IFNULL(p.issued, 0) = 0""",
 		bucket_id,
 	)
@@ -975,7 +975,7 @@ def _kept(row, age_for):
 		return True
 	if frappe.db.sql(
 		"""SELECT 1 FROM `tabDiscard Request Bucket` drb JOIN `tabDiscard Request` dr ON dr.name = drb.parent
-		WHERE drb.parenttype = 'Discard Request' AND dr.docstatus < 2 AND UPPER(drb.bucket_id) = UPPER(%s)
+		WHERE drb.parenttype = 'Discard Request' AND dr.docstatus < 2 AND drb.bucket_id = %s
 		  AND IFNULL(drb.discarded, 0) = 0 LIMIT 1""",
 		row.bucket,
 	):

@@ -31,7 +31,9 @@ def record(
 	extra=None,
 ):
 	"""Create the replacement record (inside the swap's transaction). `extra` sets
-	further fields -- the quality-issue section (packing_quality)."""
+	further fields -- the quality-issue section (packing_quality). `farm` finds the trip bringing the replacement;
+	the record's farm is where the old bucket was missed when the swap says so (frappe.flags.replacement_missed_at)."""
+	missed_at = frappe.flags.get("replacement_missed_at") or farm
 	opl = frappe.db.get_value("Order Pick List", opl_name, ["order_name", "sales_order"], as_dict=True) or {}
 	trip = frappe.db.sql(
 		"""SELECT t.name, t.vehicle FROM `tabBucket Request Trip` t
@@ -53,7 +55,7 @@ def record(
 			"order_pick_list": opl_name,
 			"order_name": opl.get("order_name") or opl_name,
 			"sales_order": opl.get("sales_order"),
-			"farm": farm if farm and frappe.db.exists("Farm", farm) else None,
+			"farm": missed_at if missed_at and frappe.db.exists("Farm", missed_at) else None,
 			"item_code": anchor.item_code,
 			"stem_length": anchor.get("stem_length") or "",
 			"stems": stems,
@@ -166,18 +168,20 @@ def issued_text(hit):
 	return _("Issued to {0} at {1}").format(hit["order"], when)
 
 
-def mark_found(bucket_id, shelf=None, farm=None, resolution=None):
-	"""The replaced bucket turned up (shelved again, or issued on another pick list):
-	close its open records as Found. `resolution` says where; default the shelf."""
+def mark_found(bucket_id, shelf=None, farm=None, resolution=None, since=None, status="Found"):
+	"""The replaced bucket turned up (shelved again, issued on another pick list, discarded): close its open
+	records as `status` (Found, or Discarded). `resolution` says where; default the shelf. `since`: only records
+	made after it (the receiving of the flowers in hand -- a bucket id is reused, an older report is another fill's)."""
 	found = []
-	for name in frappe.get_all(
-		"Bucket Replacement", filters={"old_bucket": bucket_id, "status": "Open"}, pluck="name"
-	):
+	filters = {"old_bucket": bucket_id, "status": "Open"}
+	if since:
+		filters["creation"] = (">=", since)
+	for name in frappe.get_all("Bucket Replacement", filters=filters, pluck="name"):
 		frappe.db.set_value(
 			"Bucket Replacement",
 			name,
 			{
-				"status": "Found",
+				"status": status if status in RESOLUTIONS else "Found",
 				"resolved_by": frappe.session.user,
 				"resolved_at": frappe.utils.now(),
 				"resolution": resolution

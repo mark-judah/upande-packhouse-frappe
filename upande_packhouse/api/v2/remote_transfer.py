@@ -301,11 +301,11 @@ def get_logistics(
 			SELECT pli.parent AS opl, MIN(COALESCE(sl.shelved_on, sl.creation)) AS arrival
 			FROM `tabPick List Item` pli
 			JOIN `tabOrder Pick List` o2 ON o2.name = pli.parent
-			JOIN `tabShelving Log` sl ON UPPER(sl.bucket_id) = UPPER(pli.bucket)
+			JOIN `tabShelving Log` sl ON sl.bucket_id = pli.bucket
 			JOIN (
 			    SELECT UPPER(sl2.bucket_id) AS bid, MAX(sl2.creation) AS mx
 			    FROM `tabShelving Log` sl2
-			    JOIN `tabPick List Item` p2 ON UPPER(p2.bucket) = UPPER(sl2.bucket_id)
+			    JOIN `tabPick List Item` p2 ON p2.bucket = sl2.bucket_id
 			    WHERE p2.parenttype = 'Order Pick List' AND p2.parent IN %(opls)s
 			    GROUP BY UPPER(sl2.bucket_id)
 			) latest ON latest.bid = UPPER(sl.bucket_id) AND latest.mx = sl.creation
@@ -585,7 +585,7 @@ def get_opl_stems(opls=None):
 
 
 @frappe.whitelist()
-def get_buckets_in_use(region=None, farm=None, kind="all"):
+def get_buckets_in_use(region: str | None = None, farm: str | None = None, kind: str = "all"):
 	"""Buckets in use and where they are (the Bucket Journey drawer), scoped to a region /
 	farm, one row per bucket and place, NOT capped (v1 cut the list at 1,000 so it
 	disagreed with the KPI). The count equals get_bucket_overview's in_use."""
@@ -605,7 +605,7 @@ def get_buckets_in_use(region=None, farm=None, kind="all"):
 				"""SELECT si.bucket_id AS bucket, si.parent AS shelf, sh.farm, si.variety, si.stem_length,
 				       si.stem_qty AS stems, si.date_added AS since
 				FROM `tabShelf Item` si LEFT JOIN `tabShelf` sh ON sh.name = si.parent
-				WHERE UPPER(si.bucket_id) IN %(ids)s"""
+				WHERE si.bucket_id IN %(ids)s"""
 				+ (" AND sh.farm IN %(farms)s" if farms is not None else "")
 				+ " ORDER BY si.date_added",
 				{"ids": tuple(on_shelf), **fp},
@@ -622,7 +622,7 @@ def get_buckets_in_use(region=None, farm=None, kind="all"):
 				+ """, '') AS farm
 				FROM `tabPick List Item` pli
 				WHERE pli.parenttype = 'Order Pick List' AND pli.in_transit = 1 AND IFNULL(pli.shelved, 0) = 0
-				  AND UPPER(pli.bucket) IN %(ids)s AND pli.modified >= %(since)s"""
+				  AND pli.bucket IN %(ids)s AND pli.modified >= %(since)s"""
 				+ (" AND " + ORIGIN + " IN %(farms)s" if farms is not None else "")
 				+ " ORDER BY pli.modified",
 				{

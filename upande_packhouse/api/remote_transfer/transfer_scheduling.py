@@ -1501,7 +1501,7 @@ def _end_trip_if_shelved(doc):
 		set(
 			frappe.db.sql_list(
 				"""SELECT UPPER(bucket_id) FROM `tabShelf Item`
-				WHERE farm IN %(hubs)s AND UPPER(bucket_id) IN %(buckets)s AND creation >= %(since)s""",
+				WHERE farm IN %(hubs)s AND bucket_id IN %(buckets)s AND creation >= %(since)s""",
 				{
 					"hubs": hubs,
 					"buckets": tuple({(r.bucket or "").upper() for r in rows}),
@@ -1642,7 +1642,7 @@ def auto_receive_trucks_for_bucket(bucket_id):
 			elsewhere = frappe.db.sql(
 				"""SELECT 1 FROM `tabBucket Request Trip Bucket` b
 				JOIN `tabBucket Request Trip` t ON t.name = b.parent
-				WHERE b.parenttype = 'Bucket Request Trip' AND UPPER(b.bucket) = %(b)s
+				WHERE b.parenttype = 'Bucket Request Trip' AND b.bucket = %(b)s
 				  AND t.name != %(trip)s AND t.trip_date >= %(since)s LIMIT 1""",
 				{
 					"b": bucket_id.upper(),
@@ -1696,7 +1696,7 @@ def record_planned_load_on_arrival(bucket_id, farm):
 		+ FARM_EXPR
 		+ """ AS farm FROM `tabPick List Item` pli
 		JOIN `tabOrder Pick List` opl ON opl.name = pli.parent AND opl.docstatus < 2
-		WHERE pli.parenttype = 'Order Pick List' AND UPPER(pli.bucket) = UPPER(%(b)s)
+		WHERE pli.parenttype = 'Order Pick List' AND pli.bucket = %(b)s
 		  AND IFNULL(pli.shelved, 0) = 0 AND IFNULL(pli.issued, 0) = 0 AND IFNULL(pli.not_found, 0) = 0
 		  AND (IFNULL(pli.in_transit, 0) = 0 OR IFNULL(pli.transit_truck, '') IN ('', '0'))""",
 		{"b": bucket_id},
@@ -1714,7 +1714,7 @@ def record_planned_load_on_arrival(bucket_id, farm):
 	if _bucket_trip_rows({bucket_id.upper()}) or frappe.db.sql(
 		"""SELECT 1 FROM `tabBucket Request Trip Bucket` b
 		JOIN `tabBucket Request Trip` t ON t.name = b.parent
-		WHERE b.parenttype = 'Bucket Request Trip' AND UPPER(b.bucket) = %(b)s
+		WHERE b.parenttype = 'Bucket Request Trip' AND b.bucket = %(b)s
 		  AND b.order_pick_list IN %(opls)s AND t.trip_date >= %(since)s
 		  AND (IFNULL(b.off_truck, 0) = 0 OR IFNULL(b.shelved, 0) = 1) LIMIT 1""",
 		{"b": bucket_id.upper(), "opls": tuple({r.opl for r in rows}), "since": since},
@@ -1773,7 +1773,7 @@ def _credit_arrival(trip, bucket_id, opl, farm, rows, groups):
 	frappe.db.sql(
 		"""UPDATE `tabPick List Item` SET loaded_in_trolley = 1, in_transit = 1, transit_truck = %(v)s,
 		  modified = %(now)s
-		WHERE parenttype = 'Order Pick List' AND parent IN %(opls)s AND UPPER(bucket) = %(b)s
+		WHERE parenttype = 'Order Pick List' AND parent IN %(opls)s AND bucket = %(b)s
 		  AND IFNULL(shelved, 0) = 0 AND IFNULL(issued, 0) = 0 AND IFNULL(not_found, 0) = 0""",
 		{"v": doc.vehicle, "opls": tuple(opls), "b": bucket_id.upper(), "now": frappe.utils.now()},
 	)
@@ -1829,7 +1829,7 @@ def _arrive_trips_carrying(bucket_id):
 	for name in frappe.db.sql_list(
 		"""SELECT DISTINCT t.name FROM `tabBucket Request Trip` t
 		JOIN `tabBucket Request Trip Bucket` b ON b.parent = t.name AND b.parenttype = 'Bucket Request Trip'
-		WHERE UPPER(b.bucket) = UPPER(%(bucket)s) AND IFNULL(b.shelved, 0) = 0
+		WHERE b.bucket = %(bucket)s AND IFNULL(b.shelved, 0) = 0
 		  AND IFNULL(b.off_truck, 0) = 0 AND t.trip_date >= %(since)s
 		  AND t.status IN ('Dispatched', 'Received')""",
 		{"bucket": bucket_id, "since": frappe.utils.add_days(frappe.utils.today(), -TRIP_LOOKBACK_DAYS)},
@@ -1860,7 +1860,7 @@ def _carried_rows(doc, rows):
 		"""SELECT b.order_pick_list, UPPER(b.bucket), b.loaded_at FROM `tabBucket Request Trip Bucket` b
 		JOIN `tabBucket Request Trip` t ON t.name = b.parent
 		WHERE b.parenttype = 'Bucket Request Trip' AND b.parent != %(trip)s AND t.vehicle = %(v)s
-		  AND IFNULL(b.off_truck, 0) = 1 AND UPPER(b.bucket) IN %(b)s AND b.order_pick_list IN %(opls)s""",
+		  AND IFNULL(b.off_truck, 0) = 1 AND b.bucket IN %(b)s AND b.order_pick_list IN %(opls)s""",
 		{
 			"trip": doc.name,
 			"v": doc.vehicle or "",
@@ -1890,7 +1890,7 @@ def _held_loads_at_hub(doc):
 		(r[0], r[1])
 		for r in frappe.db.sql(
 			"""SELECT DISTINCT parent, UPPER(bucket) FROM `tabPick List Item`
-			WHERE parenttype = 'Order Pick List' AND parent IN %(opls)s AND UPPER(bucket) IN %(b)s
+			WHERE parenttype = 'Order Pick List' AND parent IN %(opls)s AND bucket IN %(b)s
 			  AND (IFNULL(shelved, 0) = 1 OR IFNULL(issued, 0) = 1
 			       OR (IFNULL(custom_ready_for_packing, 0) = 1 AND IFNULL(awaiting_transfer, 0) = 0))""",
 			{
@@ -2056,7 +2056,7 @@ def _settle_held_trips(bucket_id):
 	for name in frappe.db.sql_list(
 		"""SELECT DISTINCT t.name FROM `tabBucket Request Trip` t
 		JOIN `tabBucket Request Trip Bucket` b ON b.parent = t.name AND b.parenttype = 'Bucket Request Trip'
-		WHERE UPPER(b.bucket) = UPPER(%(bucket)s) AND IFNULL(b.off_truck, 0) = 0
+		WHERE b.bucket = %(bucket)s AND IFNULL(b.off_truck, 0) = 0
 		  AND t.status IN %(active)s AND t.trip_date >= %(since)s""",
 		{
 			"bucket": bucket_id,
@@ -3448,7 +3448,7 @@ def record_truck_load(pli_names):
 		  AND NOT EXISTS (
 			SELECT 1 FROM `tabBucket Request Trip Bucket` tb
 			JOIN `tabBucket Request Trip` t ON t.name = tb.parent
-			WHERE tb.parenttype = 'Bucket Request Trip' AND UPPER(tb.bucket) = UPPER(pli.bucket)
+			WHERE tb.parenttype = 'Bucket Request Trip' AND tb.bucket = pli.bucket
 			  AND tb.order_pick_list = pli.parent AND t.trip_date < %(today)s
 			  AND IFNULL(tb.off_truck, 0) = 0 AND IFNULL(tb.shelved, 0) = 0
 		  )
@@ -3593,13 +3593,13 @@ def record_missed_loads():
 		  AND NOT EXISTS (
 			SELECT 1 FROM `tabBucket Request Trip Bucket` tb
 			JOIN `tabBucket Request Trip` t ON t.name = tb.parent
-			WHERE tb.parenttype = 'Bucket Request Trip' AND UPPER(tb.bucket) = UPPER(pli.bucket)
+			WHERE tb.parenttype = 'Bucket Request Trip' AND tb.bucket = pli.bucket
 			  AND t.status != 'Received' AND IFNULL(tb.off_truck, 0) = 0
 		  )
 		  AND NOT EXISTS (
 			SELECT 1 FROM `tabBucket Request Trip Bucket` tb
 			JOIN `tabBucket Request Trip` t ON t.name = tb.parent
-			WHERE tb.parenttype = 'Bucket Request Trip' AND UPPER(tb.bucket) = UPPER(pli.bucket)
+			WHERE tb.parenttype = 'Bucket Request Trip' AND tb.bucket = pli.bucket
 			  AND tb.order_pick_list = pli.parent AND t.trip_date < %(today)s
 			  AND IFNULL(tb.off_truck, 0) = 0 AND IFNULL(tb.shelved, 0) = 0
 		  )""",
@@ -6447,7 +6447,7 @@ def bucket_transfer_trace(bucket_id, limit=5, after_packhouse=False):
 			# Last shelf it sat on at the remote farm before the order took it.
 			remote_shelf = (
 				frappe.db.sql(
-					"""SELECT shelf FROM `tabShelving Log` WHERE UPPER(bucket_id) = UPPER(%(b)s)
+					"""SELECT shelf FROM `tabShelving Log` WHERE bucket_id = %(b)s
 					AND farm = %(farm)s AND COALESCE(shelved_on, creation) <= %(at)s
 					ORDER BY COALESCE(shelved_on, creation) DESC LIMIT 1""",
 					{"b": bucket_id, "farm": farm, "at": allocated[0] or r.requested_at},
@@ -6488,7 +6488,7 @@ def bucket_transfer_trace(bucket_id, limit=5, after_packhouse=False):
 		# Taken off the remote shelf onto the trolley: the Shelving Log row of that shelf.
 		left = frappe.db.sql(
 			"""SELECT removed_on, modified_by, shelf FROM `tabShelving Log`
-			WHERE UPPER(bucket_id) = UPPER(%(b)s) AND reason = 'Transferred (Trolley/Truck)'
+			WHERE bucket_id = %(b)s AND reason = 'Transferred (Trolley/Truck)'
 			  AND removed_on >= %(since)s AND (%(farm)s = '' OR farm = %(farm)s)
 			ORDER BY removed_on LIMIT 1""",
 			{"b": bucket_id, "since": allocated[0] or r.requested_at, "farm": farm},
@@ -6613,7 +6613,7 @@ def bucket_transfer_trace(bucket_id, limit=5, after_packhouse=False):
 				continue
 			log = frappe.db.sql(
 				"""SELECT COALESCE(shelved_on, creation) AS at, owner, shelf FROM `tabShelving Log`
-				WHERE UPPER(bucket_id) = UPPER(%(b)s) AND farm = %(hub)s
+				WHERE bucket_id = %(b)s AND farm = %(hub)s
 				  AND COALESCE(shelved_on, creation) >= %(since)s
 				ORDER BY COALESCE(shelved_on, creation) LIMIT 1""",
 				{"b": bucket_id, "hub": hub, "since": r.requested_at},
@@ -6662,7 +6662,7 @@ def bucket_transfer_trace(bucket_id, limit=5, after_packhouse=False):
 			# dates it (the issued flag itself isn't versioned).
 			log = frappe.db.sql(
 				"""SELECT removed_on, modified_by, shelf FROM `tabShelving Log`
-				WHERE UPPER(bucket_id) = UPPER(%(b)s) AND reason = 'Issued to Sales Order'
+				WHERE bucket_id = %(b)s AND reason = 'Issued to Sales Order'
 				  AND removed_on >= %(since)s ORDER BY removed_on LIMIT 1""",
 				{"b": bucket_id, "since": allocated[0] or r.requested_at},
 				as_dict=True,
@@ -7349,7 +7349,7 @@ def _put_loads_in_transit(doc):
 		opls = {b.order_pick_list} | set((g or {}).get("opls") or [])
 		frappe.db.sql(
 			"""UPDATE `tabPick List Item` SET in_transit = 1, transit_truck = %(v)s
-			WHERE parenttype = 'Order Pick List' AND parent IN %(opls)s AND UPPER(bucket) = %(b)s
+			WHERE parenttype = 'Order Pick List' AND parent IN %(opls)s AND bucket = %(b)s
 			  AND IFNULL(shelved, 0) = 0 AND IFNULL(issued, 0) = 0 AND IFNULL(not_found, 0) = 0""",
 			{"v": doc.vehicle, "opls": tuple(opls), "b": (b.bucket or "").upper()},
 		)
@@ -8315,7 +8315,7 @@ def clear_stale_shelf_items(dry_run=1, since="2026-09-20"):
 		FROM `tabShelf Item` si JOIN `tabShelf` s ON s.name = si.parent
 		WHERE COALESCE(si.stem_qty, 0) > 0
 		  AND EXISTS (SELECT 1 FROM `tabPick List Item` p WHERE p.parenttype = 'Order Pick List'
-		              AND UPPER(p.bucket) = UPPER(si.bucket_id) AND p.modified >= %(since)s)""",
+		              AND p.bucket = si.bucket_id AND p.modified >= %(since)s)""",
 		{"since": since},
 		as_dict=True,
 	)
@@ -8324,7 +8324,7 @@ def clear_stale_shelf_items(dry_run=1, since="2026-09-20"):
 		rows = frappe.db.sql(
 			"""SELECT p.item_code, p.farm, p.loaded_in_trolley, p.in_transit, p.shelved, p.issued, p.modified
 			FROM `tabPick List Item` p JOIN `tabOrder Pick List` o ON o.name = p.parent AND o.docstatus < 2
-			WHERE p.parenttype = 'Order Pick List' AND UPPER(p.bucket) = UPPER(%(b)s) AND p.modified >= %(since)s""",
+			WHERE p.parenttype = 'Order Pick List' AND p.bucket = %(b)s AND p.modified >= %(since)s""",
 			{"b": si.bucket_id, "since": since},
 			as_dict=True,
 		)

@@ -176,6 +176,22 @@ def _shelvings(a, farms):
 		},
 		as_dict=True,
 	)
+	# a bucket on a shelf now counts as shelved even when no Shelving Log row was written for it (a move that
+	# skipped the log): its Shelf Item row, at its shelf's farm, from when it was put there
+	logged = {(r.bucket_id.upper(), r.shelf) for r in rows if r.bucket_id and r.shelf}
+	for si in frappe.db.sql(
+		"""SELECT si.bucket_id, sh.farm, si.parent AS shelf, si.date_added AS shelved_on, si.owner AS shelved_by,
+			si.stem_qty, si.variety
+		FROM `tabShelf Item` si JOIN `tabShelf` sh ON sh.name = si.parent
+		WHERE si.parenttype = 'Shelf' AND IFNULL(si.bucket_id, '') != '' AND si.date_added BETWEEN %(f)s AND %(t)s""",
+		{
+			"f": get_datetime(a["from_date"]) - EARLY,
+			"t": get_datetime(a["to_date"]) + timedelta(days=1) + WINDOW,
+		},
+		as_dict=True,
+	):
+		if (si.bucket_id.upper(), si.shelf) not in logged:
+			rows.append(si)
 	rows = [r for r in rows if r.bucket_id and (farms is None or r.farm in farms)]
 	return _in_greenhouses(a, rows, "bucket_id", "shelved_on")
 
@@ -272,6 +288,43 @@ def _match(receipts, shelvings):
 		)
 
 
+OWN_LEGS = timedelta(minutes=2)
+
+
+def _still_waiting(rows):
+	"""The unshelved receipts whose bucket is on no shelf and had no stock entry since -- the receipt's own legs
+	(a Kapkolia arrival posts its sale leg seconds after) aside."""
+	if not rows:
+		return rows
+	ids = tuple({r["bucket"] for r in rows})
+	on_shelf = {
+		b.upper()
+		for (b,) in frappe.db.sql(
+			"SELECT DISTINCT bucket_id FROM `tabShelf Item` WHERE parenttype = 'Shelf' AND bucket_id IN %(b)s",
+			{"b": ids},
+		)
+	}
+	last_move = {}
+	for b, at in frappe.db.sql(
+		"""SELECT custom_bucket_id, MAX(TIMESTAMP(posting_date, posting_time)) FROM `tabStock Entry`
+		WHERE docstatus = 1 AND custom_bucket_id IN %(b)s
+		  AND stock_entry_type NOT IN ('Receiving', 'Late Receipt')
+		GROUP BY custom_bucket_id""",
+		{"b": ids},
+	):
+		last_move[b.upper()] = at
+	out = []
+	for r in rows:
+		k = r["bucket"].upper()
+		if k in on_shelf:
+			continue
+		moved = last_move.get(k)
+		if moved and moved > r["at"] + OWN_LEGS:
+			continue
+		out.append(r)
+	return out
+
+
 def _pct(n, d):
 	return round(100.0 * n / d, 1) if d else None
 
@@ -312,8 +365,10 @@ def get_shelving_performance(**kw):
 	called = _called(a, farms)
 	harvested, harvested_gh = _harvested(a, farms)
 
-	# every receipt of the dates picked with no shelving yet, however recent
-	waiting = [r for r in receipts if not r["shelving"]]
+	# every receipt of the dates picked with no shelving yet, however recent -- and still waiting: a bucket on a
+	# shelf now (anywhere), or moved on since (trucked, quarantined, issued, graded, discarded, harvested again), is
+	# not waiting for a shelf here (the Quality app's Received Not Shelved, same rule). Shelved % still counts them.
+	waiting = _still_waiting([r for r in receipts if not r["shelving"]])
 
 	by_room = defaultdict(list)
 	for r in receipts:

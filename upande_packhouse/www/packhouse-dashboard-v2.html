@@ -4,6 +4,9 @@
 {% include "upande_packhouse/templates/includes/packhouse_v2/shell_start.html" %}
 
 <style>
+  /* the six tiles on one row (they mirror the Analysis stages) */
+  @media (min-width: 900px) { #kpis.ph-kpis { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 14px; } }
+
 .ow-an{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
 .ow-an-card{display:flex;flex-direction:column;min-height:168px;padding:18px 20px;background:#fff;border:1.5px solid var(--ink,#111);box-shadow:none;transition:background-color .18s ease}
 .ow-an-card:hover{background:#fbf7ee}
@@ -240,7 +243,7 @@
   let autoOpen = true;
   const masters = { teams: [], team_farm: {}, farms: [], groups: [] };
 
-  const KPI_LABELS = ["Orders", "Issued of picked", "Boxes packed", "Dispatched", "Analysis"];
+  const KPI_LABELS = ["Orders", "Planned", "Issued of picked", "Boxes packed", "Dispatched", "Analysis"];
   const FILTER_KEYS = ["region", "team", "group"];
 
   /* ── Filters ── */
@@ -327,41 +330,27 @@
   }
 
   function renderKpis(k) {
-    const funnel = funnelOf(allRows());
-    // orders per delivery date in the range shown
-    const perDay = {};
-    allRows().forEach((r) => { if (r.sales_order && r.delivery_date) (perDay[r.delivery_date] = perDay[r.delivery_date] || new Set()).add(r.sales_order); });
-    const days = Object.keys(perDay).sort();
-    const dayUnit = days.length > 1
-      ? days.map((d) => PH.fmt.date(d, true) + " " + perDay[d].size).join(" · ")
-      : (days.length ? "delivery " + PH.fmt.date(days[0], true) : "no orders");
+    // the tiles read the Analysis' own figures (stageFigures), so the two never disagree: boxes as the Analysis counts
+    // them (a shared mixed box once, as many as its scarcest variety fills), planned as Allocation Planning set it
+    const f = stageFigures(allRows());
+    const share = (a, b) => (b ? (a >= b ? Math.round((100 * a) / b) : Math.min(99, Math.floor((100 * a) / b))) : null);
+    // each share as the Analysis gives it: by boxes, by stems while the stage before has no whole box
+    const of = (a, b) => (f[b].boxes ? share(f[a].boxes, f[b].boxes) : share(f[a].stems, f[b].stems));
+    const issued = of("issued", "allocated");
+    const staged = of("staged", "demand");
     PH.kpis("#kpis", [
-      { label: "Orders", value: k.orders, unit: n(k.boxes) + " boxes (" + n(k.ordered_stems) + " stems)", title: "Orders delivering in these dates.", onClick: () => showOrders("orders") },
-      { label: "Issued of picked", value: k.issuing_pct == null ? "—" : Math.round(k.issuing_pct), suffix: k.issuing_pct == null ? "" : "%", unit: "", title: "Stems issued of those picked.", bar: k.issuing_pct || 0, barClass: k.issuing_pct >= 100 ? "good" : "", onClick: () => drill("issuing") },
-      { label: "Boxes packed", value: n(k.complete_boxes) + " / " + n(k.planned_boxes), unit: "", title: "Boxes packed to 100% of those planned.", onClick: () => drill("boxes") },
+      { label: "Orders", value: f.total.orders, unit: n(f.demand.boxes) + " boxes (" + n(f.demand.stems) + " stems)", title: "Orders delivering in these dates.", onClick: () => showOrders("orders") },
+      { label: "Planned", value: n(f.planned.boxes) + " / " + n(f.demand.boxes), unit: "boxes", title: "Boxes set by allocation planning, of those ordered (as in the Analysis).", onClick: showAnalysis },
+      { label: "Issued of picked", value: issued == null ? "—" : issued, suffix: issued == null ? "" : "%", unit: n(f.issued.boxes) + " / " + n(f.allocated.boxes) + " boxes", title: "Issued of those on pick lists (as in the Analysis).", bar: issued || 0, barClass: issued >= 100 ? "good" : "", onClick: () => drill("issuing") },
+      { label: "Boxes packed", value: n(f.packed.boxes) + " / " + n(f.planned.boxes), unit: "", title: "Boxes packed of those planned (as in the Analysis).", onClick: () => drill("boxes") },
       { label: "Dispatched", value: k.dispatched_pct == null ? "—" : PH.fmt.pct(k.dispatched_pct, 1), unit: "", title: "Stems dispatched of those ordered.", bar: k.dispatched_pct || 0, barClass: k.dispatched_pct >= 100 ? "good" : "", onClick: () => drill("dispatched") },
-      { label: "Analysis", value: funnel.demand ? Math.round((100 * funnel.staged) / funnel.demand) : "—", suffix: funnel.demand ? "%" : "", unit: "", title: "Demand to staged, stage by stage.", bar: funnel.demand ? (100 * funnel.staged) / funnel.demand : 0, onClick: showAnalysis },
+      { label: "Analysis", value: staged == null ? "—" : staged, suffix: staged == null ? "" : "%", unit: "", title: "Boxes staged of those ordered, stage by stage.", bar: staged || 0, onClick: showAnalysis },
     ]);
   }
 
   /* ── Orders: every order in view, in a drawer from the right ── */
   /* ── Analysis: demand → planned → allocated → issued → packed → staged → precooled, each step against the one before ── */
   const STEPS = [["demand", "Demand", "ordered stems"], ["planned", "Planned", "set by allocation planning"], ["allocated", "Allocated", "on pick lists"], ["issued", "Issued", "scanned out to packing"], ["packed", "Packed", "in boxes"], ["staged", "Staged", "boxes staged for dispatch"], ["precooled", "Precooled", "boxes through precooling"], ["loaded", "Loaded", "boxes on the truck"], ["dispatched", "Dispatched", "sent to the customer"]];
-  function funnelOf(rows) {
-    const f = { demand: 0, planned: 0, allocated: 0, issued: 0, packed: 0, precooled: 0, staged: 0, loaded: 0, dispatched: 0 };
-    (rows || []).forEach((r) => {
-      if (r.primary !== false) f.demand += r.ordered_stems || 0;
-      f.planned += r.plan_stems || 0;
-      f.allocated += r.picked_stems || 0;
-      f.issued += r.issued_stems || 0;
-      f.packed += r.packed_stems || 0;
-      f.precooled += r.precooled_stems || 0;
-      f.staged += r.staged_stems || 0;
-      f.loaded += r.loaded_stems || 0;
-      f.dispatched += r.dispatched_stems || 0;
-    });
-    return f;
-  }
   // Per stage: stems, boxes, and the orders and order lines that reached it. A line's figures add up over its
   // pick lists; a mixed box or bunch counts its boxes once, as many as its scarcest variety fills.
   function stageFigures(rows) {

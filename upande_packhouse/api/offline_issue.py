@@ -778,6 +778,8 @@ def replace_for_issuing(
 			)
 		)
 	frappe.flags.not_found_evidence = report
+	# missed here, at the station, whichever farm the replacement comes from
+	frappe.flags.replacement_missed_at = station or farm
 	try:
 		res = _swap(
 			pli,
@@ -790,6 +792,7 @@ def replace_for_issuing(
 		)
 	finally:
 		frappe.flags.not_found_evidence = None
+		frappe.flags.replacement_missed_at = None
 	if to_remote and res.get("success"):
 		from upande_packhouse.api.packing_quality import ASAP
 
