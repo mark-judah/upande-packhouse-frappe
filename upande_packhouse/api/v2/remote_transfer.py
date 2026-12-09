@@ -585,7 +585,7 @@ def get_opl_stems(opls=None):
 
 
 @frappe.whitelist()
-def get_buckets_in_use(region=None, farm=None, kind="all"):
+def get_buckets_in_use(region: str | None = None, farm: str | None = None, kind: str = "all"):
 	"""Buckets in use and where they are (the Bucket Journey drawer), scoped to a region /
 	farm, one row per bucket and place, NOT capped (v1 cut the list at 1,000 so it
 	disagreed with the KPI). The count equals get_bucket_overview's in_use."""
