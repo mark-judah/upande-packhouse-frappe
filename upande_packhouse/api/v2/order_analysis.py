@@ -54,6 +54,7 @@ def get_order_analysis(
 				"variety": key[0],
 				"length": key[1],
 				"demand": 0.0,
+				"confirmed": 0.0,
 				"planned": 0.0,
 				"allocated": 0.0,
 				"on_shelf": 0.0,
@@ -68,6 +69,7 @@ def get_order_analysis(
 		return cells[key]
 
 	order_lines = []
+	opls = {}  # pick list -> its figures (the By OPL view); "" = order lines on no pick list yet
 	ow = orders_workflow.get_orders_workflow(from_date=from_date, to_date=to_date, region=region, farm=farm)
 	for section in ow.get("sections") or []:
 		for r in section.get("rows") or []:
@@ -77,6 +79,8 @@ def get_order_analysis(
 			# an order line split over several pick lists repeats its ordered stems: counted on its primary row
 			if r.get("primary") is not False:
 				c["demand"] += frappe.utils.flt(r.get("ordered_stems"))
+				# confirmed in Allocation Planning: a line's own figure, counted once like its demand
+				c["confirmed"] += frappe.utils.flt(r.get("confirmed_stems"))
 				c["lines"] += 1
 				if r.get("sales_order"):
 					c["orders"].add(r["sales_order"])
@@ -89,11 +93,40 @@ def get_order_analysis(
 						"customer": r.get("customer_name") or r.get("customer"),
 						"delivery_date": str(r.get("delivery_date") or ""),
 						"stems": frappe.utils.flt(r.get("ordered_stems")),
+						"confirmed": frappe.utils.flt(r.get("confirmed_stems")),
 						"team": r.get("team") or "",
 					}
 				)
 			c["planned"] += frappe.utils.flt(r.get("plan_stems"))
 			c["allocated"] += frappe.utils.flt(r.get("picked_stems"))
+			o = opls.setdefault(
+				r.get("opl") or "",
+				{
+					"opl": r.get("opl") or "",
+					"team": r.get("team") or "",
+					"order": r.get("order_name") or r.get("sales_order") or "",
+					"customer": r.get("customer_name") or r.get("customer") or "",
+					"delivery_date": str(r.get("delivery_date") or ""),
+					"stage": r.get("stage_label") or "",
+					"varieties": set(),
+					"orders": set(),
+					"demand": 0.0,
+					"planned": 0.0,
+					"allocated": 0.0,
+					"issued": 0.0,
+					"packed": 0.0,
+				},
+			)
+			o["varieties"].add(r.get("variety") or "")
+			if r.get("sales_order"):
+				o["orders"].add(r["sales_order"])
+			# ordered stems once per order line, on its primary row, as the demand above
+			if r.get("primary") is not False:
+				o["demand"] += frappe.utils.flt(r.get("ordered_stems"))
+			o["planned"] += frappe.utils.flt(r.get("plan_stems"))
+			o["allocated"] += frappe.utils.flt(r.get("picked_stems"))
+			o["issued"] += frappe.utils.flt(r.get("issued_stems"))
+			o["packed"] += frappe.utils.flt(r.get("packed_stems"))
 
 	# on the shelves now, usable: not past its discard age (the variety's, its item group's or Production Settings'),
 	# nor the farm's max allocation age, nor held on a discard request -- the stock rows' own rule (core/stock.py)
@@ -125,6 +158,7 @@ def get_order_analysis(
 		k: sum(c[k] for c in rows)
 		for k in (
 			"demand",
+			"confirmed",
 			"planned",
 			"allocated",
 			"on_shelf",
@@ -145,6 +179,12 @@ def get_order_analysis(
 		"rows": rows,
 		"totals": totals,
 		"order_lines": order_lines,
+		"opls": [
+			{**o, "varieties": len(o["varieties"]), "orders": len(o["orders"])}
+			for o in sorted(
+				opls.values(), key=lambda o: (not o["opl"], o["delivery_date"], o["team"], o["opl"])
+			)
+		],
 		"harvest_days": _harvest_days(from_date, to_date),
 		"farms": sorted({f for fs in region_core.sites().values() for f in fs}),
 		"colours": avails_mod._colours(ordered) if ordered else {},
@@ -190,7 +230,11 @@ def _supply(cell, cells, from_date, to_date, region, farm):
 	# days and split by each length's share of the variety's lengths (allocation_playground.expected_detail's rule)
 	from collections import defaultdict
 
-	from upande_packhouse.api.v2.allocation_playground import _forecast_rows_for, _split_forecast
+	from upande_packhouse.api.v2.allocation_playground import (
+		_forecast_rows_for,
+		_split_forecast,
+		day_forecast_by_farm,
+	)
 
 	for day in days:
 		year, week, _wd = frappe.utils.getdate(day["today"]).isocalendar()
@@ -202,8 +246,9 @@ def _supply(cell, cells, from_date, to_date, region, farm):
 			total_by_farm = defaultdict(float)
 			share_by_farm = defaultdict(lambda: [0.0, 0.0])
 			_split_forecast(rows, length, total_by_farm, share_by_farm)
+			day_fc = day_forecast_by_farm(varieties, day["today"], tuple(farms)).get(variety, {})
 			cell(variety, length)["forecast"] += sum(
-				total / 7.0 * share_by_farm[f][0] / share_by_farm[f][1]
+				day_fc.get(f, total / 7.0) * share_by_farm[f][0] / share_by_farm[f][1]
 				for f, total in total_by_farm.items()
 				if total > 0 and share_by_farm[f][1] > 0 and share_by_farm[f][0] > 0
 			)

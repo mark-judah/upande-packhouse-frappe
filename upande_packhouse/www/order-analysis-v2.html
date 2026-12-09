@@ -7,7 +7,7 @@
   <div>
     <div class="ph-head__eyebrow">Packhouse · Stock &amp; Orders</div>
     <h1 class="ph-head__title">Order Analysis</h1>
-    <p class="ph-head__sub" id="sub">Demand per variety and stem length against the shelves, the plan and the pick lists</p>
+    <p class="ph-head__sub" id="sub">Demand per variety and stem length</p>
   </div>
   <div class="ph-head__tools">
     <button class="ph-btn" id="export" type="button" disabled>Export CSV</button>
@@ -22,10 +22,6 @@
   </div>
   <select class="ph-select" id="f-farm" aria-label="Farm"><option value="">All farms</option></select>
   <label class="ph-search" for="f-q"><input id="f-q" type="search" placeholder="Variety" autocomplete="off" aria-label="Variety"></label>
-  <div class="ph-pills" id="f-by" aria-label="Rows">
-    <button data-value="length">Variety &amp; length</button>
-    <button data-value="variety">Variety</button>
-  </div>
   <div class="ph-filters__spacer"></div>
   <div class="ph-pills" id="f-preset">
     <button data-value="today">Today</button>
@@ -33,6 +29,7 @@
     <button data-value="next7">Next 7 days</button>
   </div>
   <label class="ph-daterange" title="Sales Order delivery date">
+    <span class="ph-card__meta" style="margin-right:6px">Delivery date</span>
     <input type="date" id="f-from" aria-label="Delivery from"><span class="ph-daterange__sep">→</span><input type="date" id="f-to" aria-label="Delivery to">
   </label>
 </div>
@@ -41,38 +38,38 @@
 
 <section class="ph-card ph-card--flush">
   <div class="ph-card__head">
-    <h2 class="ph-card__title">Demand per variety</h2>
-    <span class="ph-card__meta" id="pivot-meta">against production, stock and forecast · select a variety for its lengths and orders</span>
-  </div>
-  <div id="t-pivot"></div>
-</section>
-
-<section class="ph-card ph-card--flush">
-  <div class="ph-card__head">
-    <h2 class="ph-card__title">Demand against stock, plan and pick lists</h2>
+    <div class="ph-pills" id="f-view" aria-label="View">
+      <button data-value="variety">By variety</button>
+      <button data-value="length">By stem length</button>
+      <button data-value="opl">By OPL</button>
+    </div>
     <span class="ph-card__meta" id="meta"></span>
   </div>
-  <div id="t-rows"></div>
+  <div id="t-view"></div>
 </section>
 
 <style>
   /* Order Analysis only. Tokens only. */
   .oa-v{display:inline-flex;align-items:center;gap:var(--sp-2)}
   .oa-dot{width:10px;height:10px;border-radius:50%;border:1px solid var(--hairline-2);flex:none}
-  .oa-pct{color:var(--ink-3);font-size:.85em;margin-left:4px}
   .oa-short{color:var(--bad);font-weight:600}
+  .oa-pivot .oa-g{border-left:1px solid var(--hairline-2)}
+  .oa-pivot .oa-lh{text-align:center}
+  .oa-pivot .oa-none{color:var(--ink-3)}
   .oa-pivot td,.oa-pivot th{text-align:right;white-space:nowrap}
   .oa-pivot td:first-child,.oa-pivot th:first-child{text-align:left;position:sticky;left:0;background:var(--surface)}
   .oa-cell b{display:block;font-weight:600}
   .oa-cell small{display:block;color:var(--ink-3);font-size:.8em}
-  .oa-cell.is-short small{color:var(--bad);font-weight:600}
+  .oa-cell.is-short b{color:var(--bad)}
   .oa-pivot tfoot td{font-weight:700;border-top:1px solid var(--hairline-2)}
   .oa-pivot tbody tr[data-v]{cursor:pointer}
   .oa-pivot tbody tr[data-v]:hover td{background:var(--surface-2)}
   .oa-pivot th small{display:block;font-weight:400;text-transform:none;letter-spacing:0;color:var(--ink-3)}
-  .oa-cell.is-cover small{color:var(--good, inherit)}
+  .oa-mfilters{margin-bottom:var(--sp-3)}
   .oa-sec{margin:var(--sp-5) 0 var(--sp-2);font-weight:600}
   .oa-len{color:var(--ink-3);font-weight:500;margin-left:2px}
+  .oa-sub{display:inline-block;padding-left:22px}
+  .oa-pivot tr.oa-var td{font-weight:700;background:var(--surface-2)}
   .ph-kpi__unit{white-space:normal;overflow:visible;text-overflow:clip}
   @media (min-width: 900px) { #kpis.ph-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 </style>
@@ -85,11 +82,10 @@
   const API = "upande_packhouse.api.v2.order_analysis.get_order_analysis";
   const SUPPLY_API = "upande_packhouse.api.v2.order_analysis.get_order_supply";
   const tomorrow = PH.date.preset("tomorrow");
-  const st = PH.state({ from: tomorrow[0], to: tomorrow[1], region: "", farm: "", q: "", by: "length" });
-  const KPI = ["Demand", "Planned", "Allocated", "On shelf", "Still to allocate", "Short of the shelves"];
+  const st = PH.state({ from: tomorrow[0], to: tomorrow[1], region: "", farm: "", q: "", view: "variety" });
+  const KPI = ["Demand", "Planned", "Allocated", "On shelf", "To allocate", "Short"];
   let data = null, supply = null, seq = 0, allFarms = [].concat(...Object.values(PH.REGIONS)).sort();
   const n = (v) => PH.fmt.num(Math.round(v || 0));
-  const pctOf = (a, b) => (b ? Math.round((100 * (a || 0)) / b) : null);
 
   // Ravine (every site but Karen) and Karen: the server reads "Ravine" the same way (core/region.py)
   PH.pills("#f-region", st, "region");
@@ -102,30 +98,11 @@
   const qEl = PH.$("#f-q");
   qEl.value = st.get("q") || "";
   qEl.addEventListener("input", () => st.set({ q: qEl.value.trim() }));
-  PH.$("#f-by").addEventListener("click", (e) => {
+  PH.$("#f-view").addEventListener("click", (e) => {
     const b = e.target.closest("[data-value]");
-    if (b) st.set({ by: b.dataset.value });
+    if (b) st.set({ view: b.dataset.value });
   });
 
-  // a stage's stems with its share of the demand under it
-  const withPct = (key) => (v, r) => ({ __raw: `${n(v)}${r.demand ? `<span class="oa-pct">${pctOf(v, r.demand)}%</span>` : ""}` });
-  const table = PH.table("#t-rows", {
-    pageSize: 100,
-    empty: "No orders delivering in this range",
-    rows: [],
-    sort: { key: "demand", dir: "desc" },
-    columns: [
-      { key: "variety", label: "Variety", html: (v) => ({ __raw: `<span class="oa-v">${dot(v)}${PH.esc(v || "—")}</span>` }) },
-      { key: "length", label: "Length" },
-      { key: "orders", label: "Orders", num: true },
-      { key: "demand", label: "Demand", num: true, total: true },
-      { key: "planned", label: "Planned", num: true, total: true, html: withPct("planned") },
-      { key: "allocated", label: "Allocated", num: true, total: true, html: withPct("allocated") },
-      { key: "on_shelf", label: "On shelf", num: true, total: true },
-      { key: "short", label: "Still to allocate", num: true, total: true },
-      { key: "shelf_short", label: "Short of the shelves", num: true, total: true, html: (v) => ({ __raw: v > 0 ? `<span class="oa-short">${n(v)}</span>` : "0" }) },
-    ],
-  });
   function dot(variety) {
     const c = data && data.colours && data.colours[variety];
     return c && c.hex ? `<span class="oa-dot" style="background:${PH.esc(c.hex)}" title="${PH.esc(c.name || "")}"></span>` : "";
@@ -137,27 +114,15 @@
     const cur = st.get("farm");
     PH.options("#f-farm", cur && !list.includes(cur) ? list.concat([cur]) : list, cur);
   }
-  function paintBy() {
-    PH.$$("#f-by [data-value]").forEach((b) => b.classList.toggle("is-on", b.dataset.value === st.get("by")));
+  function paintView() {
+    PH.$$("#f-view [data-value]").forEach((b) => b.classList.toggle("is-on", b.dataset.value === st.get("view")));
   }
 
-  // rows for the table: per variety and length, or summed per variety; the variety search applies to both
+  // the order rows (variety and length) the variety search leaves
   function rows() {
     if (!data) return [];
     const q = (st.get("q") || "").toLowerCase();
-    let rs = data.rows.filter((r) => !q || (r.variety || "").toLowerCase().includes(q));
-    if (st.get("by") === "variety") {
-      const m = new Map();
-      rs.forEach((r) => {
-        const v = m.get(r.variety) || { variety: r.variety, length: "", ids: new Set(), demand: 0, planned: 0, allocated: 0, on_shelf: 0, short: 0, shelf_short: 0, lengths: 0 };
-        ["demand", "planned", "allocated", "on_shelf", "short", "shelf_short"].forEach((k) => (v[k] += r[k] || 0));
-        (r.order_ids || []).forEach((o) => v.ids.add(o));
-        v.lengths += 1;
-        m.set(r.variety, v);
-      });
-      rs = [...m.values()].map(({ ids, ...v }) => ({ ...v, orders: ids.size, length: PH.fmt.plural(v.lengths, "length") }));
-    }
-    return rs;
+    return data.rows.filter((r) => !q || (r.variety || "").toLowerCase().includes(q));
   }
 
   // Demand against what it is sold from: what is harvested the day before delivery is sold on the delivery day.
@@ -166,17 +131,17 @@
   // discard age (Production Settings) is left out of opening and closing (shown on hover as aged).
   const isToday = (d) => d.today === PH.date.today();
   const SUPPLY = [
-    ["prod_yesterday", "Yesterday's production", (d) => PH.fmt.date(d.yesterday, true)],
-    ["prod_today", "Today's production", (d) => PH.fmt.date(d.today, true)],
-    ["opening", "Opening stock", (d) => "00:00 " + PH.fmt.date(d.today, true), "opening_aged"],
-    ["day_in", "In", () => "shelved", null, "flow"],
-    ["day_out", "Out", () => "issued, discarded, moved", null, "flow"],
-    ["aged_adj", "Aged ±", () => "past the discard age", null, "flow"],
-    ["closing", "Closing stock", (d) => (isToday(d) ? "now" : "end of " + PH.fmt.date(d.today, true)), "closing_aged"],
-    ["forecast", "Forecast", (d) => "for " + PH.fmt.date(d.today, true)],
+    // an order is processed 2 days before its delivery, at the latest 1 day before
+    ["prod_yesterday", "Production", (d) => PH.fmt.date(d.yesterday, true)],
+    ["prod_today", "Production", (d) => PH.fmt.date(d.today, true)],
+    ["opening", "Opening", (d) => PH.fmt.date(d.today, true), "opening_aged"],
+    ["day_in", "In", () => "", null, "flow"],
+    ["day_out", "Out", () => "", null, "flow"],
+    ["closing", "Closing", (d) => (isToday(d) ? "now" : PH.fmt.date(d.today, true)), "closing_aged"],
+    ["forecast", "Forecast", (d) => PH.fmt.date(d.today, true)],
   ];
   const supplyOf = (r) => (supply && supply.map.get(r.variety + "|" + r.length)) || {};
-  const SUM = ["demand", "planned", "allocated", "on_shelf", "short", "prod_yesterday", "prod_today", "opening", "opening_aged", "day_in", "day_out", "closing", "closing_aged", "forecast"];
+  const SUM = ["demand", "confirmed", "planned", "allocated", "on_shelf", "short", "prod_yesterday", "prod_today", "opening", "opening_aged", "day_in", "day_out", "closing", "closing_aged", "forecast"];
   function addUp(list) {
     const t = Object.fromEntries(SUM.map((k) => [k, 0]));
     list.forEach((r) => { const sp = supplyOf(r); SUM.forEach((k) => (t[k] += (k in sp ? sp[k] : r[k]) || 0)); });
@@ -192,25 +157,23 @@
       const sign = key === "day_out" ? "−" : key === "aged_adj" ? (v < 0 ? "−" : "+") : "+";
       return `<td class="oa-cell"><b>${sign}${n(Math.abs(v))}</b></td>`;
     }
-    const p = pctOf(v, demand);
     const short = demand && v < demand;
     const tip = agedKey && r[agedKey] ? ` title="${PH.esc(n(r[agedKey]) + " more stems past the discard age, not counted")}"` : "";
-    return `<td class="oa-cell${short ? " is-short" : " is-cover"}"${tip}><b>${n(v)}</b><small>${p == null ? "" : p + "%"}</small></td>`;
+    return `<td class="oa-cell${short ? " is-short" : ""}"${tip}><b>${n(v)}</b></td>`;
   }
   function supplyHead(first) {
     const d = (supply && supply.days && supply.days[0]) || (data && data.harvest_days && data.harvest_days[0]) || {};
-    return `<th>${first}</th><th>Demand</th>${SUPPLY.map(([, label, when]) => `<th>${label}${d.today ? `<small>${PH.esc(when(d))}</small>` : ""}</th>`).join("")}`;
+    return `<th>${first}</th><th>Demand</th><th>Confirmed</th>${SUPPLY.map(([, label, when]) => `<th>${label}${d.today && when(d) ? `<small>${PH.esc(when(d))}</small>` : ""}</th>`).join("")}`;
   }
   function supplyRow(name, r, attrs) {
-    return `<tr${attrs || ""}><td>${name}</td><td><b>${n(r.demand)}</b></td>${SUPPLY.map((spec) => supplyCell(spec, r)).join("")}</tr>`;
+    return `<tr${attrs || ""}><td>${name}</td><td><b>${n(r.demand)}</b></td><td>${n(r.confirmed)}</td>${SUPPLY.map((spec) => supplyCell(spec, r)).join("")}</tr>`;
   }
-  function renderPivot() {
+  function renderVariety() {
     const q = (st.get("q") || "").toLowerCase();
     const src = (data ? data.rows : []).filter((r) => !q || (r.variety || "").toLowerCase().includes(q));
-    const el = PH.$("#t-pivot");
+    const el = PH.$("#t-view");
     if (!src.length) return PH.empty(el, "No orders", "Nothing ordered for these dates.");
-    // one row per variety and length (Variety & length), or per variety (Variety)
-    const byLength = st.get("by") !== "variety";
+    const byLength = true;
     const lenKey = (l) => parseInt(String(l || "").replace(/\D/g, ""), 10) || 0;
     const groups = new Map();
     src.forEach((r) => { const k = byLength ? r.variety + "|" + r.length : r.variety; groups.set(k, (groups.get(k) || []).concat([r])); });
@@ -219,60 +182,165 @@
     vars.forEach((v) => (varDemand[v.variety] = (varDemand[v.variety] || 0) + v.demand));
     vars.sort((a, b) => varDemand[b.variety] - varDemand[a.variety] || a.variety.localeCompare(b.variety) || lenKey(a.length) - lenKey(b.length));
     const total = addUp(src);
-    const label = (v) => `<span class="oa-v">${dot(v.variety)}${PH.esc(v.variety || "—")}${byLength ? ` <span class="oa-len">${PH.esc(v.length || "—")}</span>` : ""}</span>`;
+    const label = (v) => `<span class="oa-v">${dot(v.variety)}${PH.esc(v.variety || "—")}</span>`;
+    // by length: each variety's total in bold, its lengths under it
+    let body;
+    if (byLength) {
+      const order = [...new Set(vars.map((v) => v.variety))];
+      body = order.map((variety) => {
+        const lens = vars.filter((v) => v.variety === variety);
+        const head = supplyRow(label({ variety }), { variety, ...addUp(src.filter((r) => r.variety === variety)) }, ` data-v="${PH.esc(variety)}" class="oa-var"`);
+        return head + lens.map((v) => supplyRow(`<span class="oa-len oa-sub">${PH.esc(v.length || "—")}</span>`, v, ` data-v="${PH.esc(variety)}"`)).join("");
+      }).join("");
+    } else {
+      body = vars.map((v) => supplyRow(label(v), v, ` data-v="${PH.esc(v.variety)}"`)).join("");
+    }
     PH.set(el, `<div class="ph-table-wrap"><table class="ph-table ph-table--compact oa-pivot">
-      <thead><tr>${supplyHead(byLength ? "Variety · length" : "Variety")}</tr></thead>
-      <tbody>${vars.map((v) => supplyRow(label(v), v, ` data-v="${PH.esc(v.variety)}"`)).join("")}</tbody>
+      <thead><tr>${supplyHead("Variety")}</tr></thead>
+      <tbody>${body}</tbody>
       <tfoot>${supplyRow("Total", total)}</tfoot>
     </table></div>`);
     el.querySelectorAll("tr[data-v]").forEach((tr) => tr.addEventListener("click", () => openVariety(tr.dataset.v)));
   }
 
-  // a variety: its lengths against the same supply, then the orders that add up to its demand
+  // an order is processed at the latest the day before its delivery
+  function processing(delivery) {
+    return delivery ? PH.fmt.date(PH.date.add(delivery, -1), true) : "—";
+  }
+
+  // a variety: its lengths against the same supply, then the orders that add up to its demand. Its own delivery
+  // date filter, within the page's range, narrows the orders and the demand made of them.
   function openVariety(variety) {
     const lenKey = (l) => parseInt(String(l || "").replace(/\D/g, ""), 10) || 0;
-    const lens = data.rows.filter((r) => r.variety === variety).sort((a, b) => lenKey(a.length) - lenKey(b.length))
-      .map((r) => ({ length: r.length, ...addUp([r]) }));
-    const lines = (data.order_lines || []).filter((l) => l.variety === variety).sort((a, b) => b.stems - a.stems);
+    const pageFrom = st.get("from"), pageTo = st.get("to");
+    // in memory: PH.state would write these dates over the page's own in the URL
+    const dst = (() => {
+      let v = { from: pageFrom, to: pageTo };
+      const subs = [];
+      return {
+        get: () => ({ ...v }),
+        set: (x) => { const changed = Object.keys(x).filter((k) => x[k] !== v[k]); if (!changed.length) return; v = { ...v, ...x }; subs.forEach((f) => f(v, changed)); },
+        on: (f) => subs.push(f),
+      };
+    })();
     const body = document.createElement("div");
-    PH.set(body, `<div class="ph-table-wrap"><table class="ph-table ph-table--compact oa-pivot">
-        <thead><tr>${supplyHead("Length")}</tr></thead>
-        <tbody>${lens.map((r) => supplyRow(PH.esc(r.length || "—"), r)).join("")}</tbody>
-        <tfoot>${supplyRow("Total", addUp(data.rows.filter((r) => r.variety === variety)))}</tfoot>
-      </table></div>
-      <div class="oa-sec">Orders making up the demand · ${PH.fmt.plural(lines.length, "line")}</div>
-      <div class="ph-table-wrap"><table class="ph-table ph-table--compact">
-        <thead><tr><th>Order</th><th>Customer</th><th>Length</th><th>Delivery</th><th>Team</th><th style="text-align:right">Stems</th></tr></thead>
-        <tbody>${lines.map((l) => `<tr><td>${PH.esc(l.order || "")}</td><td>${PH.esc(l.customer || "")}</td><td>${PH.esc(l.length || "")}</td><td>${PH.esc(PH.fmt.date(l.delivery_date, true))}</td><td>${PH.esc(l.team || "")}</td><td style="text-align:right">${n(l.stems)}</td></tr>`).join("")}</tbody>
-        <tfoot><tr><td colspan="5"><b>Total</b></td><td style="text-align:right"><b>${n(lines.reduce((t, l) => t + l.stems, 0))}</b></td></tr></tfoot>
-      </table></div>`);
-    PH.modal({ title: variety, sub: PH.date.label(st.get("from"), st.get("to")), size: "xl", drawer: true, body });
+    PH.set(body, `<div class="ph-filters oa-mfilters">
+        <label class="ph-daterange" title="Sales Order delivery date">
+          <span class="ph-card__meta" style="margin-right:6px">Delivery date</span>
+          <input type="date" id="m-from" aria-label="Delivery from"><span class="ph-daterange__sep">→</span><input type="date" id="m-to" aria-label="Delivery to">
+        </label>
+      </div>
+      <div id="m-body"></div>`);
+    const paint = () => {
+      const { from, to } = dst.get();
+      const lines = (data.order_lines || []).filter((l) => l.variety === variety && l.delivery_date >= from && l.delivery_date <= to)
+        .sort((a, b) => a.delivery_date.localeCompare(b.delivery_date) || b.stems - a.stems);
+      // demand and confirmed from these lines; production, stock and forecast as on the page
+      const lens = data.rows.filter((r) => r.variety === variety).sort((a, b) => lenKey(a.length) - lenKey(b.length))
+        .map((r) => {
+          const mine = lines.filter((l) => l.length === r.length);
+          return { length: r.length, ...addUp([r]), demand: mine.reduce((t, l) => t + l.stems, 0), confirmed: mine.reduce((t, l) => t + (l.confirmed || 0), 0) };
+        });
+      const total = { ...addUp(data.rows.filter((r) => r.variety === variety)), demand: lines.reduce((t, l) => t + l.stems, 0), confirmed: lines.reduce((t, l) => t + (l.confirmed || 0), 0) };
+      PH.set(PH.$("#m-body", body), `<div class="ph-table-wrap"><table class="ph-table ph-table--compact oa-pivot">
+          <thead><tr>${supplyHead("Length")}</tr></thead>
+          <tbody>${lens.map((r) => supplyRow(PH.esc(r.length || "—"), r)).join("")}</tbody>
+          <tfoot>${supplyRow("Total", total)}</tfoot>
+        </table></div>
+        <div class="oa-sec">Orders making up the demand · ${PH.fmt.plural(lines.length, "line")}</div>
+        <div class="ph-table-wrap"><table class="ph-table ph-table--compact">
+          <thead><tr><th>Order</th><th>Customer</th><th>Length</th><th>Delivery</th><th>Processing</th><th>Team</th><th style="text-align:right">Stems</th></tr></thead>
+          <tbody>${lines.map((l) => `<tr><td>${PH.esc(l.order || "")}</td><td>${PH.esc(l.customer || "")}</td><td>${PH.esc(l.length || "")}</td><td>${PH.esc(PH.fmt.date(l.delivery_date, true))}</td><td>${PH.esc(processing(l.delivery_date))}</td><td>${PH.esc(l.team || "")}</td><td style="text-align:right">${n(l.stems)}</td></tr>`).join("")}</tbody>
+          <tfoot><tr><td colspan="6"><b>Total</b></td><td style="text-align:right"><b>${n(total.demand)}</b></td></tr></tfoot>
+        </table></div>`);
+    };
+    PH.modal({ title: variety, size: "xl", drawer: true, body });
+    PH.dateRange({ from: PH.$("#m-from", body), to: PH.$("#m-to", body), state: dst });
+    // only the page's dates are loaded
+    [PH.$("#m-from", body), PH.$("#m-to", body)].forEach((x) => x._limit && x._limit(pageFrom, pageTo));
+    setTimeout(() => [PH.$("#m-from", body), PH.$("#m-to", body)].forEach((x) => x._limit && x._limit(pageFrom, pageTo)), 600);
+    dst.on(paint);
+    paint();
+  }
+
+  // varieties down, stem lengths across, a total at the end: in each cell the demand, the usable stock on the
+  // shelves now, and the shortage (demand the stock cannot cover), in red
+  function renderLength() {
+    const q = (st.get("q") || "").toLowerCase();
+    const src = (data ? data.rows : []).filter((r) => !q || (r.variety || "").toLowerCase().includes(q));
+    const el = PH.$("#t-view");
+    if (!src.length) return PH.empty(el, "No orders", "Nothing ordered for these dates.");
+    const lenKey = (l) => parseInt(String(l || "").replace(/\D/g, ""), 10) || 0;
+    const lengths = [...new Set(src.map((r) => r.length))].sort((a, b) => lenKey(a) - lenKey(b));
+    const add = (list) => {
+      const t = list.reduce((a, r) => ({ demand: a.demand + (r.demand || 0), stock: a.stock + (r.on_shelf || 0) }), { demand: 0, stock: 0 });
+      return { ...t, short: list.reduce((a, r) => a + Math.max(0, (r.demand || 0) - (r.on_shelf || 0)), 0) };
+    };
+    const by = new Map();
+    src.forEach((r) => by.set(r.variety, (by.get(r.variety) || []).concat([r])));
+    const vars = [...by.entries()].map(([variety, list]) => ({ variety, list, total: add(list) })).sort((a, b) => b.total.demand - a.total.demand);
+    // three labelled columns per length: demand, stock, shortage
+    const cell = (c, last) => (c && c.demand
+      ? `<td class="oa-g">${n(c.demand)}</td><td>${n(c.stock)}</td><td class="${last ? "" : "oa-ge"}">${c.short > 0 ? `<span class="oa-short">${n(c.short)}</span>` : "0"}</td>`
+      : `<td class="oa-g oa-none">—</td><td class="oa-none">—</td><td class="oa-none ${last ? "" : "oa-ge"}">—</td>`);
+    const lenCell = (list, l) => cell(add(list.filter((r) => r.length === l)));
+    PH.set(el, `<div class="ph-table-wrap"><table class="ph-table ph-table--compact oa-pivot">
+      <thead>
+        <tr><th rowspan="2">Variety</th>${lengths.map((l) => `<th colspan="3" class="oa-g oa-ge oa-lh">${PH.esc(l || "—")}</th>`).join("")}<th colspan="3" class="oa-g oa-lh">Total</th></tr>
+        <tr>${[...lengths, "Total"].map((l, i, all) => `<th class="oa-g">Demand</th><th>Stock</th><th class="${i === all.length - 1 ? "" : "oa-ge"}">Short</th>`).join("")}</tr>
+      </thead>
+      <tbody>${vars.map((v) => `<tr data-v="${PH.esc(v.variety)}"><td><span class="oa-v">${dot(v.variety)}${PH.esc(v.variety || "—")}</span></td>${lengths.map((l) => lenCell(v.list, l)).join("")}${cell(v.total, true)}</tr>`).join("")}</tbody>
+      <tfoot><tr><td>Total</td>${lengths.map((l) => lenCell(src, l)).join("")}${cell(add(src), true)}</tr></tfoot>
+    </table></div>`);
+    el.querySelectorAll("tr[data-v]").forEach((tr) => tr.addEventListener("click", () => openVariety(tr.dataset.v)));
+  }
+
+  // one row per pick list; demand not on a pick list yet in its own row at the end
+  function renderOpl() {
+    const el = PH.$("#t-view");
+    const list = (data && data.opls) || [];
+    if (!list.length) return PH.empty(el, "No orders", "Nothing ordered for these dates.");
+    const t = list.reduce((a, o) => { ["demand", "planned", "allocated", "issued", "packed"].forEach((k) => (a[k] += o[k] || 0)); return a; },
+      { demand: 0, planned: 0, allocated: 0, issued: 0, packed: 0 });
+    const row = (o) => `<tr><td>${o.opl ? PH.esc(o.opl) : "<i>Not on a pick list</i>"}</td><td>${PH.esc(o.team || "")}</td><td>${PH.esc(o.order || "")}</td><td>${PH.esc(o.customer || "")}</td>`
+      + `<td>${PH.esc(PH.fmt.date(o.delivery_date, true))}</td><td>${PH.esc(processing(o.delivery_date))}</td><td>${PH.esc(o.stage || "")}</td>`
+      + `<td>${n(o.varieties)}</td><td>${n(o.demand)}</td><td>${n(o.allocated)}</td><td>${n(o.issued)}</td><td>${n(o.packed)}</td></tr>`;
+    PH.set(el, `<div class="ph-table-wrap"><table class="ph-table ph-table--compact oa-pivot oa-opl">
+      <thead><tr><th>OPL</th><th>Team</th><th>Order</th><th>Customer</th><th>Delivery</th><th>Processing</th><th>Stage</th><th>Varieties</th><th>Ordered</th><th>Allocated</th><th>Issued</th><th>Packed</th></tr></thead>
+      <tbody>${list.map(row).join("")}</tbody>
+      <tfoot><tr><td colspan="8">Total</td><td>${n(t.demand)}</td><td>${n(t.allocated)}</td><td>${n(t.issued)}</td><td>${n(t.packed)}</td></tr></tfoot>
+    </table></div>`);
+  }
+
+  function renderView() {
+    const v = st.get("view");
+    if (v === "length") renderLength();
+    else if (v === "opl") renderOpl();
+    else renderVariety();
   }
 
   function render() {
-    renderPivot();
+    renderView();
     const rs = rows();
     const t = rs.reduce((a, r) => { ["demand", "planned", "allocated", "on_shelf", "short", "shelf_short"].forEach((k) => (a[k] += r[k] || 0)); return a; },
       { demand: 0, planned: 0, allocated: 0, on_shelf: 0, short: 0, shelf_short: 0 });
     const varieties = new Set(rs.map((r) => r.variety)).size;
     PH.kpis("#kpis", [
       { label: "Demand", value: n(t.demand), unit: "stems · " + PH.fmt.plural(varieties, "variety", "varieties") },
-      { label: "Planned", value: n(t.planned), unit: (pctOf(t.planned, t.demand) ?? "—") + "% of demand", bar: pctOf(t.planned, t.demand) || 0 },
-      { label: "Allocated", value: n(t.allocated), unit: (pctOf(t.allocated, t.demand) ?? "—") + "% of demand", bar: pctOf(t.allocated, t.demand) || 0, barClass: t.demand && t.allocated >= t.demand ? "good" : "" },
-      { label: "On shelf", value: n(t.on_shelf), unit: "usable stems, within the discard age" },
-      { label: "Still to allocate", value: n(t.short), unit: (pctOf(t.short, t.demand) ?? "—") + "% of demand" },
-      { label: "Short of the shelves", value: n(t.shelf_short), unit: "stems", barClass: "" },
+      { label: "Planned", value: n(t.planned), unit: "stems" },
+      { label: "Allocated", value: n(t.allocated), unit: "stems" },
+      { label: "On shelf", value: n(t.on_shelf), unit: "stems" },
+      { label: "To allocate", value: n(t.short), unit: "stems" },
+      { label: "Short", value: n(t.shelf_short), unit: "stems" },
     ]);
-    table.update(rs);
-    PH.text("#meta", PH.fmt.plural(rs.length, "row") + " · " + PH.date.label(st.get("from"), st.get("to")));
+    PH.text("#meta", "Delivery " + PH.date.label(st.get("from"), st.get("to")));
     document.getElementById("export").disabled = !rs.length;
   }
 
   function load() {
     const s = st.get(), my = ++seq;
     PH.kpiSkeleton("#kpis", KPI);
-    PH.skeleton("#t-rows", "rows", 8);
-    PH.skeleton("#t-pivot", "rows", 6);
+    PH.skeleton("#t-view", "rows", 8);
     document.getElementById("export").disabled = true;
     return PH.call(API, { from_date: s.from, to_date: s.to, region: s.region, farm: s.farm })
       .then((m) => {
@@ -283,30 +351,36 @@
         // production, opening stock and forecast: a second, slower read, filled in when it lands
         const pairs = JSON.stringify(m.rows.map((r) => [r.variety, r.length]));
         PH.call(SUPPLY_API, { from_date: s.from, to_date: s.to, region: s.region, farm: s.farm, pairs }, { silent: true })
-          .then((x) => { if (my !== seq) return; supply = { map: new Map(x.rows.map((r) => [r.variety + "|" + r.length, r])), days: x.harvest_days }; renderPivot(); })
-          .catch(() => { if (my !== seq) return; supply = { map: new Map(), days: [] }; renderPivot(); });
+          .then((x) => { if (my !== seq) return; supply = { map: new Map(x.rows.map((r) => [r.variety + "|" + r.length, r])), days: x.harvest_days }; if (st.get("view") === "variety") renderVariety(); })
+          .catch(() => { if (my !== seq) return; supply = { map: new Map(), days: [] }; if (st.get("view") === "variety") renderVariety(); });
       })
-      .catch((e) => { if (my !== seq) return; PH.loadingKpis("#kpis", false); ["#t-rows", "#t-pivot"].forEach((x) => PH.error(x, e.message, () => load())); });
+      .catch((e) => { if (my !== seq) return; PH.loadingKpis("#kpis", false); PH.error("#t-view", e.message, () => load()); });
   }
 
   st.on((s, changed) => {
     const only = regionFarms(s.region);
     if (changed.includes("region") && s.farm && only && !only.includes(s.farm)) return st.set({ farm: "" });
     paintFarms();
-    paintBy();
-    if (changed.every((c) => c === "q" || c === "by")) { render(); return; }
+    paintView();
+    if (changed.every((c) => c === "q" || c === "view")) { render(); return; }
     load();
   });
 
   document.getElementById("export").addEventListener("click", () => {
     const s = st.get();
-    PH.csv("order_analysis_" + s.from + "_" + s.to + ".csv", rows(),
-      ["variety", "length", "orders", "demand", "planned", "allocated", "on_shelf", "short", "shelf_short"].map((key) => ({ key, label: key })));
+    const name = "order_analysis_" + s.view + "_" + s.from + "_" + s.to + ".csv";
+    if (s.view === "opl") {
+      return PH.csv(name, (data.opls || []).map((o) => ({ ...o, opl: o.opl || "Not on a pick list", processing: PH.date.add(o.delivery_date, -1), ordered: o.demand })),
+        ["opl", "team", "order", "customer", "delivery_date", "processing", "stage", "varieties", "ordered", "allocated", "issued", "packed"].map((key) => ({ key, label: key })));
+    }
+    const out = rows().map((r) => ({ ...r, ...supplyOf(r), stock: r.on_shelf, shortage: Math.max(0, (r.demand || 0) - (r.on_shelf || 0)) }));
+    PH.csv(name, out, (s.view === "length" ? ["variety", "length", "demand", "stock", "shortage"]
+      : ["variety", "length", "demand", "confirmed", "prod_yesterday", "prod_today", "opening", "day_in", "day_out", "closing", "forecast"]).map((key) => ({ key, label: key })));
   });
 
   PH.kpiSkeleton("#kpis", KPI);
   PH.onRefresh(() => load());
-  PH.ready(() => { paintFarms(); paintBy(); load(); });
+  PH.ready(() => { paintFarms(); paintView(); load(); });
 })();
 </script>
 {% endraw %}

@@ -250,11 +250,13 @@ def expected_detail(variety, length, delivery_date, farm=None):
 	total_by_farm = defaultdict(float)
 	share_by_farm = defaultdict(lambda: [0.0, 0.0])  # farm -> [this length, all lengths]
 	_split_forecast(rows, length, total_by_farm, share_by_farm)
+	# the cutting day's own forecast where the planner broke the week down per day, else the week / 7
+	day_fc = day_forecast_by_farm((variety,), cut_day, farms).get(variety, {})
 	by_farm = {}
 	for f, total in total_by_farm.items():
 		mine, allv = share_by_farm[f]
 		if total > 0 and allv > 0 and mine > 0:
-			by_farm[f] = total / 7.0 * mine / allv
+			by_farm[f] = day_fc.get(f, total / 7.0) * mine / allv
 	likely = sum(by_farm.values())
 	revised_error, revised_weeks = (
 		_memo(("error", variety, farms, today()), lambda: _forecast_error(variety, farms))
@@ -364,6 +366,56 @@ def _forecast_rows_for(varieties, year, week, farms):
 	):
 		out[r.variety].append(r)
 	return out
+
+
+def day_forecast_by_farm(varieties, day, farms):
+	"""{variety: {farm: stems}} forecast for one harvest day, greenhouse by greenhouse: the day the planner broke the
+	week down into (Production Forecast > Daily Breakdown), else the greenhouse's week (all grades, revised) shared
+	over its seven days -- the old rule, for every week nobody broke down. `varieties` None: every variety."""
+	day = getdate(day)
+	year, week, _wd = day.isocalendar()
+
+	def read():
+		if _order_kind() == "qualityb":
+			return {}
+		conds, params = [], {"y": year, "w": week, "d": day}
+		if varieties is not None:
+			conds.append("f.variety IN %(v)s")
+			params["v"] = tuple(varieties) or ("",)
+		if farms:
+			conds.append("wh.custom_farm IN %(farms)s")
+			params["farms"] = tuple(farms)
+		cond = "".join(" AND " + c for c in conds)
+		has_days = frappe.db.table_exists("Production Forecast Day")
+		day_col = (
+			"""(SELECT SUM(dd.stems) FROM `tabProduction Forecast Day` dd
+			    WHERE dd.parent = f.name AND dd.parenttype = 'Production Forecast' AND dd.forecast_date = %(d)s)"""
+			if has_days
+			else "NULL"
+		)
+		out = defaultdict(lambda: defaultdict(float))
+		# the f-string holes are fixed SQL; values are bound
+		for r in frappe.db.sql(  # nosemgrep
+			f"""SELECT f.variety, COALESCE(NULLIF(wh.custom_farm, ''), 'Unknown') AS farm,
+			           SUM(w.revised_forecast_stems) AS week, {day_col} AS day
+			    FROM `tabProduction Forecast Week` w
+			    INNER JOIN `tabProduction Forecast` f ON f.name = w.parent
+			    LEFT JOIN `tabWarehouse` wh ON wh.name = f.greenhouse
+			    WHERE w.iso_year = %(y)s AND w.week_number = %(w)s AND w.grade = 'all'{cond}
+			    GROUP BY f.name, f.variety, farm""",
+			params,
+			as_dict=True,
+		):
+			out[r.variety][r.farm] += flt(r.day) if r.day is not None else flt(r.week) / 7.0
+		return out
+
+	key = (
+		"day_fc",
+		str(day),
+		tuple(sorted(varieties)) if varieties is not None else None,
+		tuple(farms or ()),
+	)
+	return _memo(key, read)
 
 
 def _prefetch_forecasts(varieties, delivery_date, farm):
@@ -1269,14 +1321,17 @@ def _forecast_supply(days, farm, only=None):
 				total_by_farm = defaultdict(float)
 				share_by_farm = defaultdict(lambda: [0.0, 0.0])
 				_split_forecast(rows, length, total_by_farm, share_by_farm)
-				per_day = sum(
-					total / 7.0 * share_by_farm[f][0] / share_by_farm[f][1]
-					for f, total in total_by_farm.items()
-					if total > 0 and share_by_farm[f][1] > 0 and share_by_farm[f][0] > 0
-				)
-				production[(variety, length)] += per_day * len(hs)
-				if first in hs:
-					prod_today[(variety, length)] = per_day
+				# each harvest day its own forecast where the week was broken down per day, else the week / 7
+				for h in hs:
+					day_fc = day_forecast_by_farm(varieties, h, farms).get(variety, {})
+					per_day = sum(
+						day_fc.get(f, total / 7.0) * share_by_farm[f][0] / share_by_farm[f][1]
+						for f, total in total_by_farm.items()
+						if total > 0 and share_by_farm[f][1] > 0 and share_by_farm[f][0] > 0
+					)
+					production[(variety, length)] += per_day
+					if h == first:
+						prod_today[(variety, length)] = per_day
 	rolling = defaultdict(float)
 	roll_today = {}
 	for h in harvest_days:
