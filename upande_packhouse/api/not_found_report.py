@@ -31,20 +31,27 @@ def parse_shelf(scan):
 def expected_shelf(pick_list_item):
 	"""The shelf the system has the row's bucket on: its shelf now, else the shelf it was allocated from."""
 	row = frappe.db.get_value(
-		"Pick List Item", pick_list_item, ["bucket", "shelf", "item_code"], as_dict=True
+		"Pick List Item", pick_list_item, ["bucket", "shelf", "item_code", "parent"], as_dict=True
 	)
 	if not row:
 		return ""
 	# a bucket id is reused: only its shelf row of this variety is this bucket
 	now = (
 		frappe.db.sql(
-			"""SELECT parent FROM `tabShelf Item` WHERE bucket_id = %s AND variety = %s
-			   ORDER BY modified DESC LIMIT 1""",
+			"""SELECT si.parent, sh.farm FROM `tabShelf Item` si LEFT JOIN `tabShelf` sh ON sh.name = si.parent
+			   WHERE si.bucket_id = %s AND si.variety = %s
+			   ORDER BY si.modified DESC LIMIT 1""",
 			(row.bucket, row.item_code),
 		)
 		if row.bucket
 		else None
 	)
+	if now and row.shelf:
+		# trucked to another farm (a hub's pick list called it there): this pick list's farm looks for it on the shelf
+		# it was allocated from, not on the other farm's
+		mine = frappe.db.get_value("Order Pick List", row.parent, "farm") if row.parent else None
+		if mine and now[0][1] and now[0][1] != mine:
+			return row.shelf.strip().upper()
 	return ((now[0][0] if now else "") or row.shelf or "").strip().upper()
 
 
