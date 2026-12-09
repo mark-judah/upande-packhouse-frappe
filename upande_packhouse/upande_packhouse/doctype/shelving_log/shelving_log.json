@@ -146,12 +146,13 @@
    "description": null,
    "fieldname": "shelf_item",
    "fieldtype": "Data",
-   "label": "Source Shelf Item"
+   "label": "Source Shelf Item",
+   "search_index": 1
   }
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-10-01 21:21:56.414771",
+ "modified": "2026-12-09 20:49:03.754033",
  "modified_by": "Administrator",
  "module": "Upande Packhouse",
  "name": "Shelving Log",

@@ -4674,6 +4674,7 @@ def getReadySaleOrderItemsData():
 					"awaiting_transfer",
 					"shelved",
 					"not_found",
+					"rejected",
 					"farm",
 					"source_warehouse",
 					"creation",
@@ -4762,6 +4763,8 @@ def getReadySaleOrderItemsData():
 						# complete the order short.
 						packing_item["not_found"] = 1
 						packing_item["is_ready"] = False
+						# rejected whole in Coldroom QC (in Rejects, not lost): the app says so, Replace as for not found
+						packing_item["rejected"] = 1 if pli.get("rejected") else 0
 					elif _not_here_yet(pli, hub):
 						packing_item["waiting_transfer"] = 1
 						packing_item["transfer_farm"] = _row_farm(pli)
