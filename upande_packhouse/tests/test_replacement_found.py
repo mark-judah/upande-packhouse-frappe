@@ -20,8 +20,9 @@ class UnitTestReplacementFound(UnitTestCase):
 		def set_value(doctype, name, values, *a, **k):
 			written[name] = values
 
-		with patch.object(br.frappe, "get_all", side_effect=get_all), patch.object(
-			br.frappe.db, "set_value", side_effect=set_value
+		with (
+			patch.object(br.frappe, "get_all", side_effect=get_all),
+			patch.object(br.frappe.db, "set_value", side_effect=set_value),
 		):
 			out = br.mark_found("97DFD3", **kw)
 		return out, seen, written
@@ -39,7 +40,8 @@ class UnitTestReplacementFound(UnitTestCase):
 	def test_discarded_closes_as_discarded(self):
 		_out, _s, written = self._close(status="Discarded", resolution="Discarded (MAT-STE-1)")
 		self.assertEqual(
-			(written["BRPL-1"]["status"], written["BRPL-1"]["resolution"]), ("Discarded", "Discarded (MAT-STE-1)")
+			(written["BRPL-1"]["status"], written["BRPL-1"]["resolution"]),
+			("Discarded", "Discarded (MAT-STE-1)"),
 		)
 
 	def test_an_unknown_status_is_found(self):
