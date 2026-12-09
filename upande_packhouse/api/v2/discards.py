@@ -263,12 +263,16 @@ def get_discards(**kw):
 
 	# Filter options: farms that ever had an approved discard; varieties in the
 	# current range/region/farm/rose (ignoring the variety pick and search).
-	farms = frappe.db.sql_list(
-		"SELECT DISTINCT drb.farm FROM `tabDiscard Request Bucket` drb"
-		" INNER JOIN `tabDiscard Request` dr ON dr.name = drb.parent"
-		" WHERE COALESCE(dr.workflow_state, '') = 'Approved' AND dr.docstatus < 2"
-		" AND IFNULL(drb.farm, '') != '' ORDER BY drb.farm"
-	)
+	# every approved discard ever is scanned for this list, which barely changes: kept for 10 minutes
+	farms = frappe.cache.get_value("ph_discard_farms")
+	if farms is None:
+		farms = frappe.db.sql_list(
+			"SELECT DISTINCT drb.farm FROM `tabDiscard Request Bucket` drb"
+			" INNER JOIN `tabDiscard Request` dr ON dr.name = drb.parent"
+			" WHERE COALESCE(dr.workflow_state, '') = 'Approved' AND dr.docstatus < 2"
+			" AND IFNULL(drb.farm, '') != '' ORDER BY drb.farm"
+		)
+		frappe.cache.set_value("ph_discard_farms", farms, expires_in_sec=600)
 	vparams = {}
 	varieties = frappe.db.sql_list(
 		"SELECT DISTINCT drb.variety"

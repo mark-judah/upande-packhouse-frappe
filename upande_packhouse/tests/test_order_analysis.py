@@ -68,6 +68,9 @@ STOCK = [
 	_stock("Athena", "62cm", "Kapkolia", 500),
 	_stock("Athena", "62cm", "Kapkolia", 40, held=True),
 	_stock("Athena", "72cm", "Kapkolia", 900),
+	_stock("Wham", "52cm", "Kapkolia", 60),
+	_stock("Wham", "52cm", "Kapkolia", 40),
+	_stock("Wham", "62cm", "Kapkolia", 25, too_old=True),
 ]
 
 
@@ -96,11 +99,18 @@ class UnitTestOrderAnalysis(UnitTestCase):
 
 	def test_short_of_the_shelves(self):
 		self.assertEqual(self.by[("Athena", "52cm")]["short"], 100)
-		self.assertEqual(self.by[("Athena", "52cm")]["shelf_short"], 20)
+		# short of the shelves: demand the usable stock cannot cover (400 ordered, 80 usable)
+		self.assertEqual(self.by[("Athena", "52cm")]["shelf_short"], 320)
 		self.assertEqual(self.by[("Athena", "62cm")]["shelf_short"], 0)
 
 	def test_stock_nobody_ordered_is_left_out(self):
 		self.assertNotIn(("Athena", "72cm"), self.by)
+
+	def test_non_moving_is_usable_stock_nobody_ordered(self):
+		nm = {(n["variety"], n["length"]): n for n in self.r["non_moving"]}
+		self.assertEqual((nm[("Wham", "52cm")]["stems"], nm[("Wham", "52cm")]["buckets"]), (100, 2))
+		self.assertNotIn(("Wham", "62cm"), nm)  # past its discard age
+		self.assertNotIn(("Athena", "72cm"), nm)  # its variety is ordered
 
 	def test_totals(self):
 		self.assertEqual(self.r["totals"]["demand"], 700)

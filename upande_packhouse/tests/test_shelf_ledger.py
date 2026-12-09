@@ -98,3 +98,35 @@ class TestShelfLedger(IntegrationTestCase):
 		r = build(FARM, DAY, NOW, 6)
 		self.assertEqual(r["left_out"]["stems"], 20)
 		self.assertEqual(r["left_out"]["issues"], 1)
+
+	def test_partly_issued_bucket_still_on_the_shelf_stays_open(self):
+		# never closed in the log, 30 of 100 issued with an issue entry on the bucket, the other 70 still on the shelf:
+		# the issue entry does not end the lot, so the next day opens with the 70
+		_lot("tsl-4", "TSLB4", 100, "2026-03-10 08:00:00", shelf="TSL-S4")
+		_issue("tsl-p4", "TSLB4", 30, "2026-03-10 12:00:00")
+		frappe.db.sql(
+			"""INSERT INTO `tabStock Entry` (name, owner, modified_by, creation, modified, docstatus, idx,
+			       stock_entry_type, custom_bucket_id) VALUES ('TSL-SE-2','Administrator','Administrator',
+			       '2026-03-10 12:00:00','2026-03-10 12:00:00',1,0,'Issue From The Cold Store','TSLB4')"""
+		)
+		frappe.db.sql(
+			"""INSERT INTO `tabShelf` (name, owner, modified_by, creation, modified, docstatus, idx, farm)
+			   VALUES ('TSL-S4','Administrator','Administrator',NOW(),NOW(),0,0,%s)""",
+			(FARM,),
+		)
+		frappe.db.sql(
+			"""INSERT INTO `tabShelf Item` (name, owner, modified_by, creation, modified, docstatus, idx, parent,
+			       parentfield, parenttype, bucket_id, variety, stem_length, stem_qty)
+			   VALUES ('tsl-si-4','Administrator','Administrator',NOW(),NOW(),0,1,'TSL-S4','items','Shelf',
+			       'TSLB4','Madam Red','42cm',70)"""
+		)
+		r = build(FARM, date(2026, 3, 11), NOW, 6)
+		self.assertEqual(sum(x["q"] for x in r["open"] if x["b"] == "TSLB4"), 70)
+		self.assertFalse([m for m in r["moves"] if m["b"] == "TSLB4"])
+
+	def test_a_bucket_shelved_as_several_rows_keeps_them_all(self):
+		# one shelving of a bucket logged as two rows milliseconds apart: the second is not "shelved again"
+		_lot("tsl-5a", "TSLB5", 20, "2026-03-10 09:00:00.100", shelf="TSL-S5")
+		_lot("tsl-5b", "TSLB5", 40, "2026-03-10 09:00:00.115", shelf="TSL-S5")
+		r = build(FARM, date(2026, 3, 11), NOW, 6)
+		self.assertEqual(sum(x["q"] for x in r["open"] if x["b"] == "TSLB5"), 60)

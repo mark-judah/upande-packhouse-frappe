@@ -71,7 +71,7 @@
   .oa-sub{display:inline-block;padding-left:22px}
   .oa-pivot tr.oa-var td{font-weight:700;background:var(--surface-2)}
   .ph-kpi__unit{white-space:normal;overflow:visible;text-overflow:clip}
-  @media (min-width: 900px) { #kpis.ph-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  @media (min-width: 900px) { #kpis.ph-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 </style>
 
 {% include "upande_packhouse/templates/includes/packhouse_v2/shell_end.html" %}
@@ -83,7 +83,7 @@
   const SUPPLY_API = "upande_packhouse.api.v2.order_analysis.get_order_supply";
   const tomorrow = PH.date.preset("tomorrow");
   const st = PH.state({ from: tomorrow[0], to: tomorrow[1], region: "", farm: "", q: "", view: "variety" });
-  const KPI = ["Demand", "Planned", "Allocated", "On shelf", "To allocate", "Short"];
+  const KPI = ["Demand", "Planned", "Allocated", "On shelf", "To allocate", "Short", "Mixes short", "Non-moving"];
   let data = null, supply = null, seq = 0, allFarms = [].concat(...Object.values(PH.REGIONS)).sort();
   const n = (v) => PH.fmt.num(Math.round(v || 0));
 
@@ -190,7 +190,7 @@
       body = order.map((variety) => {
         const lens = vars.filter((v) => v.variety === variety);
         const head = supplyRow(label({ variety }), { variety, ...addUp(src.filter((r) => r.variety === variety)) }, ` data-v="${PH.esc(variety)}" class="oa-var"`);
-        return head + lens.map((v) => supplyRow(`<span class="oa-len oa-sub">${PH.esc(v.length || "—")}</span>`, v, ` data-v="${PH.esc(variety)}"`)).join("");
+        return head + lens.map((v) => supplyRow(`<span class="oa-len oa-sub">${PH.esc(v.length || "No length")}</span>`, v, ` data-v="${PH.esc(variety)}"`)).join("");
       }).join("");
     } else {
       body = vars.map((v) => supplyRow(label(v), v, ` data-v="${PH.esc(v.variety)}"`)).join("");
@@ -244,13 +244,13 @@
       const total = { ...addUp(data.rows.filter((r) => r.variety === variety)), demand: lines.reduce((t, l) => t + l.stems, 0), confirmed: lines.reduce((t, l) => t + (l.confirmed || 0), 0) };
       PH.set(PH.$("#m-body", body), `<div class="ph-table-wrap"><table class="ph-table ph-table--compact oa-pivot">
           <thead><tr>${supplyHead("Length")}</tr></thead>
-          <tbody>${lens.map((r) => supplyRow(PH.esc(r.length || "—"), r)).join("")}</tbody>
+          <tbody>${lens.map((r) => supplyRow(PH.esc(r.length || "No length"), r)).join("")}</tbody>
           <tfoot>${supplyRow("Total", total)}</tfoot>
         </table></div>
         <div class="oa-sec">Orders making up the demand · ${PH.fmt.plural(lines.length, "line")}</div>
         <div class="ph-table-wrap"><table class="ph-table ph-table--compact">
           <thead><tr><th>Order</th><th>Customer</th><th>Length</th><th>Delivery</th><th>Processing</th><th>Team</th><th style="text-align:right">Stems</th></tr></thead>
-          <tbody>${lines.map((l) => `<tr><td>${PH.esc(l.order || "")}</td><td>${PH.esc(l.customer || "")}</td><td>${PH.esc(l.length || "")}</td><td>${PH.esc(PH.fmt.date(l.delivery_date, true))}</td><td>${PH.esc(processing(l.delivery_date))}</td><td>${PH.esc(l.team || "")}</td><td style="text-align:right">${n(l.stems)}</td></tr>`).join("")}</tbody>
+          <tbody>${lines.map((l) => `<tr><td>${PH.esc(l.order || "")}</td><td>${PH.esc(l.customer || "")}</td><td>${PH.esc(l.length || "No length")}</td><td>${PH.esc(PH.fmt.date(l.delivery_date, true))}</td><td>${PH.esc(processing(l.delivery_date))}</td><td>${PH.esc(l.team || "")}</td><td style="text-align:right">${n(l.stems)}</td></tr>`).join("")}</tbody>
           <tfoot><tr><td colspan="6"><b>Total</b></td><td style="text-align:right"><b>${n(total.demand)}</b></td></tr></tfoot>
         </table></div>`);
     };
@@ -286,7 +286,7 @@
     const lenCell = (list, l) => cell(add(list.filter((r) => r.length === l)));
     PH.set(el, `<div class="ph-table-wrap"><table class="ph-table ph-table--compact oa-pivot">
       <thead>
-        <tr><th rowspan="2">Variety</th>${lengths.map((l) => `<th colspan="3" class="oa-g oa-ge oa-lh">${PH.esc(l || "—")}</th>`).join("")}<th colspan="3" class="oa-g oa-lh">Total</th></tr>
+        <tr><th rowspan="2">Variety</th>${lengths.map((l) => `<th colspan="3" class="oa-g oa-ge oa-lh">${PH.esc(l || "No length")}</th>`).join("")}<th colspan="3" class="oa-g oa-lh">Total</th></tr>
         <tr>${[...lengths, "Total"].map((l, i, all) => `<th class="oa-g">Demand</th><th>Stock</th><th class="${i === all.length - 1 ? "" : "oa-ge"}">Short</th>`).join("")}</tr>
       </thead>
       <tbody>${vars.map((v) => `<tr data-v="${PH.esc(v.variety)}"><td><span class="oa-v">${dot(v.variety)}${PH.esc(v.variety || "—")}</span></td>${lengths.map((l) => lenCell(v.list, l)).join("")}${cell(v.total, true)}</tr>`).join("")}</tbody>
@@ -319,19 +319,109 @@
     else renderVariety();
   }
 
+  // usable stock of varieties nobody ordered for these dates (the variety search applies)
+  function nonMoving() {
+    const q = (st.get("q") || "").toLowerCase();
+    return ((data && data.non_moving) || []).filter((x) => !q || (x.variety || "").toLowerCase().includes(q));
+  }
+  function openNonMoving() {
+    const list = nonMoving();
+    const by = new Map();
+    list.forEach((x) => by.set(x.variety, (by.get(x.variety) || []).concat([x])));
+    const vars = [...by.entries()].map(([variety, ls]) => ({ variety, ls, stems: ls.reduce((a, x) => a + x.stems, 0) })).sort((a, b) => b.stems - a.stems);
+    const body = document.createElement("div");
+    PH.set(body, `<div class="ph-table-wrap"><table class="ph-table ph-table--compact oa-pivot">
+      <thead><tr><th>Variety</th><th>Length</th><th>Stems</th><th>Buckets</th><th>Oldest</th></tr></thead>
+      <tbody>${vars.map((v) => `<tr class="oa-var"><td><span class="oa-v">${dot(v.variety)}${PH.esc(v.variety)}</span></td><td></td><td>${n(v.stems)}</td><td>${n(v.ls.reduce((a, x) => a + x.buckets, 0))}</td><td>${Math.max(...v.ls.map((x) => x.oldest_days))} days</td></tr>`
+        + v.ls.map((x) => `<tr><td></td><td>${PH.esc(x.length || "No length")}</td><td>${n(x.stems)}</td><td>${n(x.buckets)}</td><td>${x.oldest_days} days</td></tr>`).join("")).join("")}</tbody>
+      <tfoot><tr><td colspan="2">Total</td><td>${n(list.reduce((a, x) => a + x.stems, 0))}</td><td>${n(list.reduce((a, x) => a + x.buckets, 0))}</td><td></td></tr></tfoot>
+    </table></div>`);
+    PH.modal({ title: "Non-moving", sub: "Delivery " + PH.date.label(st.get("from"), st.get("to")), size: "lg", drawer: true, body });
+  }
+
+  // a tile's number, row by row: each variety and length that adds to it, its total the tile's
+  function openTile(title, cols, key) {
+    const lenKey = (l) => parseInt(String(l || "").replace(/\D/g, ""), 10) || 0;
+    const list = rows().filter((r) => (r[key] || 0) > 0)
+      .sort((a, b) => (b[key] || 0) - (a[key] || 0) || a.variety.localeCompare(b.variety) || lenKey(a.length) - lenKey(b.length));
+    const sum = (k) => list.reduce((a, r) => a + (r[k] || 0), 0);
+    const body = document.createElement("div");
+    PH.set(body, `<div class="ph-table-wrap"><table class="ph-table ph-table--compact oa-pivot">
+      <thead><tr><th>Variety</th><th>Length</th>${cols.map(([, l]) => `<th>${PH.esc(l)}</th>`).join("")}</tr></thead>
+      <tbody>${list.map((r) => `<tr data-v="${PH.esc(r.variety)}"><td><span class="oa-v">${dot(r.variety)}${PH.esc(r.variety)}</span></td><td>${PH.esc(r.length || "No length")}</td>${cols.map(([k]) => `<td>${k === key ? `<b>${n(r[k])}</b>` : n(r[k])}</td>`).join("")}</tr>`).join("")}</tbody>
+      <tfoot><tr><td colspan="2">Total · ${PH.fmt.plural(list.length, "row")}</td>${cols.map(([k]) => `<td>${n(sum(k))}</td>`).join("")}</tr></tfoot>
+    </table></div>`);
+    PH.modal({ title, sub: "Delivery " + PH.date.label(st.get("from"), st.get("to")), size: "lg", drawer: true, body });
+    body.querySelectorAll("tr[data-v]").forEach((tr) => tr.addEventListener("click", () => openVariety(tr.dataset.v)));
+  }
+
+  // mixed boxes (an order's lines sharing a mix name) held up by one or two varieties the shelves cannot cover
+  function shortMixes() {
+    if (!data) return [];
+    const q = (st.get("q") || "").toLowerCase();
+    const shortOf = new Map((data.rows || []).map((r) => [r.variety + "|" + r.length, r.shelf_short || 0]));
+    const mixes = new Map();
+    (data.order_lines || []).filter((l) => l.mix).forEach((l) => {
+      const k = l.sales_order + "|" + l.mix;
+      const m = mixes.get(k) || { order: l.order, customer: l.customer, mix: l.mix, delivery_date: l.delivery_date, team: l.team, stems: 0, parts: new Map() };
+      m.stems += l.stems;
+      const pk = l.variety + "|" + l.length;
+      const part = m.parts.get(pk) || { variety: l.variety, length: l.length, stems: 0, short: shortOf.get(pk) || 0 };
+      part.stems += l.stems;
+      m.parts.set(pk, part);
+      mixes.set(k, m);
+    });
+    return [...mixes.values()]
+      .map((m) => ({ ...m, parts: [...m.parts.values()], missing: [...m.parts.values()].filter((p) => p.short > 0) }))
+      .filter((m) => m.missing.length >= 1 && m.missing.length <= 2 && m.parts.length > m.missing.length)
+      .filter((m) => !q || m.parts.some((p) => (p.variety || "").toLowerCase().includes(q)))
+      .sort((a, b) => a.delivery_date.localeCompare(b.delivery_date) || b.stems - a.stems);
+  }
+  function openMixes() {
+    const list = shortMixes();
+    const body = document.createElement("div");
+    PH.set(body, `<div class="ph-table-wrap"><table class="ph-table ph-table--compact oa-pivot">
+      <thead><tr><th>Order</th><th>Customer</th><th>Mix</th><th>Delivery</th><th>Varieties</th><th>Short of</th><th>Stems</th></tr></thead>
+      <tbody>${list.map((m) => `<tr><td>${PH.esc(m.order || "")}</td><td>${PH.esc(m.customer || "")}</td><td>${PH.esc(m.mix)}</td><td>${PH.esc(PH.fmt.date(m.delivery_date, true))}</td><td>${n(m.parts.length)}</td>`
+        + `<td>${m.missing.map((p) => `<span class="oa-short" data-v="${PH.esc(p.variety)}" style="cursor:pointer">${PH.esc(p.variety)} ${PH.esc(p.length || "")}</span> <small>(${n(p.stems)} in the mix, ${n(p.short)} short)</small>`).join("<br>")}</td><td>${n(m.stems)}</td></tr>`).join("")}</tbody>
+      <tfoot><tr><td colspan="6">Total · ${PH.fmt.plural(list.length, "mix", "mixes")}</td><td>${n(list.reduce((a, m) => a + m.stems, 0))}</td></tr></tfoot>
+    </table></div>`);
+    PH.modal({ title: "Mixes short", sub: "Delivery " + PH.date.label(st.get("from"), st.get("to")), size: "xl", drawer: true, body });
+    body.querySelectorAll("[data-v]").forEach((x) => x.addEventListener("click", () => openVariety(x.dataset.v)));
+  }
+
+  // the order lines that make up the demand
+  function openDemand() {
+    const q = (st.get("q") || "").toLowerCase();
+    const lines = (data.order_lines || []).filter((l) => !q || (l.variety || "").toLowerCase().includes(q))
+      .sort((a, b) => a.delivery_date.localeCompare(b.delivery_date) || b.stems - a.stems);
+    const body = document.createElement("div");
+    PH.set(body, `<div class="ph-table-wrap"><table class="ph-table ph-table--compact oa-pivot">
+      <thead><tr><th>Order</th><th>Customer</th><th>Variety</th><th>Length</th><th>Delivery</th><th>Team</th><th>Stems</th></tr></thead>
+      <tbody>${lines.map((l) => `<tr data-v="${PH.esc(l.variety)}"><td>${PH.esc(l.order || "")}</td><td>${PH.esc(l.customer || "")}</td><td><span class="oa-v">${dot(l.variety)}${PH.esc(l.variety)}</span></td><td>${PH.esc(l.length || "No length")}</td><td>${PH.esc(PH.fmt.date(l.delivery_date, true))}</td><td>${PH.esc(l.team || "")}</td><td><b>${n(l.stems)}</b></td></tr>`).join("")}</tbody>
+      <tfoot><tr><td colspan="6">Total · ${PH.fmt.plural(lines.length, "line")}</td><td>${n(lines.reduce((a, l) => a + l.stems, 0))}</td></tr></tfoot>
+    </table></div>`);
+    PH.modal({ title: "Demand", sub: "Delivery " + PH.date.label(st.get("from"), st.get("to")), size: "xl", drawer: true, body });
+    body.querySelectorAll("tr[data-v]").forEach((tr) => tr.addEventListener("click", () => openVariety(tr.dataset.v)));
+  }
+
   function render() {
     renderView();
     const rs = rows();
     const t = rs.reduce((a, r) => { ["demand", "planned", "allocated", "on_shelf", "short", "shelf_short"].forEach((k) => (a[k] += r[k] || 0)); return a; },
       { demand: 0, planned: 0, allocated: 0, on_shelf: 0, short: 0, shelf_short: 0 });
     const varieties = new Set(rs.map((r) => r.variety)).size;
+    const nm = nonMoving();
+    const mx = shortMixes();
     PH.kpis("#kpis", [
-      { label: "Demand", value: n(t.demand), unit: "stems · " + PH.fmt.plural(varieties, "variety", "varieties") },
-      { label: "Planned", value: n(t.planned), unit: "stems" },
-      { label: "Allocated", value: n(t.allocated), unit: "stems" },
-      { label: "On shelf", value: n(t.on_shelf), unit: "stems" },
-      { label: "To allocate", value: n(t.short), unit: "stems" },
-      { label: "Short", value: n(t.shelf_short), unit: "stems" },
+      { label: "Demand", value: n(t.demand), unit: "stems · " + PH.fmt.plural(varieties, "variety", "varieties"), onClick: rs.length ? openDemand : null },
+      { label: "Planned", value: n(t.planned), unit: "stems", onClick: t.planned ? () => openTile("Planned", [["planned", "Planned"]], "planned") : null },
+      { label: "Allocated", value: n(t.allocated), unit: "stems", onClick: t.allocated ? () => openTile("Allocated", [["demand", "Demand"], ["allocated", "Allocated"]], "allocated") : null },
+      { label: "On shelf", value: n(t.on_shelf), unit: "stems", onClick: t.on_shelf ? () => openTile("On shelf", [["demand", "Demand"], ["on_shelf", "On shelf"]], "on_shelf") : null },
+      { label: "To allocate", value: n(t.short), unit: "stems", onClick: t.short ? () => openTile("To allocate", [["to_allocate_base", "Confirmed / planned"], ["allocated", "Allocated"], ["short", "To allocate"]], "short") : null },
+      { label: "Short", value: n(t.shelf_short), unit: "stems", onClick: t.shelf_short ? () => openTile("Short", [["demand", "Demand"], ["on_shelf", "On shelf"], ["shelf_short", "Short"]], "shelf_short") : null },
+      { label: "Mixes short", value: n(mx.length), unit: PH.fmt.plural(mx.length, "mix", "mixes") + " missing 1–2 varieties", onClick: mx.length ? openMixes : null },
+      { label: "Non-moving", value: n(nm.reduce((a, x) => a + x.stems, 0)), unit: "stems · " + PH.fmt.plural(new Set(nm.map((x) => x.variety)).size, "variety", "varieties"), onClick: nm.length ? openNonMoving : null },
     ]);
     PH.text("#meta", "Delivery " + PH.date.label(st.get("from"), st.get("to")));
     document.getElementById("export").disabled = !rs.length;

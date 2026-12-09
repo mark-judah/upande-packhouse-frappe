@@ -57,6 +57,7 @@ CHUNK = 500
 S2S_SECONDS = 30
 RESHELVE_HOURS = 24
 PULL_TOLERANCE = timedelta(seconds=3)  # a lot is closed a moment after its last draw
+SAME_SHELVING = timedelta(minutes=1)  # the rows of one bucket shelved together are logged milliseconds apart
 
 
 def _guard():
@@ -367,22 +368,30 @@ def _date_open_lots(lots, end, age, live_keys):
 			(harvests if r["t"] == "Harvesting" else entries)[r["b"]].append((r["creation"], r["t"]))
 	for l in never:
 		t0 = l["shelved_on"]
-		cand = [
-			(t, EXIT_ENTRIES[k], f"{k} entry on the bucket, {_stamp(t)}")
-			for t, k in entries[l["bucket_id"]]
-			if t > t0
-		]
+		on_shelf = (l["bucket_id"], l["variety"], l["len"]) in live_keys
+		# an issue or discard entry while the live shelf still holds the bucket, variety and length was partial: the
+		# rest is still there, so only shelving the same bucket again ends this lot
+		cand = (
+			[]
+			if on_shelf
+			else [
+				(t, EXIT_ENTRIES[k], f"{k} entry on the bucket, {_stamp(t)}")
+				for t, k in entries[l["bucket_id"]]
+				if t > t0
+			]
+		)
 		cand += [
 			(t, "Shelved again", f"same bucket and variety shelved again at {_stamp(t)}, with no exit logged")
 			for t in again[(l["bucket_id"], l["variety"])]
-			if t > t0
+			# a bucket shelved as several rows is logged milliseconds apart: that is the same shelving
+			if t > t0 + SAME_SHELVING
 		]
 		cand += [
 			(t, "Emptied: bucket harvested again", f"Harvesting entry on the bucket at {_stamp(t)}")
 			for t, _k in harvests[l["bucket_id"]]
 			if t > t0
 		]
-		if (l["bucket_id"], l["variety"], l["len"]) not in live_keys:
+		if not on_shelf:
 			# only a lot the live shelf no longer holds can have aged out; one still on the shelf has not left
 			cand.append(
 				(

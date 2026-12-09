@@ -37,13 +37,32 @@
 	 * or when the method returns {success:false, ...}.
 	 * opts: { silent, freeze(false), type:'GET'|'POST' }
 	 */
+	// A read (type GET) goes out at once with fetch: it needs no CSRF token and the session cookie rides along,
+	// so the page's data loads while Frappe's own bundles are still downloading instead of after them. Anything
+	// but a plain answer (an error, a redirect, not JSON) is asked again through frappe.call, which reports it.
+	function fastGet(method, args) {
+		const qs = new URLSearchParams();
+		Object.entries(args || {}).forEach(([k, v]) => {
+			if (v === undefined || v === null) return;
+			qs.append(k, typeof v === "object" ? JSON.stringify(v) : String(v));
+		});
+		return fetch("/api/method/" + method + "?" + qs.toString(), {
+			credentials: "same-origin",
+			headers: { Accept: "application/json", "X-Requested-With": "XMLHttpRequest" },
+		}).then((r) => {
+			const type = r.headers.get("content-type") || "";
+			if (!r.ok || r.redirected || !type.includes("json")) throw new Error("fallback");
+			return r.json();
+		});
+	}
+
 	PH.call = function (method, args, opts) {
 		opts = opts || {};
 		const page = pageGen;
 		// a page left meanwhile never hears back: its answer must not paint the page shown now
 		const stale = () => new Promise(() => {});
-		return frappeReady
-			.then(
+		const viaFrappe = () =>
+			frappeReady.then(
 				() =>
 					new Promise((resolve, reject) => {
 						let settled = false;
@@ -84,11 +103,33 @@
 						if (req && typeof req.fail === "function")
 							req.fail((xhr) => fail((xhr && xhr.responseJSON) || xhr));
 					})
-			)
-			.then(
-				(v) => (page === pageGen ? v : stale()),
-				(e) => (page === pageGen ? Promise.reject(e) : stale())
 			);
+		const answer =
+			String(opts.type || "").toUpperCase() === "GET" && window.fetch
+				? fastGet(method, args)
+						.then(
+							(r) => {
+								const m = r ? r.message : undefined;
+								if (m && typeof m === "object" && m.success === false) {
+									const err = new Error(
+										m.error || m.message || "Request failed"
+									);
+									err.response = m;
+									if (!opts.silent) PH.toast(err.message, "bad");
+									throw err;
+								}
+								return m;
+							},
+							() => viaFrappe()
+						)
+						.catch((e) =>
+							e && e.message === "fallback" ? viaFrappe() : Promise.reject(e)
+						)
+				: viaFrappe();
+		return answer.then(
+			(v) => (page === pageGen ? v : stale()),
+			(e) => (page === pageGen ? Promise.reject(e) : stale())
+		);
 	};
 
 	/** Best-effort human message out of a Frappe error response. */
