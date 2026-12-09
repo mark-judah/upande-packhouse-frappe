@@ -95,6 +95,7 @@ def get_order_analysis(
 						"stems": frappe.utils.flt(r.get("ordered_stems")),
 						"confirmed": frappe.utils.flt(r.get("confirmed_stems")),
 						"team": r.get("team") or "",
+						"mix": r.get("mix_name") or "",
 					}
 				)
 			c["planned"] += frappe.utils.flt(r.get("plan_stems"))
@@ -160,7 +161,9 @@ def get_order_analysis(
 			continue  # stock nobody ordered: Avails shows it
 		c["order_ids"] = sorted(c["orders"])  # the Variety view counts an order on several lengths once
 		c["orders"] = len(c["orders"])
-		c["short"] = max(0.0, c["demand"] - c["allocated"])
+		# to allocate: what was confirmed in Allocation Planning (else planned) and is not on a pick list yet
+		c["to_allocate_base"] = c["confirmed"] or c["planned"]
+		c["short"] = max(0.0, c["to_allocate_base"] - c["allocated"])
 		c["shelf_short"] = max(0.0, c["demand"] - c["on_shelf"])
 		rows.append(c)
 	rows.sort(key=lambda c: (c["variety"].lower(), _length_key(c["length"])))
