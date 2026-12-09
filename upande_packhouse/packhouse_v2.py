@@ -67,6 +67,7 @@ NAV = [
 	(
 		"Stock & Orders",
 		[
+			("order-analysis", "Order Analysis", "/packhouse-dashboard-v2/order-analysis-v2", "chart"),
 			("stock-visibility", "Stock Visibility", "/packhouse-dashboard-v2/stock-visibility-v2", "cube"),
 			("avails", "Avails", "/packhouse-dashboard-v2/avails-v2", "layers"),
 			("stem-movement", "Stem Movement", "/packhouse-dashboard-v2/stem-movement-v2", "chart"),

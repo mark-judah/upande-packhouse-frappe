@@ -124,6 +124,7 @@ website_route_rules = [
 	{"from_route": "/remote-transfers/bucket-journey", "to_route": "remote-transfer"},
 	# The packhouse v2 pages live under Orders & Workflow: /packhouse-dashboard-v2/<page>.
 	{"from_route": "/packhouse-dashboard-v2/packing-insights-v2", "to_route": "packing-insights-v2"},
+	{"from_route": "/packhouse-dashboard-v2/order-analysis-v2", "to_route": "order-analysis-v2"},
 	{
 		"from_route": "/packhouse-dashboard-v2/sales-allocation-planning-v2",
 		"to_route": "sales-allocation-planning-v2",
