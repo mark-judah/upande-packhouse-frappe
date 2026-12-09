@@ -89,7 +89,7 @@ def on_event(bucket, stage, opl=None, at=None, by=None):
 	names = frappe.db.sql_list(
 		f"""SELECT pli.name FROM `tabPick List Item` pli
 		JOIN `tabOrder Pick List` o ON o.name = pli.parent AND o.docstatus < 2
-		WHERE pli.parenttype = 'Order Pick List' AND UPPER(pli.bucket) = UPPER(%(b)s)
+		WHERE pli.parenttype = 'Order Pick List' AND pli.bucket = %(b)s
 		  AND IFNULL(pli.not_found, 0) = 0 AND pli.`{at_field}` IS NULL
 		  AND pli.creation >= %(since)s
 		  AND (pli.parent = %(opl)s OR (IFNULL(pli.issued, 0) = 0 AND (pli.awaiting_transfer = 1

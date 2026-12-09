@@ -267,7 +267,7 @@ def get_logistics_view(
 			+ " AS farm, MIN(pli.left_farm_at) AS left_at, MIN(pli.arrived_at) AS arrived_at"
 			" FROM `tabBucket Request Trip Bucket` tb"
 			" JOIN `tabPick List Item` pli ON pli.parent = tb.order_pick_list AND pli.parenttype = 'Order Pick List'"
-			" AND UPPER(pli.bucket) = UPPER(tb.bucket)"
+			" AND pli.bucket = tb.bucket"
 			" WHERE tb.parenttype = 'Bucket Request Trip' AND tb.parent IN %(n)s AND tb.order_pick_list IN %(opls)s"
 			" AND IFNULL(tb.off_truck, 0) = 0 GROUP BY tb.parent, pli.parent, farm",
 			{"n": tuple(names), "opls": opls},
