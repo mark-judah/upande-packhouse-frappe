@@ -1,10 +1,11 @@
 from unittest.mock import patch
 
+import frappe
 from frappe.tests import UnitTestCase
 
 from upande_packhouse.api.v2 import order_analysis as oa
 
-# Order Analysis merges Orders & Workflow's order lines (demand, planned, allocated) with Avails' shelves (on shelf)
+# Order Analysis merges Orders & Workflow's order lines (demand, planned, allocated) with the live stock rows (on shelf)
 # per variety and length. The two pages' data is mocked.
 
 OW = {
@@ -46,27 +47,36 @@ OW = {
 		}
 	]
 }
-AV = {
-	"rows": [
-		{
-			"variety": "Athena",
-			"cells": [
-				{"variety": "Athena", "length": "52cm", "farm": "Kapkolia", "stems": 50},
-				{"variety": "Athena", "length": "52cm", "farm": "Chepsito", "stems": 30},
-				{"variety": "Athena", "length": "62cm", "farm": "Kapkolia", "stems": 500},
-				{"variety": "Athena", "length": "72cm", "farm": "Kapkolia", "stems": 900},
-			],
-		},
-	],
-	"farms": ["Kapkolia", "Chepsito"],
-}
+
+
+def _stock(variety, length, farm, stems, too_old=False, held=False):
+	return frappe._dict(
+		variety=variety,
+		stem_length=length,
+		shelf_farm=farm,
+		stems=stems,
+		too_old=too_old,
+		in_discard_request=held,
+	)
+
+
+# the live stock rows: two farms of Athena 52cm, one past its discard age, one held on a discard request
+STOCK = [
+	_stock("Athena", "52cm", "Kapkolia", 50),
+	_stock("Athena", "52cm", "Chepsito", 30),
+	_stock("Athena", "52cm", "Kapkolia", 70, too_old=True),
+	_stock("Athena", "62cm", "Kapkolia", 500),
+	_stock("Athena", "62cm", "Kapkolia", 40, held=True),
+	_stock("Athena", "72cm", "Kapkolia", 900),
+]
 
 
 class UnitTestOrderAnalysis(UnitTestCase):
 	def setUp(self):
 		with (
 			patch.object(oa.orders_workflow, "get_orders_workflow", return_value=OW),
-			patch.object(oa.avails_mod, "get_avails", return_value=AV),
+			patch("upande_packhouse.api.v2.core.stock.bucket_rows", return_value=STOCK),
+			patch.object(oa.avails_mod, "_colours", return_value={}),
 		):
 			self.r = oa.get_order_analysis(from_date="2026-12-10")
 		self.by = {(c["variety"], c["length"]): c for c in self.r["rows"]}
@@ -77,6 +87,12 @@ class UnitTestOrderAnalysis(UnitTestCase):
 
 	def test_on_shelf_adds_the_farms(self):
 		self.assertEqual(self.by[("Athena", "52cm")]["on_shelf"], 80)
+
+	def test_stock_past_its_discard_age_or_held_is_not_usable(self):
+		self.assertEqual(self.by[("Athena", "52cm")]["on_shelf_aged"], 70)
+		self.assertEqual(
+			(self.by[("Athena", "62cm")]["on_shelf"], self.by[("Athena", "62cm")]["on_shelf_aged"]), (500, 40)
+		)
 
 	def test_short_of_the_shelves(self):
 		self.assertEqual(self.by[("Athena", "52cm")]["short"], 100)
@@ -89,3 +105,15 @@ class UnitTestOrderAnalysis(UnitTestCase):
 	def test_totals(self):
 		self.assertEqual(self.r["totals"]["demand"], 700)
 		self.assertEqual(self.r["totals"]["lines"], 2)
+
+
+class UnitTestOrderAnalysisDays(UnitTestCase):
+	def test_sold_tomorrow_what_is_harvested_today(self):
+		days = oa._harvest_days("2026-12-10", "2026-12-11")
+		self.assertEqual(
+			days[0], {"delivery": "2026-12-10", "today": "2026-12-09", "yesterday": "2026-12-08"}
+		)
+		self.assertEqual(len(days), 2)
+
+	def test_a_long_range_is_capped(self):
+		self.assertEqual(len(oa._harvest_days("2026-12-01", "2026-12-31")), oa.SUPPLY_DAYS)

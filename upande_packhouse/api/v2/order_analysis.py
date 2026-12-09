@@ -2,20 +2,37 @@
 # For license information, please see license.txt
 
 """Order Analysis v2 (www/order-analysis-v2.html): per variety and stem length, for the delivery dates picked --
-what is ordered, what is on the shelves, what Allocation Planning planned and what was allocated to pick lists.
+what is ordered, what is on the shelves, what Allocation Planning planned and what was allocated to pick lists, and
+the supply it is sold from: what is harvested the day before delivery is sold on the delivery day.
 
 Sources (the same numbers the other pages show, merged by variety and length)
     Demand, planned, allocated   Orders & Workflow's order lines (orders_workflow.get_orders_workflow): ordered
                                  stems, plan stems (Allocation Planning) and picked stems (on pick lists).
-    On shelf                     Avails (avails.get_avails): stems on shelves at the farms in scope.
+    On shelf (now)               The live stock rows (core/stock.bucket_rows), usable only: not past the variety's
+                                 discard age (Production Settings), the farm's max allocation age, nor on a discard request.
+    Today's production           Harvesting entries of the harvest day (delivery less the harvest lead, 1 day).
+    Yesterday's production       Harvesting entries of the day before that.
+    Opening / in / out / closing The harvest day in Stem Movement's shelf ledger, so opening + in - out = closing; stems
+                                 past the discard age at 00:00 (opening) or the day's end / now (closing) are kept apart
+                                 as aged.
+    Forecast                     The Production forecast for the harvest day (the week's, shared over its days and split by
+                                 each length's share, as allocation_playground.expected_detail).
+A range of delivery days adds each day's figures up; opening stock is the first harvest day's.
 """
 
+from datetime import timedelta
 from typing import Any
 
 import frappe
 
+from upande_packhouse import allocation_plan as plans
 from upande_packhouse.api.v2 import avails as avails_mod
 from upande_packhouse.api.v2 import orders_workflow
+from upande_packhouse.api.v2.core import received
+from upande_packhouse.api.v2.core import region as region_core
+
+#: at most this many delivery days get production and forecast figures (a longer range still gets demand and stock)
+SUPPLY_DAYS = 7
 
 
 @frappe.whitelist()
@@ -40,11 +57,17 @@ def get_order_analysis(
 				"planned": 0.0,
 				"allocated": 0.0,
 				"on_shelf": 0.0,
+				"on_shelf_aged": 0.0,
+				"prod_yesterday": 0.0,
+				"prod_today": 0.0,
+				"opening": 0.0,
+				"forecast": 0.0,
 				"orders": set(),
 				"lines": 0,
 			}
 		return cells[key]
 
+	order_lines = []
 	ow = orders_workflow.get_orders_workflow(from_date=from_date, to_date=to_date, region=region, farm=farm)
 	for section in ow.get("sections") or []:
 		for r in section.get("rows") or []:
@@ -57,14 +80,35 @@ def get_order_analysis(
 				c["lines"] += 1
 				if r.get("sales_order"):
 					c["orders"].add(r["sales_order"])
+				order_lines.append(
+					{
+						"variety": r.get("variety") or "",
+						"length": r.get("length") or "",
+						"sales_order": r.get("sales_order"),
+						"order": r.get("order_name") or r.get("sales_order"),
+						"customer": r.get("customer_name") or r.get("customer"),
+						"delivery_date": str(r.get("delivery_date") or ""),
+						"stems": frappe.utils.flt(r.get("ordered_stems")),
+						"team": r.get("team") or "",
+					}
+				)
 			c["planned"] += frappe.utils.flt(r.get("plan_stems"))
 			c["allocated"] += frappe.utils.flt(r.get("picked_stems"))
 
-	av = avails_mod.get_avails(from_date=from_date, to_date=to_date, region=region, farm=farm, crop=crop)
-	for row in av.get("rows") or []:
-		for c_av in row.get("cells") or []:
-			c = cell(c_av.get("variety") or row.get("variety"), c_av.get("length"))
-			c["on_shelf"] += frappe.utils.flt(c_av.get("stems"))
+	# on the shelves now, usable: not past its discard age (the variety's, its item group's or Production Settings'),
+	# nor the farm's max allocation age, nor held on a discard request -- the stock rows' own rule (core/stock.py)
+	from upande_packhouse.api.v2.core import stock
+
+	scope = region_core.farms_for(region=region, farm=farm)
+	ordered = sorted({k[0] for k, c in cells.items() if c["demand"] or c["planned"] or c["allocated"]})
+	if ordered and scope != []:
+		for r in stock.bucket_rows(farms=scope, varieties=ordered):
+			c = cell(r.variety, avails_mod._len(r.stem_length))
+			stems = frappe.utils.flt(r.stems)
+			if r.too_old or r.in_discard_request:
+				c["on_shelf_aged"] += stems
+			else:
+				c["on_shelf"] += stems
 
 	rows = []
 	for c in cells.values():
@@ -79,7 +123,18 @@ def get_order_analysis(
 
 	totals = {
 		k: sum(c[k] for c in rows)
-		for k in ("demand", "planned", "allocated", "on_shelf", "short", "shelf_short")
+		for k in (
+			"demand",
+			"planned",
+			"allocated",
+			"on_shelf",
+			"short",
+			"shelf_short",
+			"prod_yesterday",
+			"prod_today",
+			"opening",
+			"forecast",
+		)
 	}
 	totals["varieties"] = len({c["variety"] for c in rows})
 	totals["lines"] = sum(c["lines"] for c in rows)
@@ -89,11 +144,191 @@ def get_order_analysis(
 		"to_date": str(to_date),
 		"rows": rows,
 		"totals": totals,
-		"farms": av.get("farms"),
-		"colours": av.get("colours") or {},
+		"order_lines": order_lines,
+		"harvest_days": _harvest_days(from_date, to_date),
+		"farms": sorted({f for fs in region_core.sites().values() for f in fs}),
+		"colours": avails_mod._colours(ordered) if ordered else {},
 	}
 
 
 def _length_key(length):
 	digits = "".join(ch for ch in str(length or "") if ch.isdigit())
 	return int(digits) if digits else 0
+
+
+def _harvest_days(from_date, to_date):
+	"""[{delivery day, its harvest day ("today"), the day before ("yesterday")}] for the first SUPPLY_DAYS days."""
+	first, last = frappe.utils.getdate(from_date), frappe.utils.getdate(to_date)
+	out = []
+	d = first
+	while d <= last and len(out) < SUPPLY_DAYS:
+		h = d - timedelta(days=plans.HARVEST_LEAD_DAYS)
+		out.append({"delivery": str(d), "today": str(h), "yesterday": str(h - timedelta(days=1))})
+		d += timedelta(days=1)
+	return out
+
+
+def _supply(cell, cells, from_date, to_date, region, farm):
+	"""Production, opening stock and forecast of the varieties ordered, into their (variety, length) cells."""
+	varieties = {k[0] for k, c in cells.items() if c["demand"] or c["planned"] or c["allocated"]}
+	if not varieties:
+		return
+	farms = region_core.farms_for(region=region, farm=farm)
+	if farms is None:
+		farms = sorted({f for fs in region_core.sites().values() for f in fs})
+	days = _harvest_days(from_date, to_date)
+
+	for day in days:
+		for key, when in (("prod_today", day["today"]), ("prod_yesterday", day["yesterday"])):
+			for (variety, length), v in (received.harvested_day(when, farms, varieties) or {}).items():
+				cell(variety, length)[key] += frappe.utils.flt(v.get("harvested"))
+
+	if days and farms:
+		_opening_closing(cell, varieties, farms, frappe.utils.getdate(days[0]["today"]))
+
+	# the Production forecast for each harvest day: the week's forecast for the farms in scope, shared over its seven
+	# days and split by each length's share of the variety's lengths (allocation_playground.expected_detail's rule)
+	from collections import defaultdict
+
+	from upande_packhouse.api.v2.allocation_playground import _forecast_rows_for, _split_forecast
+
+	for day in days:
+		year, week, _wd = frappe.utils.getdate(day["today"]).isocalendar()
+		by_variety = _forecast_rows_for(varieties, year, week, tuple(farms))
+		for variety, length in [k for k in list(cells) if k[0] in varieties]:
+			rows = by_variety.get(variety) or []
+			if not rows:
+				continue
+			total_by_farm = defaultdict(float)
+			share_by_farm = defaultdict(lambda: [0.0, 0.0])
+			_split_forecast(rows, length, total_by_farm, share_by_farm)
+			cell(variety, length)["forecast"] += sum(
+				total / 7.0 * share_by_farm[f][0] / share_by_farm[f][1]
+				for f, total in total_by_farm.items()
+				if total > 0 and share_by_farm[f][1] > 0 and share_by_farm[f][0] > 0
+			)
+
+
+@frappe.whitelist()
+def get_order_supply(
+	from_date: Any = None, to_date: Any = None, region: Any = None, farm: Any = None, pairs: Any = None
+):
+	"""The supply columns, loaded after the page: for each ordered (variety, length) in `pairs` (JSON [[variety,
+	length], ...]), yesterday's and today's production, opening stock and forecast."""
+	from_date = from_date or frappe.utils.today()
+	to_date = to_date or from_date
+	if from_date > to_date:
+		from_date, to_date = to_date, from_date
+	if isinstance(pairs, str):
+		pairs = frappe.parse_json(pairs)
+	cells = {}
+
+	def cell(variety, length):
+		key = (variety or "", length or "")
+		if key not in cells:
+			cells[key] = {
+				"variety": key[0],
+				"length": key[1],
+				"demand": 0.0,
+				"planned": 0.0,
+				"allocated": 0.0,
+				"prod_yesterday": 0.0,
+				"prod_today": 0.0,
+				"opening": 0.0,
+				"opening_aged": 0.0,
+				"day_in": 0.0,
+				"day_out": 0.0,
+				"closing": 0.0,
+				"closing_aged": 0.0,
+				"forecast": 0.0,
+			}
+		return cells[key]
+
+	for variety, length in pairs or []:
+		cell(variety, length)["demand"] = 1  # ordered: its variety's supply is read
+	_supply(cell, cells, from_date, to_date, region, farm)
+	keys = (
+		"prod_yesterday",
+		"prod_today",
+		"opening",
+		"opening_aged",
+		"day_in",
+		"day_out",
+		"closing",
+		"closing_aged",
+		"forecast",
+	)
+	return {
+		"success": True,
+		"rows": [
+			{"variety": c["variety"], "length": c["length"], **{k: c[k] for k in keys}}
+			for c in cells.values()
+		],
+		"harvest_days": _harvest_days(from_date, to_date),
+	}
+
+
+def _opening_closing(cell, varieties, farms, day):
+	"""Opening and closing stock of `day`, from Stem Movement's shelf ledger so they reconcile: opening (on a shelf at
+	00:00) + in (shelved that day) - out (issued, discarded, moved off...) = closing (end of the day, or now for today;
+	the ledger sets today's closing against the live shelf). Each bucket's stems count as usable unless they were past
+	the variety's discard age (Production Settings) or the farm's max allocation age at that moment; past it they are
+	"aged", kept apart."""
+	from datetime import datetime, time
+
+	from frappe.utils import getdate, now_datetime
+
+	from upande_packhouse.api.v2 import shelf_ledger
+	from upande_packhouse.api.v2.core import stock
+	from upande_packhouse.upande_packhouse.page.sales_allocation_v2.sales_allocation_v2 import (
+		variety_discard_ages,
+	)
+
+	cfg = stock._config()
+	farm_cfg = cfg["farm_config"]
+	default_age = float(cfg.get("discard_age") or 6)
+	now = now_datetime()
+	start = datetime.combine(day, time.min)
+	end = min(datetime.combine(day, time.max), now)
+
+	per = {}  # (farm, bucket, variety, length) -> [opening, in, out]
+	for f in [f for f in farms if f in farm_cfg]:
+		led = shelf_ledger.build(f, day, now, default_age)
+		for o in led["open"]:
+			if o["v"] in varieties:
+				per.setdefault((f, o["b"], o["v"], o["l"]), [0.0, 0.0, 0.0])[0] += frappe.utils.flt(o["q"])
+		for m in led["moves"]:
+			if m["v"] in varieties:
+				per.setdefault((f, m["b"], m["v"], m["l"]), [0.0, 0.0, 0.0])[1 if m["k"] == "i" else 2] += (
+					frappe.utils.flt(m["q"])
+				)
+	if not per:
+		return
+
+	# each bucket's harvest date: its latest Shelving Log stint by then (else the day it was shelved)
+	harvested = {}
+	buckets = sorted({k[1] for k in per if k[1]})
+	for i in range(0, len(buckets), 500):
+		for b, v, hd in frappe.db.sql(
+			"""SELECT bucket_id, variety, MAX(COALESCE(harvest_date, DATE(shelved_on))) FROM `tabShelving Log`
+			WHERE bucket_id IN %(b)s AND shelved_on <= %(end)s GROUP BY bucket_id, variety""",
+			{"b": tuple(buckets[i : i + 500]), "end": end},
+		):
+			harvested[(str(b).upper(), v)] = getdate(hd) if hd else None
+	ages = variety_discard_ages({k[2] for k in per}, default_age)
+
+	def aged(f, b, v, at):
+		hd = harvested.get((str(b or "").upper(), v))
+		if not hd:
+			return False
+		days_old = (at.date() - hd).days
+		discard = ages.get(v, default_age)
+		return days_old >= discard or days_old > farm_cfg.get(f, {}).get("max_allocation_age", discard)
+
+	for (f, b, v, l), (opening, day_in, day_out) in per.items():
+		c = cell(v, l)
+		closing = max(0.0, opening + day_in - day_out)
+		c["day_in"] += day_in
+		c["day_out"] += day_out
+		c["opening_aged" if aged(f, b, v, start) else "opening"] += opening
+		c["closing_aged" if aged(f, b, v, end) else "closing"] += closing
