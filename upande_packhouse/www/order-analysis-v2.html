@@ -1,0 +1,235 @@
+{% extends "templates/web.html" %}
+{% block title %}Order Analysis · Packhouse{% endblock %}
+{% block page_content %}
+{% include "upande_packhouse/templates/includes/packhouse_v2/shell_start.html" %}
+
+<header class="ph-head">
+  <div>
+    <div class="ph-head__eyebrow">Packhouse · Stock &amp; Orders</div>
+    <h1 class="ph-head__title">Order Analysis</h1>
+    <p class="ph-head__sub" id="sub">Demand per variety and stem length against the shelves, the plan and the pick lists</p>
+  </div>
+  <div class="ph-head__tools">
+    <button class="ph-btn" id="export" type="button" disabled>Export CSV</button>
+  </div>
+</header>
+
+<div class="ph-filters">
+  <div class="ph-pills" id="f-region" aria-label="Region">
+    <button data-value="">All sites</button>
+    <button data-value="Ravine">Ravine</button>
+    <button data-value="Karen">Karen</button>
+  </div>
+  <select class="ph-select" id="f-farm" aria-label="Farm"><option value="">All farms</option></select>
+  <label class="ph-search" for="f-q"><input id="f-q" type="search" placeholder="Variety" autocomplete="off" aria-label="Variety"></label>
+  <div class="ph-pills" id="f-by" aria-label="Rows">
+    <button data-value="length">Variety &amp; length</button>
+    <button data-value="variety">Variety</button>
+  </div>
+  <div class="ph-filters__spacer"></div>
+  <div class="ph-pills" id="f-preset">
+    <button data-value="today">Today</button>
+    <button data-value="tomorrow">Tomorrow</button>
+    <button data-value="next7">Next 7 days</button>
+  </div>
+  <label class="ph-daterange" title="Sales Order delivery date">
+    <input type="date" id="f-from" aria-label="Delivery from"><span class="ph-daterange__sep">→</span><input type="date" id="f-to" aria-label="Delivery to">
+  </label>
+</div>
+
+<section class="ph-kpis" id="kpis"></section>
+
+<section class="ph-card ph-card--flush">
+  <div class="ph-card__head">
+    <h2 class="ph-card__title">Demand per variety</h2>
+    <span class="ph-card__meta">stems ordered per stem length · on shelf under each</span>
+  </div>
+  <div id="t-pivot"></div>
+</section>
+
+<section class="ph-card ph-card--flush">
+  <div class="ph-card__head">
+    <h2 class="ph-card__title">Demand against stock, plan and pick lists</h2>
+    <span class="ph-card__meta" id="meta"></span>
+  </div>
+  <div id="t-rows"></div>
+</section>
+
+<style>
+  /* Order Analysis only. Tokens only. */
+  .oa-v{display:inline-flex;align-items:center;gap:var(--sp-2)}
+  .oa-dot{width:10px;height:10px;border-radius:50%;border:1px solid var(--hairline-2);flex:none}
+  .oa-pct{color:var(--ink-3);font-size:.85em;margin-left:4px}
+  .oa-short{color:var(--bad);font-weight:600}
+  .oa-pivot td,.oa-pivot th{text-align:right;white-space:nowrap}
+  .oa-pivot td:first-child,.oa-pivot th:first-child{text-align:left;position:sticky;left:0;background:var(--surface)}
+  .oa-cell b{display:block;font-weight:600}
+  .oa-cell small{display:block;color:var(--ink-3);font-size:.8em}
+  .oa-cell.is-short small{color:var(--bad);font-weight:600}
+  .oa-pivot tfoot td{font-weight:700;border-top:1px solid var(--hairline-2)}
+  .ph-kpi__unit{white-space:normal;overflow:visible;text-overflow:clip}
+  @media (min-width: 900px) { #kpis.ph-kpis { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+</style>
+
+{% include "upande_packhouse/templates/includes/packhouse_v2/shell_end.html" %}
+{% raw %}
+<script>
+(function () {
+  "use strict";
+  const API = "upande_packhouse.api.v2.order_analysis.get_order_analysis";
+  const tomorrow = PH.date.preset("tomorrow");
+  const st = PH.state({ from: tomorrow[0], to: tomorrow[1], region: "", farm: "", q: "", by: "length" });
+  const KPI = ["Demand", "Planned", "Allocated", "On shelf", "Still to allocate", "Short of the shelves"];
+  let data = null, seq = 0, allFarms = [].concat(...Object.values(PH.REGIONS)).sort();
+  const n = (v) => PH.fmt.num(Math.round(v || 0));
+  const pctOf = (a, b) => (b ? Math.round((100 * (a || 0)) / b) : null);
+
+  // Ravine (every site but Karen) and Karen: the server reads "Ravine" the same way (core/region.py)
+  PH.pills("#f-region", st, "region");
+  const regionFarms = (region) => {
+    if (region === "Ravine") return [].concat(...Object.entries(PH.REGIONS).filter(([site]) => site !== "Karen").map(([, farms]) => farms));
+    return PH.regionFarms(region);
+  };
+  PH.bindSelect("#f-farm", st, "farm");
+  PH.dateRange({ pills: "#f-preset", from: "#f-from", to: "#f-to", state: st });
+  const qEl = PH.$("#f-q");
+  qEl.value = st.get("q") || "";
+  qEl.addEventListener("input", () => st.set({ q: qEl.value.trim() }));
+  PH.$("#f-by").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-value]");
+    if (b) st.set({ by: b.dataset.value });
+  });
+
+  // a stage's stems with its share of the demand under it
+  const withPct = (key) => (v, r) => ({ __raw: `${n(v)}${r.demand ? `<span class="oa-pct">${pctOf(v, r.demand)}%</span>` : ""}` });
+  const table = PH.table("#t-rows", {
+    pageSize: 100,
+    empty: "No orders delivering in this range",
+    rows: [],
+    sort: { key: "demand", dir: "desc" },
+    columns: [
+      { key: "variety", label: "Variety", html: (v) => ({ __raw: `<span class="oa-v">${dot(v)}${PH.esc(v || "—")}</span>` }) },
+      { key: "length", label: "Length" },
+      { key: "orders", label: "Orders", num: true },
+      { key: "demand", label: "Demand", num: true, total: true },
+      { key: "planned", label: "Planned", num: true, total: true, html: withPct("planned") },
+      { key: "allocated", label: "Allocated", num: true, total: true, html: withPct("allocated") },
+      { key: "on_shelf", label: "On shelf", num: true, total: true },
+      { key: "short", label: "Still to allocate", num: true, total: true },
+      { key: "shelf_short", label: "Short of the shelves", num: true, total: true, html: (v) => ({ __raw: v > 0 ? `<span class="oa-short">${n(v)}</span>` : "0" }) },
+    ],
+  });
+  function dot(variety) {
+    const c = data && data.colours && data.colours[variety];
+    return c && c.hex ? `<span class="oa-dot" style="background:${PH.esc(c.hex)}" title="${PH.esc(c.name || "")}"></span>` : "";
+  }
+
+  function paintFarms() {
+    const only = regionFarms(st.get("region"));
+    const list = only ? allFarms.filter((f) => only.includes(f)) : allFarms;
+    const cur = st.get("farm");
+    PH.options("#f-farm", cur && !list.includes(cur) ? list.concat([cur]) : list, cur);
+  }
+  function paintBy() {
+    PH.$$("#f-by [data-value]").forEach((b) => b.classList.toggle("is-on", b.dataset.value === st.get("by")));
+  }
+
+  // rows for the table: per variety and length, or summed per variety; the variety search applies to both
+  function rows() {
+    if (!data) return [];
+    const q = (st.get("q") || "").toLowerCase();
+    let rs = data.rows.filter((r) => !q || (r.variety || "").toLowerCase().includes(q));
+    if (st.get("by") === "variety") {
+      const m = new Map();
+      rs.forEach((r) => {
+        const v = m.get(r.variety) || { variety: r.variety, length: "", ids: new Set(), demand: 0, planned: 0, allocated: 0, on_shelf: 0, short: 0, shelf_short: 0, lengths: 0 };
+        ["demand", "planned", "allocated", "on_shelf", "short", "shelf_short"].forEach((k) => (v[k] += r[k] || 0));
+        (r.order_ids || []).forEach((o) => v.ids.add(o));
+        v.lengths += 1;
+        m.set(r.variety, v);
+      });
+      rs = [...m.values()].map(({ ids, ...v }) => ({ ...v, orders: ids.size, length: PH.fmt.plural(v.lengths, "length") }));
+    }
+    return rs;
+  }
+
+  // varieties down, stem lengths across: demand in each cell, the stems on shelf under it (red where the shelves
+  // cannot cover what is still to allocate)
+  function renderPivot() {
+    const q = (st.get("q") || "").toLowerCase();
+    const src = (data ? data.rows : []).filter((r) => !q || (r.variety || "").toLowerCase().includes(q));
+    const el = PH.$("#t-pivot");
+    if (!src.length) return PH.empty(el, "No orders", "Nothing ordered for these dates.");
+    const lenKey = (l) => parseInt(String(l || "").replace(/\D/g, ""), 10) || 0;
+    const lengths = [...new Set(src.map((r) => r.length))].sort((a, b) => lenKey(a) - lenKey(b));
+    const byVar = new Map();
+    src.forEach((r) => {
+      const v = byVar.get(r.variety) || { variety: r.variety, cells: {}, demand: 0, on_shelf: 0, shelf_short: 0 };
+      v.cells[r.length] = r;
+      v.demand += r.demand || 0; v.on_shelf += r.on_shelf || 0; v.shelf_short += r.shelf_short || 0;
+      byVar.set(r.variety, v);
+    });
+    const vars = [...byVar.values()].sort((a, b) => b.demand - a.demand);
+    const colTotal = (l) => src.filter((r) => r.length === l).reduce((t, r) => t + (r.demand || 0), 0);
+    const cell = (r) => (r && r.demand
+      ? `<td class="oa-cell${r.shelf_short > 0 ? " is-short" : ""}" title="${PH.esc(`Planned ${n(r.planned)} · allocated ${n(r.allocated)} · still to allocate ${n(r.short)}`)}"><b>${n(r.demand)}</b><small>${n(r.on_shelf)}</small></td>`
+      : `<td class="oa-cell"><small>—</small></td>`);
+    PH.set(el, `<div class="ph-table-wrap"><table class="ph-table ph-table--compact oa-pivot">
+      <thead><tr><th>Variety</th>${lengths.map((l) => `<th>${PH.esc(l || "—")}</th>`).join("")}<th>Total</th></tr></thead>
+      <tbody>${vars.map((v) => `<tr><td><span class="oa-v">${dot(v.variety)}${PH.esc(v.variety || "—")}</span></td>${lengths.map((l) => cell(v.cells[l])).join("")}${cell(v)}</tr>`).join("")}</tbody>
+      <tfoot><tr><td>Total</td>${lengths.map((l) => `<td>${n(colTotal(l))}</td>`).join("")}<td>${n(vars.reduce((t, v) => t + v.demand, 0))}</td></tr></tfoot>
+    </table></div>`);
+  }
+
+  function render() {
+    renderPivot();
+    const rs = rows();
+    const t = rs.reduce((a, r) => { ["demand", "planned", "allocated", "on_shelf", "short", "shelf_short"].forEach((k) => (a[k] += r[k] || 0)); return a; },
+      { demand: 0, planned: 0, allocated: 0, on_shelf: 0, short: 0, shelf_short: 0 });
+    const varieties = new Set(rs.map((r) => r.variety)).size;
+    PH.kpis("#kpis", [
+      { label: "Demand", value: n(t.demand), unit: "stems · " + PH.fmt.plural(varieties, "variety", "varieties") },
+      { label: "Planned", value: n(t.planned), unit: (pctOf(t.planned, t.demand) ?? "—") + "% of demand", bar: pctOf(t.planned, t.demand) || 0 },
+      { label: "Allocated", value: n(t.allocated), unit: (pctOf(t.allocated, t.demand) ?? "—") + "% of demand", bar: pctOf(t.allocated, t.demand) || 0, barClass: t.demand && t.allocated >= t.demand ? "good" : "" },
+      { label: "On shelf", value: n(t.on_shelf), unit: "stems" },
+      { label: "Still to allocate", value: n(t.short), unit: (pctOf(t.short, t.demand) ?? "—") + "% of demand" },
+      { label: "Short of the shelves", value: n(t.shelf_short), unit: "stems", barClass: "" },
+    ]);
+    table.update(rs);
+    PH.text("#meta", PH.fmt.plural(rs.length, "row") + " · " + PH.date.label(st.get("from"), st.get("to")));
+    document.getElementById("export").disabled = !rs.length;
+  }
+
+  function load() {
+    const s = st.get(), my = ++seq;
+    PH.kpiSkeleton("#kpis", KPI);
+    PH.skeleton("#t-rows", "rows", 8);
+    PH.skeleton("#t-pivot", "rows", 6);
+    document.getElementById("export").disabled = true;
+    return PH.call(API, { from_date: s.from, to_date: s.to, region: s.region, farm: s.farm })
+      .then((m) => { if (my !== seq) return; data = m; allFarms = [...new Set(allFarms.concat(m.farms || []))].sort(); paintFarms(); render(); PH.markUpdated(); })
+      .catch((e) => { if (my !== seq) return; PH.loadingKpis("#kpis", false); ["#t-rows", "#t-pivot"].forEach((x) => PH.error(x, e.message, () => load())); });
+  }
+
+  st.on((s, changed) => {
+    const only = regionFarms(s.region);
+    if (changed.includes("region") && s.farm && only && !only.includes(s.farm)) return st.set({ farm: "" });
+    paintFarms();
+    paintBy();
+    if (changed.every((c) => c === "q" || c === "by")) return render();
+    load();
+  });
+
+  document.getElementById("export").addEventListener("click", () => {
+    const s = st.get();
+    PH.csv("order_analysis_" + s.from + "_" + s.to + ".csv", rows(),
+      ["variety", "length", "orders", "demand", "planned", "allocated", "on_shelf", "short", "shelf_short"].map((key) => ({ key, label: key })));
+  });
+
+  PH.kpiSkeleton("#kpis", KPI);
+  PH.onRefresh(() => load());
+  PH.ready(() => { paintFarms(); paintBy(); load(); });
+})();
+</script>
+{% endraw %}
+{% endblock %}
