@@ -134,14 +134,25 @@ def get_order_analysis(
 
 	scope = region_core.farms_for(region=region, farm=farm)
 	ordered = sorted({k[0] for k, c in cells.items() if c["demand"] or c["planned"] or c["allocated"]})
-	if ordered and scope != []:
-		for r in stock.bucket_rows(farms=scope, varieties=ordered):
-			c = cell(r.variety, avails_mod._len(r.stem_length))
+	# non-moving: usable stock of the varieties nobody ordered for these dates, per variety and length
+	non_moving = {}
+	ordered_set = set(ordered)
+	if scope != []:
+		for r in stock.bucket_rows(farms=scope):
 			stems = frappe.utils.flt(r.stems)
-			if r.too_old or r.in_discard_request:
-				c["on_shelf_aged"] += stems
-			else:
-				c["on_shelf"] += stems
+			length = avails_mod._len(r.stem_length)
+			usable = not (r.too_old or r.in_discard_request)
+			if r.variety in ordered_set:
+				c = cell(r.variety, length)
+				c["on_shelf" if usable else "on_shelf_aged"] += stems
+			elif usable and stems > 0:
+				n = non_moving.setdefault(
+					(r.variety, length),
+					{"variety": r.variety, "length": length, "stems": 0.0, "buckets": 0, "oldest_days": 0},
+				)
+				n["stems"] += stems
+				n["buckets"] += 1
+				n["oldest_days"] = max(n["oldest_days"], int(r.age_days or 0))
 
 	rows = []
 	for c in cells.values():
@@ -150,7 +161,7 @@ def get_order_analysis(
 		c["order_ids"] = sorted(c["orders"])  # the Variety view counts an order on several lengths once
 		c["orders"] = len(c["orders"])
 		c["short"] = max(0.0, c["demand"] - c["allocated"])
-		c["shelf_short"] = max(0.0, c["demand"] - c["allocated"] - c["on_shelf"])
+		c["shelf_short"] = max(0.0, c["demand"] - c["on_shelf"])
 		rows.append(c)
 	rows.sort(key=lambda c: (c["variety"].lower(), _length_key(c["length"])))
 
@@ -179,6 +190,9 @@ def get_order_analysis(
 		"rows": rows,
 		"totals": totals,
 		"order_lines": order_lines,
+		"non_moving": sorted(
+			non_moving.values(), key=lambda n: (-n["stems"], n["variety"], _length_key(n["length"]))
+		),
 		"opls": [
 			{**o, "varieties": len(o["varieties"]), "orders": len(o["orders"])}
 			for o in sorted(
@@ -187,7 +201,9 @@ def get_order_analysis(
 		],
 		"harvest_days": _harvest_days(from_date, to_date),
 		"farms": sorted({f for fs in region_core.sites().values() for f in fs}),
-		"colours": avails_mod._colours(ordered) if ordered else {},
+		"colours": avails_mod._colours(sorted(ordered_set | {k[0] for k in non_moving}))
+		if (ordered_set or non_moving)
+		else {},
 	}
 
 
@@ -224,7 +240,10 @@ def _supply(cell, cells, from_date, to_date, region, farm):
 				cell(variety, length)[key] += frappe.utils.flt(v.get("harvested"))
 
 	if days and farms:
-		_opening_closing(cell, varieties, farms, frappe.utils.getdate(days[0]["today"]))
+		day = frappe.utils.getdate(days[0]["today"])
+		_opening_closing(cell, varieties, farms, day)
+		if day >= frappe.utils.getdate(frappe.utils.today()):
+			_live_closing(cell, cells, varieties, farms)
 
 	# the Production forecast for each harvest day: the week's forecast for the farms in scope, shared over its seven
 	# days and split by each length's share of the variety's lengths (allocation_playground.expected_detail's rule)
@@ -311,6 +330,21 @@ def get_order_supply(
 		],
 		"harvest_days": _harvest_days(from_date, to_date),
 	}
+
+
+def _live_closing(cell, cells, varieties, farms):
+	"""Today's closing is what is on the shelves now, the stock rows' own count (core/stock.py, the On shelf tile):
+	the Shelving Log the ledger rebuilds from can hold less than the shelves (stints closed or issued down while the
+	bucket is still there). Opening is then the closing taken back over the day's in and out, so they still add up."""
+	from upande_packhouse.api.v2.core import stock
+
+	for c in cells.values():
+		c["closing"] = c["closing_aged"] = 0.0
+	for r in stock.bucket_rows(farms=farms, varieties=sorted(varieties)):
+		c = cell(r.variety, avails_mod._len(r.stem_length))
+		c["closing_aged" if (r.too_old or r.in_discard_request) else "closing"] += frappe.utils.flt(r.stems)
+	for c in cells.values():
+		c["opening"] = max(0.0, c["closing"] - c["day_in"] + c["day_out"])
 
 
 def _opening_closing(cell, varieties, farms, day):
