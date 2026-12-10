@@ -291,9 +291,28 @@ def _match(receipts, shelvings):
 OWN_LEGS = timedelta(minutes=2)
 
 
-def _still_waiting(rows):
+#: where a received bucket went instead of a shelf, by the first stock entry after its receipt
+MOVED_AS = {
+	"Receiving Quarantined": "Quarantined",
+	"Quarantine Rejects": "Quarantined",
+	"Quarantine Accept": "Quarantined",
+	"Remote Transfers": "Trucked to another farm",
+	"Material Transfer": "Moved to another store",
+	"Move To Graded Sold": "Issued",
+	"Issuing From Cold Store": "Issued",
+	"Issue From The Cold Store": "Issued",
+	"Offline Issuing": "Issued",
+	"Discard": "Discarded",
+	"Coldroom Rejects": "Discarded",
+	"Grade B Transfer": "Discarded",
+	"Harvesting": "Harvested again",
+}
+
+
+def _still_waiting(rows, moved=None):
 	"""The unshelved receipts whose bucket is on no shelf and had no stock entry since -- the receipt's own legs
-	(a Kapkolia arrival posts its sale leg seconds after) aside."""
+	(a Kapkolia arrival posts its sale leg seconds after) aside. The others go into `moved` (when given), each with
+	where it went: on a shelf (of another cold room, or with no shelving logged), or its first stock entry since."""
 	if not rows:
 		return rows
 	ids = tuple({r["bucket"] for r in rows})
@@ -304,22 +323,27 @@ def _still_waiting(rows):
 			{"b": ids},
 		)
 	}
-	last_move = {}
-	for b, at in frappe.db.sql(
-		"""SELECT custom_bucket_id, MAX(TIMESTAMP(posting_date, posting_time)) FROM `tabStock Entry`
+	entries = defaultdict(list)  # bucket -> [(at, stock entry type)], oldest first
+	for b, at, t in frappe.db.sql(
+		"""SELECT custom_bucket_id, TIMESTAMP(posting_date, posting_time), stock_entry_type FROM `tabStock Entry`
 		WHERE docstatus = 1 AND custom_bucket_id IN %(b)s
 		  AND stock_entry_type NOT IN ('Receiving', 'Late Receipt')
-		GROUP BY custom_bucket_id""",
+		ORDER BY 2""",
 		{"b": ids},
 	):
-		last_move[b.upper()] = at
+		entries[b.upper()].append((at, t))
 	out = []
 	for r in rows:
 		k = r["bucket"].upper()
-		if k in on_shelf:
+		after = [(at, t) for at, t in entries.get(k, []) if at > r["at"] + OWN_LEGS]
+		if after:
+			# its first stock entry since the receipt says where it went (the shelf it is on now may hold a later fill)
+			if moved is not None:
+				moved.append(dict(r, moved_as=MOVED_AS.get(after[0][1], after[0][1]), moved_at=after[0][0]))
 			continue
-		moved = last_move.get(k)
-		if moved and moved > r["at"] + OWN_LEGS:
+		if k in on_shelf:
+			if moved is not None:
+				moved.append(dict(r, moved_as="On a shelf", moved_at=None))
 			continue
 		out.append(r)
 	return out
@@ -368,7 +392,8 @@ def get_shelving_performance(**kw):
 	# every receipt of the dates picked with no shelving yet, however recent -- and still waiting: a bucket on a
 	# shelf now (anywhere), or moved on since (trucked, quarantined, issued, graded, discarded, harvested again), is
 	# not waiting for a shelf here (the Quality app's Received Not Shelved, same rule). Shelved % still counts them.
-	waiting = _still_waiting([r for r in receipts if not r["shelving"]])
+	moved = []
+	waiting = _still_waiting([r for r in receipts if not r["shelving"]], moved)
 
 	by_room = defaultdict(list)
 	for r in receipts:
@@ -396,6 +421,7 @@ def get_shelving_performance(**kw):
 					1 for r in rs if r["source"] == "Remote Transfers" and r["shelving"]
 				),
 				"waiting": sum(1 for r in waiting if r["farm"] == farm),
+				"moved": sum(1 for r in moved if r["farm"] == farm),
 				"called": calls,
 				"missing": miss_by_farm.get(farm, 0),
 				"missing_pct": _pct(miss_by_farm.get(farm, 0), calls),
@@ -428,7 +454,10 @@ def get_shelving_performance(**kw):
 		if sh and (sh.shelved_by or "") in people:
 			people[sh.shelved_by or ""]["timed"].append(r["minutes"])
 	names = _names(
-		{u for u in people} | {r["received_by"] for r in waiting} | {m.reported_by for m in reported}
+		{u for u in people}
+		| {r["received_by"] for r in waiting}
+		| {r["received_by"] for r in moved}
+		| {m.reported_by for m in reported}
 	)
 	total_harvested = sum(harvested.values())
 	total_shelved = sum(p["buckets"] for p in people.values())
@@ -505,6 +534,16 @@ def get_shelving_performance(**kw):
 		"totals": {
 			**_summary(receipts, target),
 			"waiting": len(waiting),
+			"moved": len(moved),
+			"moved_as": dict(
+				sorted(
+					(
+						(k, sum(1 for r in moved if r["moved_as"] == k))
+						for k in {r["moved_as"] for r in moved}
+					),
+					key=lambda x: -x[1],
+				)
+			),
 			"harvested": total_harvested,
 			"shelved_buckets": total_shelved,
 			"called": sum(x["called"] for x in rooms),
@@ -530,6 +569,19 @@ def get_shelving_performance(**kw):
 				"hours": round((now - r["at"]).total_seconds() / 3600, 1),
 			}
 			for r in sorted(waiting, key=lambda r: r["at"])[:ROW_LIMIT]
+		],
+		"moved": [
+			{
+				"bucket": r["bucket"],
+				"farm": r["farm"],
+				"variety": r["variety"],
+				"stems": r["stems"],
+				"received_at": str(r["at"]),
+				"received_by": names.get(r["received_by"]) or r["received_by"],
+				"moved_as": r["moved_as"],
+				"moved_at": str(r["moved_at"]) if r["moved_at"] else "",
+			}
+			for r in sorted(moved, key=lambda r: r["at"])[:ROW_LIMIT]
 		],
 		"missing": [
 			{

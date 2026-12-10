@@ -1,0 +1,465 @@
+{% extends "templates/web.html" %}
+{% block title %}Loop Tags · Packhouse{% endblock %}
+{% block page_content %}
+{% include "upande_packhouse/templates/includes/packhouse_v2/shell_start.html" %}
+
+<header class="ph-head">
+  <div>
+    <div class="ph-head__eyebrow">Packhouse · Tools</div>
+    <h1 class="ph-head__title">Loop Tags</h1>
+  </div>
+</header>
+
+<div class="lt lt--shell">
+
+  <section class="lt-card lt-form">
+    <label class="lt-field"><span>Farm</span><select id="lt-farm"></select></label>
+    <div class="lt-field"><span>Variety</span>
+      <div class="lt-combo" id="lt-combo">
+        <input id="lt-variety-q" type="text" autocomplete="off" placeholder="Search variety" role="combobox" aria-expanded="false" aria-controls="lt-variety-list" aria-label="Variety">
+        <ul class="lt-combo__list" id="lt-variety-list" role="listbox" hidden></ul>
+      </div>
+    </div>
+    <label class="lt-field lt-field--qty"><span>Tags</span><input id="lt-qty" type="number" inputmode="numeric" min="1" step="1" value="1"></label>
+    <button class="lt-btn lt-btn--primary" id="lt-print" type="button" disabled>Print</button>
+  </section>
+  <div id="lt-why"></div>
+  <div class="lt-main">
+  <section class="lt-card lt-main__tag">
+    <div class="lt-card__head"><h2>Tag</h2><span id="lt-pv-meta"></span></div>
+    <div class="lt-preview" id="lt-preview"></div>
+    <div id="lt-pv-warn"></div>
+  </section>
+    <section class="lt-card lt-main__side is-idle" id="lt-result"></section>
+  </div>
+  <div class="lt-confirm" id="lt-confirm" hidden>
+    <div class="lt-confirm__box">
+      <h3 id="lt-confirm-title"></h3>
+      <p id="lt-confirm-text"></p>
+      <div class="lt-confirm__actions">
+        <button class="lt-btn" id="lt-cancel" type="button">Cancel</button>
+        <button class="lt-btn lt-btn--primary" id="lt-ok" type="button">Print</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<style>
+  /* Loop Tags only: the same page as the site's /loop-tags web page */
+.lt{max-width:1100px;margin:0 auto;padding:24px 16px 96px;font-family:inherit;color:#1c1c1a}
+.lt-head{margin-bottom:16px}
+.lt-eyebrow{font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:#7a776f}
+.lt-head h1{font-size:34px;line-height:1.1;margin:6px 0 0;font-weight:700;letter-spacing:-.02em}
+.lt-filters{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:16px}
+.lt-filters select,.lt-filters input{height:40px;border:1px solid #dedbd2;border-radius:20px;padding:0 16px;background:#fff;font:inherit;min-width:0}
+.lt-filters input{flex:1 1 220px;max-width:320px}
+.lt-card{background:#fff;border:1px solid #ebe8e0;border-radius:16px;padding:18px 20px;margin-bottom:14px}
+.lt-card--flush{padding:0;overflow:hidden}
+.lt-card--flush .lt-card__head{padding:18px 20px 10px}
+.lt-card__head{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-bottom:10px}
+.lt-card__head h2{font-size:17px;margin:0;font-weight:600}
+.lt-card__head span{font-size:12px;color:#7a776f}
+.lt-preview{background:#f4f2ec;border-radius:10px;padding:14px;overflow-x:auto;min-height:70px;display:flex;align-items:center}
+.lt-preview img{display:block;width:100%;min-width:640px;height:auto;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.12)}
+.lt-muted{color:#7a776f}
+.lt-warn{margin-top:10px;padding:8px 12px;border-radius:8px;background:#fff6e0;color:#7a5300;font-size:13px}
+.lt-bad{margin-top:10px;padding:8px 12px;border-radius:8px;background:#fdecea;color:#8a1f11;font-size:13px}
+.lt-wrap{overflow-x:auto}
+.lt-table{width:100%;border-collapse:collapse;font-size:14px}
+.lt-table th{font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:#7a776f;font-weight:500;text-align:left;padding:10px 20px;border-bottom:1px solid #ebe8e0;white-space:nowrap}
+.lt-table td{padding:8px 20px;border-bottom:1px solid #f1efe8;white-space:nowrap}
+.lt-table .num{text-align:right}
+.lt-table tr.is-on td{background:#f4f2ec}
+.lt-qty{width:84px;height:34px;text-align:right;border:1px solid #dedbd2;border-radius:8px;padding:0 8px;font:inherit}
+.lt-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;position:sticky;bottom:12px;z-index:2;box-shadow:0 4px 18px rgba(0,0,0,.08)}
+.lt-bar b{font-size:1.15em}
+.lt-btn{height:40px;padding:0 18px;border-radius:20px;border:1px solid #dedbd2;background:#fff;font:inherit;font-weight:600;cursor:pointer;color:#1c1c1a;text-decoration:none;display:inline-flex;align-items:center}
+.lt-btn--primary{background:#1c1c1a;color:#fff;border-color:#1c1c1a}
+.lt-btn:disabled{opacity:.4;cursor:default}
+.lt-progress{height:6px;border-radius:3px;background:#f1efe8;overflow:hidden;margin-top:8px}
+.lt-progress span{display:block;height:100%;background:#2f6f4f}
+.lt-parts{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+.lt-confirm{position:fixed;inset:0;background:rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;z-index:50;padding:16px}
+.lt-confirm__box{background:#fff;border-radius:16px;padding:22px;max-width:420px;width:100%}
+.lt-confirm__box h3{margin:0 0 8px;font-size:18px}
+.lt-confirm__box p{margin:0 0 18px;color:#4b4943}
+.lt-confirm__actions{display:flex;justify-content:flex-end;gap:8px}
+.lt-form{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px}
+.lt-field{display:flex;flex-direction:column;gap:6px;flex:1 1 200px;min-width:0}
+.lt-field--qty{flex:0 0 110px}
+.lt-field span{font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:#7a776f}
+.lt-field select,.lt-field input{height:42px;border:1px solid #dedbd2;border-radius:10px;padding:0 12px;background:#fff;font:inherit;width:100%;min-width:0}
+.lt-field input{text-align:right}
+#lt-why .lt-bad{margin:0 0 14px}
+.lt-combo{position:relative}
+.lt-combo input{height:42px;border:1px solid #dedbd2;border-radius:10px;padding:0 36px 0 12px;background:#fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%237a776f' stroke-width='2.5'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E") no-repeat right 12px center;font:inherit;width:100%;text-align:left}
+.lt-combo input:focus{outline:none;border-color:#2f6f4f;box-shadow:0 0 0 3px rgba(47,111,79,.15)}
+.lt-combo__list{position:absolute;left:0;right:0;top:calc(100% + 6px);z-index:20;margin:0;padding:6px;list-style:none;background:#fff;border:1px solid #ebe8e0;border-radius:12px;box-shadow:0 12px 32px rgba(0,0,0,.14);max-height:320px;overflow-y:auto}
+.lt-combo__list li{padding:9px 12px;border-radius:8px;cursor:pointer;display:flex;justify-content:space-between;gap:10px;font-size:14px}
+.lt-combo__list li small{color:#7a776f;font-size:12px}
+.lt-combo__list li.is-active{background:#f4f2ec}
+.lt-combo__list li.is-on{font-weight:600;color:#2f6f4f}
+.lt-combo__list li mark{background:#fff1b8;color:inherit;border-radius:2px;padding:0}
+.lt-combo__empty{color:#7a776f;cursor:default!important}
+.lt-combo input{display:block}
+.lt-combo__list li span{text-transform:none;letter-spacing:0;font-size:14px;color:#1c1c1a}
+.lt-combo__list li.is-on span{color:#2f6f4f}
+.lt-combo__list li small{text-transform:none;letter-spacing:0}
+.lt-combo{height:42px}
+.lt-combo input{box-sizing:border-box}
+.lt-form .lt-field{margin:0}
+.lt-preview{justify-content:center}
+.lt-preview img{width:auto;min-width:0;max-width:100%;max-height:560px;margin:0 auto}
+.lt-main{display:grid;grid-template-columns:minmax(0,1fr);gap:14px;align-items:start}
+.lt-main > .lt-card{margin-bottom:0}
+.lt-main__side{position:sticky;top:16px}
+.lt-main__side .lt-parts{flex-direction:column}
+.lt-main__side .lt-btn{justify-content:center;width:100%}
+.lt-main__side .lt-card__head{flex-direction:column;align-items:flex-start;gap:4px}
+.lt-main__side .lt-card__head h2{white-space:nowrap}
+.lt-main{grid-template-columns:300px minmax(0,1fr)}
+.lt-main__tag .lt-preview{padding:12px}
+.lt-main__tag .lt-card__head{flex-direction:column;align-items:flex-start;gap:2px}
+.lt-main__side{max-width:420px}
+@media (max-width:640px){.lt-main{grid-template-columns:minmax(0,1fr)}.lt-main__side{max-width:none}}
+.lt-main__side.is-idle{opacity:.55}
+.lt-main__side.is-idle .lt-btn:disabled{opacity:1;background:#c9c6be;border-color:#c9c6be;color:#fff}
+  .lt--shell{max-width:none;margin:0;padding:0}
+</style>
+
+{% include "upande_packhouse/templates/includes/packhouse_v2/shell_end.html" %}
+{% raw %}
+<script>
+(function () {
+  "use strict";
+  var API = "/api/method/upande_packhouse.api.v2.label_manager.";
+  var TEMPLATE = "Loop tag Karen Roses 200x20";
+  // the tag is designed along its length (200 x 25 mm) and turned a quarter for the printer, long side as height
+  var ROTATE = 90;
+  var PDFLIB = "https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js";
+  var pdfLib = null;
+  function loadPdfLib() {
+    if (window.PDFLib) return Promise.resolve(window.PDFLib);
+    if (pdfLib) return pdfLib;
+    pdfLib = new Promise(function (resolve, reject) {
+      var sc = document.createElement("script");
+      sc.src = PDFLIB;
+      sc.onload = function () { resolve(window.PDFLib); };
+      sc.onerror = function () { pdfLib = null; reject(new Error("Could not load the PDF tool")); };
+      document.head.appendChild(sc);
+    });
+    return pdfLib;
+  }
+  // the batch PDF with every page turned, downloaded as a file
+  function turnedPdf(url, name) {
+    return Promise.all([loadPdfLib(), fetch(url, { credentials: "same-origin" }).then(function (r) { if (!r.ok) throw new Error("Could not fetch the PDF"); return r.arrayBuffer(); })])
+      .then(function (x) {
+        var L = x[0];
+        return L.PDFDocument.load(x[1]).then(function (doc) {
+          doc.getPages().forEach(function (pg) { pg.setRotation(L.degrees((pg.getRotation().angle + ROTATE) % 360)); });
+          return doc.save();
+        });
+      })
+      .then(function (bytes) {
+        var a = document.createElement("a");
+        a.href = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+        a.download = name;
+        document.body.appendChild(a); a.click();
+        setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+      });
+  }
+  // the preview turned the same way as the print
+  function turnedImage(src) {
+    return new Promise(function (resolve) {
+      var im = new Image();
+      im.onload = function () {
+        var c = document.createElement("canvas");
+        c.width = im.height; c.height = im.width;
+        var g = c.getContext("2d");
+        g.translate(c.width / 2, c.height / 2);
+        g.rotate((ROTATE * Math.PI) / 180);
+        g.drawImage(im, -im.width / 2, -im.height / 2);
+        resolve(c.toDataURL("image/png"));
+      };
+      im.onerror = function () { resolve(src); };
+      im.src = src;
+    });
+  }
+  // the Roses business unit's farms: the farms that harvest roses (Production Settings > Shelf Locations)
+  // the Roses farms: every farm of the packhouse sites (Production Settings, the page's PH_REGIONS)
+  var ROSE_FARMS = [].concat.apply([], Object.keys(window.PH_REGIONS || {}).map(function (k) { return window.PH_REGIONS[k]; }));
+  var TERMINAL = ["Done", "Failed", "Cancelled"];
+  var boot = null, design = null, rows = [], farm = "", key = null, busy = false, pvTimer = null, pvSeq = 0;
+  var $ = function (id) { return document.getElementById(id); };
+  var esc = function (s) { return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) { return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]; }); };
+  var num = function (v) { return (v || 0).toLocaleString("en-US"); };
+  var plural = function (n, one, many) { return num(n) + " " + (n === 1 ? one : many || one + "s"); };
+  var toInt = function (v) { var n = parseInt(String(v).replace(/[^\d]/g, ""), 10); return isNaN(n) ? 0 : n; };
+  var uuid = function () { return window.crypto && crypto.randomUUID ? crypto.randomUUID() : "k" + Date.now().toString(36) + Math.random().toString(36).slice(2, 12); };
+
+  function serverError(j, status) {
+    try {
+      if (j && j._server_messages) return JSON.parse(j._server_messages).map(function (m) { try { return JSON.parse(m).message; } catch (e) { return m; } }).join(" ").replace(/<[^>]+>/g, "");
+      if (j && j.exception) return String(j.exception).split(":").slice(1).join(":").trim();
+    } catch (e) { /* fall through */ }
+    return status === 403 ? "Log in to print loop tags." : "Could not reach the server.";
+  }
+  function handle(r) {
+    return r.json().catch(function () { return {}; }).then(function (j) {
+      if (!r.ok) throw new Error(serverError(j, r.status));
+      var m = j.message;
+      if (m && typeof m === "object" && m.success === false) throw new Error(m.error || m.message || "Request failed");
+      return m;
+    });
+  }
+  function get(m, args) {
+    var qs = new URLSearchParams(args || {}).toString();
+    return fetch(API + m + (qs ? "?" + qs : ""), { credentials: "same-origin", headers: { Accept: "application/json" } }).then(handle);
+  }
+  function post(m, args) {
+    var body = new URLSearchParams();
+    Object.keys(args || {}).forEach(function (k) { var v = args[k]; body.append(k, typeof v === "object" ? JSON.stringify(v) : String(v)); });
+    return fetch(API + m, {
+      method: "POST", credentials: "same-origin", body: body,
+      headers: { Accept: "application/json", "X-Frappe-CSRF-Token": (window.frappe && frappe.csrf_token) || "" },
+    }).then(handle);
+  }
+
+  var farmOf = function (name) { return ((boot && boot.farms) || []).filter(function (f) { return f.name === name; })[0]; };
+  var rowOf = function () { return rows.filter(function (r) { return r.variety === variety; })[0]; };
+  var qty = function () { return toInt($("lt-qty").value); };
+  var variety = "";
+
+  function spec(n) {
+    var r = rowOf();
+    return { rows: r ? [{ farm: farm, variety: r.variety, bunch_size: r.bunch_size, qty: n }] : [] };
+  }
+
+  // the tag as it prints, from the printer's own renderer; the farm's code written in, as the printed tag has it
+  function preview(delay) {
+    clearTimeout(pvTimer);
+    pvTimer = setTimeout(function () {
+      if (!design || !rowOf()) return;
+      var my = ++pvSeq;
+      var f = farmOf(farm);
+      var d = JSON.parse(JSON.stringify(design));
+      (d.lines || []).forEach(function (ln) { if (f && f.farm_code) ln.text = ln.text.split("{farm_code}").join(f.farm_code); });
+      post("preview", { label_type: "bunch", design: d, spec: spec(1) })
+        .then(function (m) {
+          if (my !== pvSeq) return;
+          turnedImage(m.image).then(function (src) { if (my === pvSeq) $("lt-preview").innerHTML = '<img alt="Loop tag" src="' + src + '">'; });
+          $("lt-pv-meta").textContent = m.label_mm.slice().reverse().join(" × ") + " mm · QR " + m.qr_mm + " mm";
+          $("lt-pv-warn").innerHTML = (m.warnings || []).map(function (w) { return '<div class="lt-warn">' + esc(w) + "</div>"; }).join("");
+        })
+        .catch(function () {});
+    }, delay == null ? 150 : delay);
+  }
+
+  function paintBar() {
+    var f = farmOf(farm), why = "";
+    if (!boot) why = "";
+    else if (!boot.can_write) why = "You can view tags but not print them.";
+    else if (!design) why = TEMPLATE + " is not set up.";
+    else if (f && !f.farm_code) why = f.name + " has no Farm Code on its Farm record.";
+    else if (boot && farm && !rows.length) why = "No varieties planted in " + farm + "'s greenhouses.";
+    $("lt-why").innerHTML = why ? '<div class="lt-bad">' + esc(why) + "</div>" : "";
+    $("lt-print").disabled = busy || !!why || !rowOf() || qty() <= 0;
+  }
+
+  // searchable variety picker: type to filter, arrows + Enter or click to choose
+  var active = 0, shown = [];
+  function mark(text, ql) {
+    var i = ql ? text.toLowerCase().indexOf(ql) : -1;
+    if (i < 0) return esc(text);
+    return esc(text.slice(0, i)) + "<mark>" + esc(text.slice(i, i + ql.length)) + "</mark>" + esc(text.slice(i + ql.length));
+  }
+  function openList(show) {
+    $("lt-variety-list").hidden = !show;
+    $("lt-variety-q").setAttribute("aria-expanded", show ? "true" : "false");
+  }
+  function paintList() {
+    var inp = $("lt-variety-q"), ql = inp.value === variety ? "" : inp.value.trim().toLowerCase();
+    shown = rows.filter(function (r) { return !ql || r.variety.toLowerCase().indexOf(ql) >= 0; });
+    if (active >= shown.length) active = 0;
+    $("lt-variety-list").innerHTML = shown.length
+      ? shown.map(function (r, i) {
+          return '<li role="option" data-i="' + i + '" class="' + (i === active ? "is-active " : "") + (r.variety === variety ? "is-on" : "") + '"><span>' + mark(r.variety, ql) + "</span>" + (r.bunch_size ? "<small>" + esc(r.bunch_size) + "</small>" : "") + "</li>";
+        }).join("")
+      : '<li class="lt-combo__empty">No variety matches</li>';
+    var a = $("lt-variety-list").querySelector(".is-active");
+    if (a && a.scrollIntoView) a.scrollIntoView({ block: "nearest" });
+  }
+  function pick(v) {
+    variety = v;
+    $("lt-variety-q").value = v;
+    openList(false);
+    key = null; paintBar(); preview(0);
+  }
+  function paintVarieties() {
+    $("lt-variety-q").value = variety;
+    active = Math.max(0, rows.map(function (r) { return r.variety; }).indexOf(variety));
+    paintList();
+  }
+
+  // a farm with no spray roses (Kaptumbo grows standards): every variety planted in its greenhouses, with the item's
+  // bunch size
+  function rest(doctype, fields, filters) {
+    var qs = new URLSearchParams({ fields: JSON.stringify(fields), filters: JSON.stringify(filters), limit_page_length: 0 });
+    return fetch("/api/resource/" + encodeURIComponent(doctype) + "?" + qs.toString(), { credentials: "same-origin", headers: { Accept: "application/json" } })
+      .then(handle_rest);
+  }
+  function handle_rest(r) {
+    return r.json().catch(function () { return {}; }).then(function (j) {
+      if (!r.ok) throw new Error(serverError(j, r.status));
+      return j.data || [];
+    });
+  }
+  function plantedVarieties(f) {
+    return rest("Greenhouse", ["`tabGreenhouse Variety`.variety"], [["farm", "=", f]])
+      .then(function (gv) {
+        var names = gv.map(function (x) { return x.variety; }).filter(function (v, i, a) { return v && a.indexOf(v) === i; });
+        if (!names.length) return [];
+        return rest("Item", ["name", "sales_uom"], [["name", "in", names]]).then(function (items) {
+          return items.map(function (it) { return { variety: it.name, bunch_size: it.sales_uom || "" }; })
+            .sort(function (a, b) { return a.variety.localeCompare(b.variety); });
+        });
+      });
+  }
+
+  function loadFarm() {
+    rows = [];
+    $("lt-variety-q").value = ""; $("lt-variety-q").placeholder = "Loading…";
+    idleResult();
+    paintBar();
+    if (!farm) return;
+    var my = farm;
+    get("bunch_table", { farm: farm, with_length: 0 })
+      .then(function (m) {
+        var spray = (m.rows || []).map(function (r) { return { variety: r.variety, bunch_size: r.bunch_size }; });
+        return spray.length ? spray : plantedVarieties(farm);
+      })
+      .then(function (list) {
+        if (my !== farm) return;
+        rows = list;
+        if (!rowOf()) variety = rows.length ? rows[0].variety : "";
+        $("lt-variety-q").placeholder = "Search variety";
+        paintVarieties(); paintBar(); preview(0);
+      })
+      .catch(function (e) { $("lt-why").innerHTML = '<div class="lt-bad">' + esc(e.message) + "</div>"; });
+  }
+
+  function confirmPrint(n) {
+    return new Promise(function (resolve) {
+      $("lt-confirm-title").textContent = "Print " + num(n) + " loop tag" + (n === 1 ? "" : "s") + "?";
+      $("lt-confirm-text").textContent = variety + " · " + farm + ". Reserves " + num(n) + " new bunch numbers.";
+      $("lt-confirm").hidden = false;
+      var done = function (v) { $("lt-confirm").hidden = true; $("lt-ok").onclick = $("lt-cancel").onclick = null; resolve(v); };
+      $("lt-ok").onclick = function () { done(true); };
+      $("lt-cancel").onclick = function () { done(false); };
+    });
+  }
+
+  // before a print the panel is there, greyed out, its download not yet possible
+  function idleResult() {
+    var el = $("lt-result");
+    el.classList.add("is-idle");
+    el.innerHTML = '<div class="lt-card__head"><h2>Download</h2><span>0 tags</span></div><div class="lt-parts"><button type="button" class="lt-btn lt-btn--primary" disabled>Download PDF</button></div>';
+  }
+  function showBatch(b) {
+    var el = $("lt-result");
+    el.classList.remove("is-idle");
+    var pct = b.total ? Math.round((100 * (b.rendered || 0)) / b.total) : 0;
+    var parts = (b.parts || []).map(function (p, i) {
+      return '<button type="button" class="lt-btn lt-btn--primary" data-url="' + esc(p.url) + '" data-name="' + esc(b.name + (b.parts.length > 1 ? "-" + (i + 1) : "") + ".pdf") + '">' + (b.parts.length > 1 ? "Part " + (i + 1) + " · " + num(p.labels) + " tags" : "Download PDF") + "</button>";
+    }).join("");
+    el.innerHTML = '<div class="lt-card__head"><h2>' + esc(b.name) + "</h2><span>" + esc(b.status) + " · " + num(b.rendered) + " of " + num(b.total) +
+      (b.first_code ? " · " + esc(b.first_code) + (b.last_code && b.last_code !== b.first_code ? " to " + esc(b.last_code) : "") : "") + "</span></div>" +
+      (b.status === "Done" ? "" : '<div class="lt-progress"><span style="width:' + pct + '%"></span></div>') +
+      (b.error ? '<div class="lt-bad">' + esc(b.error) + "</div>" : "") +
+      (parts ? '<div class="lt-parts">' + parts + "</div>" : "");
+    el.querySelectorAll("button[data-url]").forEach(function (btn) {
+      btn.addEventListener("click", function () {
+        var label = btn.textContent;
+        btn.disabled = true; btn.textContent = "Preparing…";
+        turnedPdf(btn.dataset.url, btn.dataset.name)
+          .catch(function (e) { el.insertAdjacentHTML("beforeend", '<div class="lt-bad">' + esc(e.message) + "</div>"); })
+          .then(function () { btn.disabled = false; btn.textContent = label; });
+      });
+    });
+  }
+
+  function follow(name, tries) {
+    post("step", { name: name })
+      .then(function (b) {
+        showBatch(b);
+        if (TERMINAL.indexOf(b.status) < 0) return follow(name);
+        busy = false;
+        if (b.status === "Done") key = null;
+        paintBar();
+      })
+      .catch(function () {
+        if ((tries || 0) < 3) return setTimeout(function () { follow(name, (tries || 0) + 1); }, 1500);
+        busy = false; paintBar();
+      });
+  }
+
+  function start() {
+    idleResult();
+    loadPdfLib().catch(function () {});
+    $("lt-farm").addEventListener("change", function () { farm = $("lt-farm").value; key = null; loadFarm(); });
+    var vq = $("lt-variety-q"), vl = $("lt-variety-list");
+    vq.addEventListener("focus", function () { vq.select(); active = 0; paintList(); openList(true); });
+    vq.addEventListener("input", function () { active = 0; paintList(); openList(true); });
+    vq.addEventListener("keydown", function (e) {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        if (vl.hidden) openList(true);
+        active = (active + (e.key === "ArrowDown" ? 1 : -1) + shown.length) % Math.max(shown.length, 1);
+        paintList();
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        if (shown[active]) pick(shown[active].variety);
+      } else if (e.key === "Escape") {
+        vq.value = variety; openList(false);
+      }
+    });
+    vl.addEventListener("mousedown", function (e) {
+      var li = e.target.closest("li[data-i]");
+      if (!li) return;
+      e.preventDefault();
+      pick(shown[+li.dataset.i].variety);
+    });
+    vq.addEventListener("blur", function () { setTimeout(function () { vq.value = variety; openList(false); }, 120); });
+    $("lt-qty").addEventListener("input", function () { key = null; paintBar(); });
+    $("lt-print").addEventListener("click", function () {
+      var n = qty();
+      if (!n || busy || !rowOf()) return;
+      confirmPrint(n).then(function (ok) {
+        if (!ok) return;
+        key = key || uuid();
+        busy = true; paintBar();
+        post("create", { label_type: "bunch", spec: spec(n), design: design, layout: {}, template: TEMPLATE, request_key: key })
+          .then(function (b) { showBatch(b); follow(b.name); })
+          .catch(function (e) { busy = false; paintBar(); $("lt-result").classList.remove("is-idle"); $("lt-result").innerHTML = '<div class="lt-bad">' + esc(e.message) + "</div>"; });
+      });
+    });
+    get("bootstrap")
+      .then(function (m) {
+        boot = m;
+        var t = (m.templates || []).filter(function (x) { return x.template_name === TEMPLATE && x.label_type === "bunch"; })[0];
+        design = t ? t.design : null;
+        var farms = (m.farms || []).map(function (f) { return f.name; }).filter(function (f) { return !ROSE_FARMS.length || ROSE_FARMS.indexOf(f) >= 0; });
+        farm = farms.indexOf("Karen") >= 0 ? "Karen" : farms[0] || "";
+        $("lt-farm").innerHTML = farms.map(function (f) { return "<option" + (f === farm ? " selected" : "") + ">" + esc(f) + "</option>"; }).join("");
+        if (!design) $("lt-preview").innerHTML = '<span class="lt-muted">' + esc(TEMPLATE) + " is not set up.</span>";
+        loadFarm();
+      })
+      .catch(function (e) { $("lt-why").innerHTML = '<div class="lt-bad">' + esc(e.message) + "</div>"; });
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
+  else start();
+})();
+
+</script>
+{% endraw %}
+{% endblock %}

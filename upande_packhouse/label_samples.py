@@ -18,6 +18,8 @@ import frappe
 from upande_packhouse.api.v2.label_print import render
 
 SAMPLE_DESCRIPTION = "Sample design shipped with Upande Packhouse"
+#: the Karen Roses loop tag: QR on the left; variety, farm code and the Karen Roses logo beside it (the Loop Tags page)
+LOOP_TAG_TEMPLATE = "Loop tag Karen Roses 200x20"
 CROP = {"x": 0, "y": 0, "w": 1, "h": 1}
 
 
@@ -47,6 +49,43 @@ def _logo_url():
 	return None
 
 
+def _company_logo(company):
+	"""`company`'s logo when its file is there, else the first readable company logo."""
+	url = (
+		frappe.db.get_value("Company", company, "company_logo")
+		if frappe.db.exists("Company", company)
+		else None
+	)
+	if url and frappe.db.exists("File", {"file_url": url}):
+		return url
+	return _logo_url()
+
+
+def loop_tag_design(logo):
+	"""Laid out along the tag (200 x 25 mm): at the far end the QR, beside it the variety, the farm code and, under
+	them, the logo, right-aligned against the QR. The third line is blank: it keeps the logo's band clear and sizes
+	the two text lines above it. The Loop Tags page turns each page a quarter for the printer (long side as height)."""
+	return {
+		"page": {"w": 200, "h": 25},
+		"margin": 2,
+		"qr": {"size": 21, "ec": "L"},
+		"layout": {
+			"text_position": "left",
+			"gap": 3,
+			"align": "start",
+			"text_align": "right",
+			"group": "end",
+			"line_gap": 0.3,
+		},
+		"lines": [
+			{"text": "{variety}", "scale": 1.0, "bold": False, "upper": False, "size": 0},
+			{"text": "{farm_code}", "scale": 1.0, "bold": False, "upper": False, "size": 0},
+			{"text": " ", "scale": 1.6, "bold": False, "upper": False, "size": 0},
+		],
+		"images": [_image(logo, x=145, y=15.1, w=29, h=8.2)] if logo else [],
+	}
+
+
 def _image(logo, **overrides):
 	return dict(
 		{"file": logo, "x": 2, "y": 2, "w": 40, "h": 16, "fit": "contain", "crop": CROP, "opacity": 100},
@@ -74,7 +113,7 @@ def _loop_layout():
 	}
 
 
-def sample_designs(logo):
+def sample_designs(logo, karen_logo=None):
 	"""The shipped sample designs as (name, label_type, design) tuples."""
 	img = [_image(logo)] if logo else []
 	loop = _loop_layout()
@@ -98,6 +137,7 @@ def sample_designs(logo):
 		],
 	}
 	return [
+		(LOOP_TAG_TEMPLATE, "bunch", loop_tag_design(karen_logo or logo)),
 		("Loop tag 200x20", "bunch", dict(loop, images=img)),
 		(
 			"Loop tag branded numbered 200x20",
@@ -182,7 +222,7 @@ def ensure_sample_label_templates():
 		return []
 	logo = _logo_url()
 	created = []
-	for name, label_type, design in sample_designs(logo):
+	for name, label_type, design in sample_designs(logo, _company_logo("Karen Roses")):
 		if frappe.db.exists("Label Template", name):
 			continue
 		d = render.normalize_design(design, label_type)

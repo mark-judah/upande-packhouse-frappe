@@ -106,10 +106,20 @@ def sample_ctxs(label_type, spec):
 	try:
 		if label_type == "bunch":
 			rows = [r for r in (spec or {}).get("rows") or [] if cint(r.get("qty")) > 0][:300]
+			# each row's own farm code, as it prints (the sample's code belongs to another farm)
+			codes = dict(
+				frappe.get_all(
+					"Farm",
+					filters={"name": ["in", list({r.get("farm") for r in rows if r.get("farm")}) or [""]]},
+					fields=["name", "farm_code"],
+					as_list=True,
+				)
+			)
 			out = []
 			for r in rows:
 				base = dict(lp_types.TYPES["bunch"]["sample"])
 				base.update({k: r.get(k) or base[k] for k in ("variety", "bunch_size", "farm")})
+				base["farm_code"] = codes.get(r.get("farm")) or base["farm_code"]
 				# a length only when the batch prints one
 				base["stem_length"] = r.get("stem_length") or ""
 				out.append(base)
