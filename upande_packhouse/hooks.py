@@ -149,6 +149,7 @@ website_route_rules = [
 	{"from_route": "/packhouse-dashboard-v2/sales-order-v2", "to_route": "sales-order-v2"},
 	{"from_route": "/packhouse-dashboard-v2/sales-settings-v2", "to_route": "sales-settings-v2"},
 	{"from_route": "/packhouse-dashboard-v2/label-print-manager-v2", "to_route": "label-print-manager-v2"},
+	{"from_route": "/packhouse-dashboard-v2/loop-tags-v2", "to_route": "loop-tags-v2"},
 	{"from_route": "/packhouse-dashboard-v2/variety-tree-v2", "to_route": "variety-tree-v2"},
 	{"from_route": "/packhouse-dashboard-v2/price-lists-v2", "to_route": "price-lists-v2"},
 	{
