@@ -4653,14 +4653,17 @@ def processing_farms(sales_order, sois, location=None):
 HANDED_ON = ("Revised", "Line changed")
 
 
-def planned_stems(sois):
+def planned_stems(sois, delivery_passed=False):
 	"""{sales_order_item: stems Allocation Planning confirmed for it}: its live confirmations and the ones
 	already allocated (fulfilled, or released as allocated) -- so a line allocated part of the way still aims at
 	what was planned, not at what was ordered. Lines never planned are left out. In a planning pass each line is
-	read once."""
+	read once. delivery_passed: also the plans released only because the delivery date passed (what a past day
+	planned, for reporting; allocation leaves them out)."""
 	sois = [s for s in sois or [] if s]
 	if not sois:
 		return {}
+	if delivery_passed:
+		return _planned_stems_read(sois, delivery_passed=True)
 	memo = planning_memo("planned_stems")
 	if memo is not None:
 		ask = [x for x in sois if x not in memo]
@@ -4672,14 +4675,15 @@ def planned_stems(sois):
 	return _planned_stems_read(sois)
 
 
-def _planned_stems_read(sois):
+def _planned_stems_read(sois, delivery_passed=False):
+	released = ("Allocated", "Delivery passed") if delivery_passed else ("Allocated",)
 	raw = {
 		soi: flt(stems)
 		for soi, stems in frappe.db.sql(
 			# a confirmation revised or redone after the line changed hands its plan to the new one: what it had
 			# allocated stays the line's (Update Items, then Revise: 1,774 allocated of 1,974, 2,174 more planned)
 			"""SELECT sales_order_item, SUM(CASE
-			        WHEN status IN %(kept)s OR (status = 'Released' AND release_reason = 'Allocated') THEN stems
+			        WHEN status IN %(kept)s OR (status = 'Released' AND release_reason IN %(released_whole)s) THEN stems
 			        WHEN status = 'Released' AND release_reason IN %(handed_on)s THEN fulfilled_stems
 			        ELSE 0 END)
 			FROM `tabAllocation Confirmation`
@@ -4690,7 +4694,8 @@ def _planned_stems_read(sois):
 				"s": tuple(sois),
 				"kept": (*allocation_plan.LIVE, "Fulfilled"),
 				"handed_on": HANDED_ON,
-				"released": ("Allocated", *HANDED_ON),
+				"released_whole": released,
+				"released": (*released, *HANDED_ON),
 			},
 		)
 		if flt(stems) > 0

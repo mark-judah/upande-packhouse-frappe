@@ -774,7 +774,7 @@ def get_orders_workflow(
 	# stems Allocation Planning set for each line, in whole boxes (never past what was ordered)
 	from upande_packhouse.upande_packhouse.page.sales_allocation_v2.sales_allocation_v2 import planned_stems
 
-	plan = planned_stems([ln.name for ln in lines])
+	plan = planned_stems([ln.name for ln in lines], delivery_passed=True)
 	# a line with no pick list yet carries the team Allocation Planning gave it: the team filter finds it too
 	from upande_packhouse.allocation_plan import planned_teams
 
