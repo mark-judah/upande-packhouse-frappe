@@ -151,6 +151,8 @@ def on_submit(doc, method=None):
 		return
 	choose_sales_farm(doc)
 	make_pick_lists(doc)
+	# the webstore sells from shelf_stock: what this order took is gone
+	frappe.cache.delete_value(SHELF_STOCK_KEY)
 
 
 #: The location whose sales farms pack Quality B orders (Kapkolia and the farms trucking to it). Karen is left out
@@ -260,35 +262,56 @@ def grade_b_buckets(item_code, farms):
 	"""[{bucket_id, farm, shelf, stem_length, warehouse, free, moved_on}] for `item_code` at `farms`: buckets in
 	Grade B (on an approved Discard Request, moved, not discarded) and still on a shelf there, with the stems no
 	other order holds -- oldest Grade B first."""
+	return _grade_b_free(farms, item_code)
+
+
+def _grade_b_free(farms, item_code=None):
+	"""grade_b_buckets for one variety, or for every variety (each row carries its `variety`) when `item_code` is
+	None."""
+	params = {"farms": tuple(farms) or ("",)}
+	item_cond = ""
+	if item_code:
+		item_cond = "AND drb.variety = %(item)s"
+		params["item"] = item_code
+	# a bucket's stems of a length on a farm's shelves are summed: it can have more than one Shelf Item row
+	# nosemgrep: frappe-sql-format-injection -- item_cond is a fixed SQL fragment; every value is bound
 	rows = frappe.db.sql(
-		"""SELECT drb.bucket_id, drb.grade_b_warehouse AS warehouse, drb.grade_b_qty, drb.grade_b_moved_on AS moved_on,
-		          si.parent AS shelf, sh.farm, si.stem_length, si.stem_qty
+		f"""SELECT drb.bucket_id, drb.variety, drb.grade_b_warehouse AS warehouse, drb.grade_b_qty,
+		          drb.grade_b_moved_on AS moved_on, si.parent AS shelf, si.farm, si.stem_length, si.stem_qty
 		FROM `tabDiscard Request Bucket` drb
 		JOIN `tabDiscard Request` dr ON dr.name = drb.parent AND dr.docstatus = 1
-		JOIN `tabShelf Item` si ON si.bucket_id = drb.bucket_id AND si.variety = %(item)s
-		JOIN `tabShelf` sh ON sh.name = si.parent
+		JOIN (
+			SELECT si.bucket_id, si.variety, si.stem_length, sh.farm, MIN(si.parent) AS parent,
+			       SUM(si.stem_qty) AS stem_qty
+			FROM `tabShelf Item` si JOIN `tabShelf` sh ON sh.name = si.parent
+			WHERE sh.farm IN %(farms)s
+			GROUP BY si.bucket_id, si.variety, si.stem_length, sh.farm
+		) si ON si.bucket_id = drb.bucket_id AND si.variety = drb.variety
 		WHERE drb.parenttype = 'Discard Request' AND IFNULL(drb.grade_b_entry, '') != ''
-		  AND IFNULL(drb.discarded, 0) = 0 AND drb.variety = %(item)s AND sh.farm IN %(farms)s
-		ORDER BY drb.grade_b_moved_on ASC, drb.bucket_id""",
-		{"item": item_code, "farms": tuple(farms) or ("",)},
+		  AND IFNULL(drb.discarded, 0) = 0 {item_cond}
+		ORDER BY drb.grade_b_moved_on ASC, drb.bucket_id, si.farm""",
+		params,
 		as_dict=True,
 	)
+	if not rows:
+		return []
+	held = defaultdict(float)
+	for bucket_id, item, length, qty in frappe.db.sql(
+		"""SELECT bas.bucket_id, bas.item_code, IFNULL(bas.stem_length, ''), SUM(ba.quantity_allocated)
+		FROM `tabBucket Allocations` ba
+		JOIN `tabBucket Allocation Status` bas ON bas.name = ba.parent
+		WHERE bas.bucket_id IN %(buckets)s AND IFNULL(ba.cancelled, 0) = 0 AND IFNULL(ba.issued, 0) = 0
+		GROUP BY bas.bucket_id, bas.item_code, IFNULL(bas.stem_length, '')""",
+		{"buckets": tuple({r.bucket_id for r in rows})},
+	):
+		held[(str(bucket_id).upper(), item, length)] += flt(qty)
 	out, seen = [], set()
 	for r in rows:
-		key = (str(r.bucket_id).upper(), r.stem_length or "")
+		key = (str(r.bucket_id).upper(), r.variety, r.stem_length or "")
 		if key in seen:
 			continue
 		seen.add(key)
-		held = flt(
-			frappe.db.sql(
-				"""SELECT SUM(ba.quantity_allocated) FROM `tabBucket Allocations` ba
-				JOIN `tabBucket Allocation Status` bas ON bas.name = ba.parent
-				WHERE bas.bucket_id = %s AND bas.item_code = %s AND IFNULL(bas.stem_length, '') = %s
-				  AND IFNULL(ba.cancelled, 0) = 0 AND IFNULL(ba.issued, 0) = 0""",
-				(r.bucket_id, item_code, r.stem_length or ""),
-			)[0][0]
-		)
-		free = min(flt(r.grade_b_qty) or flt(r.stem_qty), flt(r.stem_qty)) - held
+		free = min(flt(r.grade_b_qty) or flt(r.stem_qty), flt(r.stem_qty)) - held[key]
 		if free > 0:
 			out.append({**r, "free": free})
 	return out
@@ -344,6 +367,69 @@ def quality_b_buckets(item_code, farms, aged):
 			}
 		)
 	return out
+
+
+def quality_b_stock_farms():
+	"""The farms a Quality B order may take stems from: each Quality B sales farm (Production Settings > Quality B
+	Sales Farm when set) and the farms of its location, as make_pick_lists takes them."""
+	from upande_packhouse.upande_packhouse.page.sales_allocation_v2 import sales_allocation_v2 as sa
+
+	by_location = sa._get_production_config().get("farms_by_location") or {}
+	fixed = frappe.get_cached_doc("Production Settings").get("quality_b_sales_farm")
+	farms = []
+	for hub in [fixed] if fixed else quality_b_sales_farms():
+		for farm in [hub, *(by_location.get(hub) or [])]:
+			if farm and farm not in farms:
+				farms.append(farm)
+	return farms
+
+
+SHELF_STOCK_KEY = "upande_packhouse:quality_b_shelf_stock"
+
+
+def shelf_stock():
+	"""{variety: stems} a Quality B order can take now: the free stems of the buckets quality_b_buckets offers
+	(Grade B buckets and aged buckets still on a shelf at the Quality B farms). Kept a minute, since every
+	storefront page asks for it."""
+	if getattr(frappe.local, "quality_b_shelf_stock", None) is not None:
+		return frappe.local.quality_b_shelf_stock
+	stock = frappe.cache.get_value(SHELF_STOCK_KEY)
+	if stock is None:
+		stock = _read_shelf_stock()
+		frappe.cache.set_value(SHELF_STOCK_KEY, stock, expires_in_sec=60)
+	frappe.local.quality_b_shelf_stock = stock
+	return stock
+
+
+def _read_shelf_stock():
+	from upande_packhouse.upande_packhouse.page.sales_allocation_v2 import sales_allocation_v2 as sa
+
+	farms = quality_b_stock_farms()
+	if not farms:
+		return {}
+	free = {}  # (bucket, variety, length) -> stems
+	for b in _grade_b_free(farms):
+		free[(b["bucket_id"], b["variety"], b["stem_length"] or "")] = flt(b["free"])
+	seen = {(str(k[0]).upper(), k[1], k[2]) for k in free}
+	for r in aged_stock(farms):
+		key = (str(r.bucket_id).upper(), r.variety, r.stem_length or "")
+		if r.shelf_farm in farms and key not in seen:
+			seen.add(key)
+			free[(r.bucket_id, r.variety, r.stem_length or "")] = flt(r.qb_free)
+	# stems a Pending Allocation holds are no order's to take, as make_pick_lists leaves them
+	pending = sa.pending_holds(list({k[0] for k in free}))
+	stock = defaultdict(float)
+	for key, stems in free.items():
+		stems -= sum(q for _so, q in pending.get(key, []))
+		if stems > 0:
+			stock[key[1]] += stems
+	return dict(stock)
+
+
+def webstore_stock_qty(item_code):
+	"""Stems of `item_code` the webstore may sell -- the `webstore_stock_qty` hook: Quality B shelf stock, not the
+	Grade B warehouses' balance."""
+	return flt(shelf_stock().get(item_code))
 
 
 def sync_opl_team(sales_order_item, team):

@@ -192,6 +192,8 @@ jinja = {
 # WrongOptionsDoctypeLinkError. See install.ensure_cut_stage_doctype.
 # upande_webstore sells each variety in whole bunches of this many stems (the bunch a Quality B pick list uses)
 webstore_stems_per_bunch = "upande_packhouse.quality_b.stems_per_bunch"
+# ...and only the Quality B stems on the shelves, not the Grade B warehouses' balance
+webstore_stock_qty = "upande_packhouse.quality_b.webstore_stock_qty"
 
 before_install = "upande_packhouse.install.before_install"
 before_migrate = "upande_packhouse.install.before_migrate"
