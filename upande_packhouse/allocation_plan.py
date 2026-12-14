@@ -716,24 +716,293 @@ def _share_out(conf, keep, parts, mix_key):
 
 
 def release_changed_lines(doc, method=None):
-	"""Doc event on Sales Order (cancel, update after submit): drop plan entries whose line is gone or changed."""
+	"""Doc event on Sales Order (cancel, update after submit). Cancelled: its plan is given back. Changed: the plan
+	and the pick lists follow the lines (follow_changed_lines). Update Items (so_update_items) saves the order twice
+	and follows the lines itself, once, after its last save."""
 	if not frappe.db.table_exists("Allocation Confirmation"):
 		return
-	cancelled = doc.docstatus == 2
+	if doc.docstatus == 2:
+		for name in frappe.get_all(
+			"Allocation Confirmation",
+			filters={"sales_order": doc.name, "status": ("in", LIVE)},
+			pluck="name",
+		):
+			release_confirmation(name, "Order cancelled")
+		return
+	if doc.name in (frappe.flags.get("following_lines") or ()):
+		return
+	before = doc.get_doc_before_save()
+	if before is not None:
+		follow_changed_lines(doc, line_keys(before))
+		return
+	# no earlier version to compare with: a live plan its line no longer asks for is given back
 	lines = {r.name: r for r in doc.get("items") or []}
-	for c in live_confirmations():
-		if c.sales_order != doc.name:
-			continue
+	for c in frappe.get_all(
+		"Allocation Confirmation",
+		filters={"sales_order": doc.name, "status": ("in", LIVE)},
+		fields=["name", "sales_order_item", "ordered_variety", "ordered_length", "stems"],
+	):
 		row = lines.get(c.sales_order_item)
-		if cancelled:
-			release_confirmation(c.name, "Order cancelled")
-		elif (
+		if (
 			row is None
 			or row.item_code != c.ordered_variety
 			or (row.get("custom_length") or "") != (c.ordered_length or "")
 			or flt(row.stock_qty) < flt(c.stems)
 		):
 			release_confirmation(c.name, "Line changed")
+
+
+def line_keys(doc):
+	"""{line: (variety, length, stems)} of an order's lines, as follow_changed_lines compares them."""
+	return {
+		r.name: (r.item_code, r.get("custom_length") or "", flt(r.stock_qty)) for r in doc.get("items") or []
+	}
+
+
+def _moves(before, now):
+	"""[(line, taker, (variety, length))]: each line whose variety or length changed (or that is gone) hands what
+	it held of its old variety and length to the one line, changed or added in the same update, that now asks for
+	them -- two lines swapped, a line replaced by a new one. None when no single line takes them."""
+	changed = {n for n in before if n not in now or now[n][:2] != before[n][:2]}
+	takers = {m for m in now if m not in before or before[m][:2] != now[m][:2]}
+	out = []
+	for n in sorted(changed):
+		old = tuple(before[n][:2])
+		hits = [m for m in takers if m != n and tuple(now[m][:2]) == old]
+		if len(hits) == 1:
+			out.append((n, hits[0], old))
+	return out
+
+
+def follow_changed_lines(doc, before):
+	"""Update Items on a submitted order: the plan and the pick lists follow the lines, and each line changed or
+	added on a planned order is confirmed for its stems at once.
+
+	- A line whose variety or length changed hands what it held of the old variety and length -- its plan
+	  (Allocation Confirmations), pick rows, bucket allocations and Packing Guide rows -- to the line that now asks
+	  for them (_moves). With no such line its live plan for the old variety and length is released.
+	- Each changed or added line is then confirmed for its stems: planned past them is given back (what is not
+	  allocated yet), short of them is confirmed from the expected harvest (it is held from stock as the stems
+	  reach the shelf), with the farm and team of the line's plan, else of the order's.
+	`before` = line_keys of the order before the change."""
+	if not frappe.db.table_exists("Allocation Confirmation"):
+		return
+	now = line_keys(doc)
+	changed = {n for n in before if n not in now or now[n] != before[n]}
+	added = set(now) - set(before)
+	if not changed and not added:
+		return
+	rows = {r.name: r for r in doc.items}
+	moves = _moves(before, now)
+	moved_from = {n for n, _m, _k in moves}
+	touched = set()  # (sales order, line, farm) whose Confirmed Stems mirror is redone
+
+	# 1. what each moving line held, read before anything moves (two swapped lines must not take each other's twice)
+	held = []
+	for n, m, (item, length) in moves:
+		held.append(
+			(
+				m,
+				frappe.db.sql_list(
+					"""SELECT name FROM `tabPick List Item` WHERE sales_order_item = %s AND item_code = %s
+					   AND IFNULL(stem_length, '') = %s""",
+					(n, item, length),
+				),
+				# the allocations of the old variety and length, and of the buckets whose pick rows move (a row can
+				# carry a bucket allocated at another length)
+				frappe.db.sql_list(
+					"""SELECT ba.name FROM `tabBucket Allocations` ba
+					   JOIN `tabBucket Allocation Status` bas ON bas.name = ba.parent
+					   WHERE ba.sales_order_item = %(n)s AND bas.item_code = %(item)s
+					     AND (IFNULL(bas.stem_length, '') = %(length)s OR bas.bucket_id IN (
+					           SELECT p.bucket FROM `tabPick List Item` p WHERE p.sales_order_item = %(n)s
+					             AND p.item_code = %(item)s AND IFNULL(p.stem_length, '') = %(length)s)
+					         AND bas.bucket_id NOT IN (
+					           SELECT p.bucket FROM `tabPick List Item` p WHERE p.sales_order_item = %(n)s
+					             AND NOT (p.item_code = %(item)s AND IFNULL(p.stem_length, '') = %(length)s)))""",
+					{"n": n, "item": item, "length": length},
+				),
+				frappe.db.sql_list(
+					"""SELECT name FROM `tabPacking Guide` WHERE sales_order_item = %s AND variety = %s""",
+					(n, item),
+				),
+				frappe.get_all(
+					"Allocation Confirmation",
+					filters={
+						"sales_order_item": n,
+						"ordered_variety": item,
+						"ordered_length": length or ("is", "not set"),
+					},
+					fields=["name", "farm"],
+				),
+			)
+		)
+	from upande_packhouse.api.v2 import allocation_guards as guards
+
+	for m, picks, allocs, guide, confs in held:
+		for name in picks:
+			frappe.db.set_value(
+				"Pick List Item",
+				name,
+				{"sales_order_item": m, "custom_sale_order_item": m},
+				update_modified=False,
+			)
+		for name in allocs:
+			frappe.db.set_value("Bucket Allocations", name, "sales_order_item", m, update_modified=False)
+		for name in guide:
+			frappe.db.set_value("Packing Guide", name, "sales_order_item", m, update_modified=False)
+		for c in confs:
+			frappe.db.set_value(
+				"Allocation Confirmation",
+				c.name,
+				{"sales_order_item": m, "mix_key": guards._mix_key(rows[m]) if m in rows else ""},
+				update_modified=False,
+			)
+			touched.add((doc.name, m, c.farm))
+	for n, m, (item, length) in moves:
+		_log(
+			"Planned",
+			"Plan and pick list moved with {0} {1} from line {2} (Update Items)".format(item, length, n),
+			frappe._dict(sales_order=doc.name, sales_order_item=m, team=team_for_line(m)),
+		)
+
+	# 2. a line that now asks for another variety or length, with no line taking the old: its live plan goes
+	for n in changed:
+		if n in moved_from or (n in now and now[n][:2] == before[n][:2]):
+			continue
+		item, length = before[n][:2]
+		for c in frappe.get_all(
+			"Allocation Confirmation",
+			filters={
+				"sales_order_item": n,
+				"status": ("in", LIVE),
+				"ordered_variety": item,
+				"ordered_length": length or ("is", "not set"),
+			},
+			fields=["name", "farm"],
+		):
+			release_confirmation(c.name, "Line changed")
+
+	# 3. each changed or added line of a planned order: confirmed for its stems
+	main = frappe.get_all(
+		"Allocation Confirmation",
+		filters={"sales_order": doc.name, "status": ("in", (*LIVE, "Fulfilled"))},
+		fields=["farm", "team", "plan", "stems"],
+		order_by="stems desc",
+		limit=1,
+	)
+	if main:
+		for m in sorted((changed | added | {m for _n, m, _k in moves}) & set(now)):
+			touched.update((doc.name, m, f) for f in _confirm_line(doc, rows[m], main[0]))
+	from upande_packhouse.upande_packhouse.page.sales_allocation_v2.sales_allocation_v2 import (
+		_so_item_is_fully_allocated,
+	)
+
+	for m in {m for _n, m, _k in moves} | moved_from:
+		if m in now:
+			frappe.db.set_value(
+				"Sales Order Item",
+				m,
+				"custom_fully_allocated",
+				1 if _so_item_is_fully_allocated(m) else 0,
+				update_modified=False,
+			)
+	for sales_order, soi, farm in touched:
+		if farm:
+			refresh_mirror(sales_order, soi, farm)
+
+
+def _confirm_line(doc, row, main):
+	"""Confirm a line for its stems after Update Items, counted as the confirmation's own check counts them: what
+	is allocated to it, and what its live plan for what it asks now still holds. Past its stems, what is held and
+	not allocated is given back (the expected harvest first, the newest first); short of them, the rest is
+	confirmed from the expected harvest with the line's farm and team (else the order's). Returns the farms
+	touched."""
+	resync_fulfilment(row.name)
+	every = frappe.get_all(
+		"Allocation Confirmation",
+		filters={"sales_order_item": row.name, "status": ("in", (*LIVE, "Fulfilled"))},
+		fields=[
+			"name",
+			"status",
+			"source",
+			"stems",
+			"fulfilled_stems",
+			"farm",
+			"team",
+			"plan",
+			"creation",
+			"ordered_variety",
+			"ordered_length",
+		],
+	)
+	# only the plan for what the line asks now holds stems for it
+	live = [
+		c
+		for c in every
+		if c.status in LIVE
+		and c.ordered_variety == row.item_code
+		and (c.ordered_length or "") == (row.get("custom_length") or "")
+	]
+	farms = {c.farm for c in every}
+	want = flt(row.stock_qty)
+	allocated = flt(
+		frappe.db.sql(
+			"""SELECT SUM(quantity_allocated) FROM `tabBucket Allocations`
+			   WHERE sales_order_item = %s AND IFNULL(cancelled, 0) = 0""",
+			row.name,
+		)[0][0]
+	)
+	have = allocated + sum(max(0.0, flt(c.stems) - flt(c.fulfilled_stems)) for c in live)
+	if have > want + 0.0001:
+		excess = have - want
+		for c in sorted(live, key=lambda c: (c.source == "Real", str(c.creation)), reverse=False):
+			if excess <= 0.0001:
+				break
+			cut = min(max(0.0, flt(c.stems) - flt(c.fulfilled_stems)), excess)
+			if cut <= 0:
+				continue
+			excess -= cut
+			left = flt(c.stems) - cut
+			if left <= 0.0001:
+				release_confirmation(c.name, "Line changed", keep_open=True)
+			else:
+				frappe.db.set_value("Allocation Confirmation", c.name, "stems", left)
+				if flt(c.fulfilled_stems) >= left - 0.0001:
+					frappe.db.set_value("Allocation Confirmation", c.name, "status", "Fulfilled")
+	elif have < want - 0.0001:
+		base = max(every, key=lambda c: flt(c.stems)) if every else main
+		from upande_packhouse.api.v2 import allocation_guards as guards
+
+		plan = get_plan(row.delivery_date or doc.delivery_date, base.farm)
+		_confirmation(
+			plan,
+			{
+				"sales_order": doc.name,
+				"sales_order_item": row.name,
+				"customer": doc.customer,
+				"mix_key": guards._mix_key(row),
+				"ordered_variety": row.item_code,
+				"ordered_length": row.get("custom_length"),
+			},
+			"Virtual",
+			want - have,
+			base.farm,
+			row.item_code,
+			row.get("custom_length"),
+			team=base.team or team_for_line(row.name),
+		)
+		farms.add(base.farm)
+		_log(
+			"Planned",
+			"{0} {1}: {2} stems confirmed with Update Items".format(
+				row.item_code, row.get("custom_length") or "", int(want - have)
+			),
+			frappe._dict(sales_order=doc.name, sales_order_item=row.name, team=base.team, farm=base.farm),
+			stems_before=have,
+			stems_after=want,
+		)
+	return farms
 
 
 def release_passed_days():

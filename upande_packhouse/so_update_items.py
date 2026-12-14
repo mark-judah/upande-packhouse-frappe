@@ -9,7 +9,9 @@ type, boxes, pack rate, mix and bunch groups, source warehouse ... -- what the s
   2. each new or changed line gets its other fields from the dialog,
   3. the order engine sets those lines as a draft save would (stems from boxes x pack rate, the price by stem
      length, the source warehouse and truck) -- every other line is left exactly as it was,
-  4. one update-after-submit save: the allocation plan sees the changed lines (release_changed_lines).
+  4. one update-after-submit save,
+  5. the plan and the pick lists follow the lines, once, from the order as it was before step 1
+     (allocation_plan.follow_changed_lines): each changed or added line is confirmed for its stems.
 """
 
 import json
@@ -72,6 +74,20 @@ def _editable_fields():
 def update_items(sales_order: str, trans_items: str):
 	"""Add and change lines of submitted `sales_order`: `trans_items` = the dialog's rows (docname for an
 	existing line), with any Sales Order Item field."""
+	from upande_packhouse import allocation_plan
+
+	before = allocation_plan.line_keys(frappe.get_doc("Sales Order", sales_order))
+	# the order's own saves below leave the plan alone: it follows the lines once, from the order as it was
+	frappe.flags.following_lines = {*(frappe.flags.get("following_lines") or ()), sales_order}
+	try:
+		out = _update_items(sales_order, trans_items)
+	finally:
+		frappe.flags.following_lines = set(frappe.flags.following_lines) - {sales_order}
+	allocation_plan.follow_changed_lines(frappe.get_doc("Sales Order", sales_order), before)
+	return out
+
+
+def _update_items(sales_order, trans_items):
 	from erpnext.controllers.accounts_controller import update_child_qty_rate
 
 	items = [
@@ -127,7 +143,7 @@ def update_items(sales_order: str, trans_items: str):
 			r.update({k: v for k, v in kept[r.name].items() if k not in ("name", "idx", "parent")})
 	so.calculate_taxes_and_totals()
 
-	# 4. one save as an update after submit: the allocation plan sees the changed lines
+	# 4. one save as an update after submit
 	so.flags.ignore_validate_update_after_submit = True
 	so.flags.ignore_permissions = True
 	so.save()
