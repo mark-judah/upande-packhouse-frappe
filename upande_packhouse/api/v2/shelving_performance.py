@@ -256,17 +256,26 @@ def _in_greenhouses(a, rows, bucket_key, at_key):
 	]
 
 
-def _match(receipts, shelvings):
-	"""Each receipt's first shelving in the same cold room, before the bucket's next receipt there."""
+def _match(receipts, shelvings, elsewhere=None):
+	"""Each receipt's first shelving in the same cold room, before the bucket's next receipt there -- else its first
+	shelving at another farm in the same window (received at one farm, carried to another and shelved there), with
+	no time to shelve: the time it took includes the trip. `elsewhere`: shelvings at every farm (default
+	`shelvings`)."""
 	logs = defaultdict(list)
 	for s in shelvings:
 		logs[(s.bucket_id.upper(), s.farm)].append(s)
-	for v in logs.values():
+	any_farm = defaultdict(list)
+	for s in shelvings if elsewhere is None else elsewhere:
+		any_farm[s.bucket_id.upper()].append(s)
+	for v in list(logs.values()) + list(any_farm.values()):
 		v.sort(key=lambda s: s.shelved_on)
 	nxt = {}
 	by_key = defaultdict(list)
+	harvests = defaultdict(list)  # bucket -> receipt times from a harvest, at any farm: a new cycle each
 	for r in receipts:
 		by_key[(r["bucket"].upper(), r["farm"])].append(r)
+		if r.get("source") == "Receiving":
+			harvests[r["bucket"].upper()].append(r["at"])
 	for v in by_key.values():
 		v.sort(key=lambda r: r["at"])
 		for i, r in enumerate(v):
@@ -275,17 +284,28 @@ def _match(receipts, shelvings):
 		end = r["at"] + WINDOW
 		if nxt[id(r)] and nxt[id(r)] < end:
 			end = nxt[id(r)]
+		key = r["bucket"].upper()
+		r["shelving"] = next(
+			(s for s in logs.get((key, r["farm"]), []) if r["at"] - EARLY <= s.shelved_on < end),
+			None,
+		)
+		r["shelved_at"] = None
+		if r["shelving"]:
+			r["minutes"] = max(int((r["shelving"].shelved_on - r["at"]).total_seconds() // 60), 0)
+			continue
+		r["minutes"] = None
+		later = [t for t in harvests.get(key, []) if t > r["at"]]
+		cycle_end = min([r["at"] + WINDOW, *later])
 		r["shelving"] = next(
 			(
 				s
-				for s in logs.get((r["bucket"].upper(), r["farm"]), [])
-				if r["at"] - EARLY <= s.shelved_on < end
+				for s in any_farm.get(key, [])
+				if s.farm != r["farm"] and r["at"] - EARLY <= s.shelved_on < cycle_end
 			),
 			None,
 		)
-		r["minutes"] = (
-			max(int((r["shelving"].shelved_on - r["at"]).total_seconds() // 60), 0) if r["shelving"] else None
-		)
+		if r["shelving"]:
+			r["shelved_at"] = r["shelving"].farm
 
 
 OWN_LEGS = timedelta(minutes=2)
@@ -349,6 +369,15 @@ def _still_waiting(rows, moved=None):
 	return out
 
 
+def _shelved_at(rs):
+	"""{farm: buckets} of the receipts shelved at another farm than the one that received them."""
+	out = defaultdict(int)
+	for r in rs:
+		if r.get("shelved_at"):
+			out[r["shelved_at"]] += 1
+	return dict(sorted(out.items(), key=lambda x: -x[1]))
+
+
 def _pct(n, d):
 	return round(100.0 * n / d, 1) if d else None
 
@@ -362,12 +391,16 @@ def _quantile(values, q):
 
 def _summary(rs, target):
 	done = [r["minutes"] for r in rs if r["minutes"] is not None]
+	# shelved at another farm: shelved, but not timed (its time includes the trip there)
+	elsewhere = sum(1 for r in rs if r.get("shelved_at"))
+	shelved = len(done) + elsewhere
 	return {
 		"received": len(rs),
-		"shelved": len(done),
-		"shelved_pct": _pct(len(done), len(rs)),
+		"shelved": shelved,
+		"shelved_pct": _pct(shelved, len(rs)),
+		"shelved_elsewhere": elsewhere,
 		"on_time": sum(1 for m in done if m <= target),
-		"on_time_pct": _pct(sum(1 for m in done if m <= target), len(rs)),
+		"on_time_pct": _pct(sum(1 for m in done if m <= target), len(rs) - elsewhere),
 		"median_minutes": _quantile(done, 0.5),
 		"p90_minutes": _quantile(done, 0.9),
 	}
@@ -382,7 +415,8 @@ def get_shelving_performance(**kw):
 
 	receipts = _receipts(a, farms)
 	shelvings = _shelvings(a, farms)
-	_match(receipts, shelvings)
+	# a bucket received here and shelved at another farm is shelved: its shelvings at every farm
+	_match(receipts, shelvings, shelvings if farms is None else _shelvings(a, None))
 	reported = _missing(a, farms)
 	# a bucket already issued to another order was not missing: the order that reported it came too late
 	missing = [m for m in reported if not m.issued]
@@ -420,6 +454,7 @@ def get_shelving_performance(**kw):
 				"from_farms_shelved": sum(
 					1 for r in rs if r["source"] == "Remote Transfers" and r["shelving"]
 				),
+				"shelved_at": _shelved_at(rs),
 				"waiting": sum(1 for r in waiting if r["farm"] == farm),
 				"moved": sum(1 for r in moved if r["farm"] == farm),
 				"called": calls,
@@ -451,7 +486,7 @@ def get_shelving_performance(**kw):
 			p["stems"] += flt(sh.stem_qty)
 	for r in receipts:
 		sh = r["shelving"]
-		if sh and (sh.shelved_by or "") in people:
+		if sh and r["minutes"] is not None and (sh.shelved_by or "") in people:
 			people[sh.shelved_by or ""]["timed"].append(r["minutes"])
 	names = _names(
 		{u for u in people}

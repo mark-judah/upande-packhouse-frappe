@@ -6870,6 +6870,15 @@ def _write_shelved_log(shelf_item_row, shelf_id, farm):
 
 # the apps send a JSON body: POST only
 @frappe.whitelist(methods=["POST"])
+
+def _grade_b_warehouse(bucket_id, item_code):
+	"""The Grade B warehouse holding the bucket's current stems of `item_code` (upande_quality), else None."""
+	try:
+		from upande_quality import grade_b
+	except ImportError:
+		return None
+	return grade_b.current_warehouse(bucket_id, item_code)
+
 def shelveBucket():
 	"""Shelve a received bucket onto a Shelf (adapted from the v15 shelving server
 	script to the v16 schema). A bucket may now carry SEVERAL varieties (multi-item
@@ -7180,7 +7189,8 @@ def shelveBucket():
 			bucket_id=bucket_id,
 			item_code=ri["item_code"],
 			qty=ri["qty"],
-			source_warehouse=ri["t_warehouse"],
+			# a Grade B bucket's stems are in its farm's Grade B warehouse
+			source_warehouse=_grade_b_warehouse(bucket_id, ri["item_code"]) or ri["t_warehouse"],
 			business_unit="Roses",
 			farm=farm,
 			stem_length=stem_length,

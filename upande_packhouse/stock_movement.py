@@ -901,6 +901,15 @@ def post_arrival(
 	if not frappe.has_permission("Stock Entry", "submit"):
 		frappe.throw(_("Not permitted to move stock between warehouses"), frappe.PermissionError)
 
+	result = _post_arrival_route(
+		bucket_id, item_code, qty, source_warehouse, business_unit, farm=farm, stem_length=stem_length
+	)
+	return _follow_to_shelf_farm(result, bucket_id, item_code, qty, business_unit, farm, stem_length)
+
+
+def _post_arrival_route(
+	bucket_id, item_code, qty, source_warehouse, business_unit, farm=None, stem_length=None
+):
 	# Shelved at a sales farm: the bucket arrives in that farm's own store (a bucket goes to
 	# its order's sales farm -- Production Settings > Remote Transfer Sales Farms).
 	to_farm = farm if farm and _farm_home_source(load_mapping(business_unit), farm) else None
@@ -936,6 +945,89 @@ def post_arrival(
 		"moved": bool(posted),
 		# Shelved where the route lands (or no transfer at all): the deferred sale can post.
 		"at_arrival": True,
+	}
+
+
+def farm_cold_store(farm):
+	"""The farm's own receiving cold store, where a bucket shelved there keeps its stems."""
+	if not farm:
+		return None
+	rows = frappe.db.sql(
+		"""SELECT name FROM `tabWarehouse` WHERE IFNULL(is_group, 0) = 0 AND IFNULL(disabled, 0) = 0
+		AND name LIKE %(like)s AND (custom_farm = %(farm)s OR name LIKE %(prefix)s)
+		ORDER BY (custom_farm = %(farm)s) DESC, name LIMIT 1""",
+		{"farm": farm, "like": "% Receiving Cold Store%", "prefix": farm + " Receiving Cold Store%"},
+	)
+	return rows[0][0] if rows else None
+
+
+def _farm_grade_b(farm, like_warehouse):
+	"""The farm's Grade B warehouse, of the same company as `like_warehouse`, when it has one."""
+	abbr = like_warehouse.rsplit(" - ", 1)[-1]
+	name = f"{farm} Grade B - {abbr}"
+	return name if frappe.db.exists("Warehouse", name) else None
+
+
+def _farm_of(warehouse):
+	if not warehouse:
+		return None
+	return _warehouse_farms([warehouse]).get(warehouse) or warehouse.split(" ", 1)[0]
+
+
+def _follow_to_shelf_farm(result, bucket_id, item_code, qty, business_unit, farm, stem_length):
+	"""Shelved at another farm than the one holding its stems, with no route there (received at Kapkolia, carried to
+	Chepsito and shelved there): the stems move to that farm's cold store, so its stock is where its shelf is."""
+	held = result["warehouse"]
+	if not farm or not held or (_farm_of(held) or "").lower() == farm.lower():
+		return result
+	target = (_farm_grade_b(farm, held) if " Grade B - " in held else None) or farm_cold_store(farm)
+	grade_b = " Grade B - " in (target or "")
+	if not target or target == held:
+		return result
+	hop = post_single_hop(
+		item_code=item_code,
+		qty=qty,
+		source=held,
+		target=target,
+		business_unit=business_unit,
+		entry_type=TYPE_REMOTE_TRANSFER,
+		bucket_id=bucket_id,
+		farm=farm,
+		stem_length=stem_length,
+		remarks=f"Shelved at {farm}",
+	)
+	if not hop.get("entry"):
+		if _ledger_balance(item_code, target, bucket_id=bucket_id) > QTY_TOLERANCE:
+			# moved there by an earlier shelving: that is where its stems are
+			return {**result, "warehouse": target}
+		result.setdefault("skipped", []).append(hop.get("reason"))
+		return result
+	if grade_b:
+		# its Grade B record follows its stems: Quality B takes them from there
+		frappe.db.sql(
+			"""UPDATE `tabDiscard Request Bucket` SET grade_b_warehouse = %(to)s
+			WHERE bucket_id = %(b)s AND variety = %(item)s AND parenttype = 'Discard Request'
+			  AND IFNULL(grade_b_entry, '') != '' AND IFNULL(discarded, 0) = 0 AND grade_b_warehouse = %(from)s""",
+			{"to": target, "b": bucket_id, "item": item_code, "from": held},
+		)
+	return {
+		**result,
+		"warehouse": target,
+		"posted": [
+			*(result.get("posted") or []),
+			{
+				"entry": hop["entry"],
+				"from": held,
+				"to": target,
+				"type": TYPE_REMOTE_TRANSFER,
+				"item_code": item_code,
+				"stem_length": stem_length,
+				"so_item": None,
+				"qty": hop.get("qty"),
+				"buckets": [bucket_id],
+			},
+		],
+		"moved": True,
 	}
 
 
