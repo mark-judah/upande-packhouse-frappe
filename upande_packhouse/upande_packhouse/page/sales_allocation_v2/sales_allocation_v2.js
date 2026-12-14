@@ -2437,7 +2437,7 @@ frappe.pages["sales-allocation-v2"]._render_bucket_diag_strip = function (item, 
 	const reasons = data.reasons || [];
 	const blocking = reasons.filter((r) => r.code !== "eligible" && r.code !== "fully_allocated");
 	$trigger.toggleClass("has-issues", blocking.length > 0);
-	if (!data.total_buckets) {
+	if (!data.total_buckets && !data.off_shelf_buckets) {
 		$panel.html(
 			`<div class="bd-strip"><div class="bd-summary">No buckets on the shelf at all for this variety at ${
 				data.required_length || "this length"
@@ -2462,7 +2462,11 @@ frappe.pages["sales-allocation-v2"]._render_bucket_diag_strip = function (item, 
         <div class="bd-strip">
             <div class="bd-summary">${data.total_buckets} bucket${
 		data.total_buckets === 1 ? "" : "s"
-	} on the shelf for this variety — here's what's happening with each</div>
+	} on the shelf for this variety${
+		data.off_shelf_buckets
+			? ` · ${data.off_shelf_buckets} taken off a shelf in the last ${data.off_shelf_days} days`
+			: ""
+	}</div>
             ${chips}
         </div>`);
 	$panel.find(".bd-chip").on("click", function () {
