@@ -1352,12 +1352,20 @@
     }).catch(function (e) { FS.loading = false; FS.sig = sig; FS.error = (e && e.message) || String(e); renderActive(); });
   }
   function fsNum(v) { return Math.round(Number(v) || 0).toLocaleString(); }
+  // "46 already at Kapkolia · 5 at Chepsito": the buckets that reached each sales farm
+  function fsAtHubs(rows) {
+    var by = {};
+    rows.forEach(function (r) { var h = r.hub || OV_HUB || 'the sales farm'; by[h] = (by[h] || 0) + fsArrived(r); });
+    var hubs = Object.keys(by).filter(function (h) { return by[h] > 0; }).sort(function (a, b) { return by[b] - by[a]; });
+    if (!hubs.length) return '0 already at ' + esc(OV_HUB || 'the sales farm');
+    return hubs.map(function (h, i) { return fsNum(by[h]) + (i ? ' at ' : ' already at ') + esc(h); }).join(' · ');
+  }
   function renderFarms() {
     var byFarm = fsFarmRows(), farms = Object.keys(byFarm).sort();
     if (!farms.length) return '<div class="tm-empty">No buckets requested from other farms for this day</div>';
     fsLoad(farms);
     return farms.map(function (farm) {
-      var rows = byFarm[farm], tot = {}, open = !!FS.open[farm];
+      var rows = byFarm[farm], tot = {}, open = !!FS.open[farm], hubs = ovHubsOf(rows) || OV_HUB || 'the sales farm';
       OV_FLAGS.forEach(function (f) { tot[f[0]] = ovSum(rows, f[0]); }); tot.total = ovSum(rows, 'total');
       var waitingOrders = rows.filter(function (r) { return r.waiting > 0; });
       var stock = FS.data[farm] || { shelf: [], off_shelf: [] };
@@ -1366,12 +1374,13 @@
       var head = '<div class="bl-grp-h" data-fs-toggle="' + esc(farm) + '" style="cursor:pointer">' +
         '<span class="ov-caret">' + (open ? '▾' : '▸') + '</span>' + esc(farm) +
         '<span class="ov-sub">' + waitingOrders.length + ' order' + (waitingOrders.length === 1 ? '' : 's') + ' waiting · ' +
-        fsNum(tot.total) + ' buckets requested · ' + fsNum(ovSum(rows, 'waiting')) + ' not at the sales farm yet · ' +
+        fsNum(tot.total) + ' buckets requested · <b style="color:#0e7490">' + fsAtHubs(rows) + '</b> · ' +
+        fsNum(ovSum(rows, 'waiting')) + ' not there yet · ' +
         fsNum(left) + ' stems left on its shelves' + (off ? ' · <b style="color:#c4302b">' + fsNum(off) + ' off the shelf, not moved</b>' : '') + '</span>' +
         '<span class="ov-pill-row" style="margin-left:auto">' + ovStagePills(tot, ovHubsOf(rows)) + '</span></div>';
       if (!open) return head;
       var orders = '<table class="bl-bkts"><thead><tr><th>Order</th><th>Customer</th><th>Delivery</th><th>Team</th><th>To</th>' +
-        '<th class="num">Requested</th><th class="num">At farm</th><th class="num">On the way</th><th class="num">Arrived</th><th class="num">Not found</th></tr></thead><tbody>' +
+        '<th class="num">Requested</th><th class="num">At ' + esc(farm) + '</th><th class="num">On the way</th><th class="num">At ' + esc(hubs) + '</th><th class="num">Not found</th></tr></thead><tbody>' +
         rows.slice().sort(function (a, b) { return (b.waiting - a.waiting) || String(a.order_name || a.opl).localeCompare(String(b.order_name || b.opl)); }).map(function (r) {
           return '<tr><td><b>' + esc(r.order_name || r.opl) + '</b></td><td>' + esc(r.customer || '') + '</td><td>' + esc(r.delivery_date || '') + '</td>' +
             '<td>' + esc(r.team || '') + '</td><td>' + esc(r.hub || '') + '</td><td class="num">' + fsNum(r.total) + '</td>' +
