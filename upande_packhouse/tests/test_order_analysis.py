@@ -31,7 +31,8 @@ OW = {
 					"primary": False,
 					"ordered_stems": 400,
 					"plan_stems": 0,
-					"picked_stems": 100,
+					"picked_stems": 150,
+					"not_found_stems": 50,
 				},
 				{
 					"soi": "L2",
@@ -88,6 +89,7 @@ class UnitTestOrderAnalysis(UnitTestCase):
 		self.by = {(c["variety"], c["length"]): c for c in self.r["rows"]}
 
 	def test_demand_counts_a_split_line_once_and_picks_add_up(self):
+		# the second pick list's 150 includes 50 stems of buckets not found: 100 of it is allocated
 		c = self.by[("Athena", "52cm")]
 		self.assertEqual((c["demand"], c["planned"], c["allocated"]), (400, 400, 300))
 

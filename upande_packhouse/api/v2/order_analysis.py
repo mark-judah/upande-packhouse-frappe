@@ -136,8 +136,10 @@ def get_order_analysis(
 						"mix": r.get("mix_name") or "",
 					}
 				)
+			# allocated: stems on pick lists, less buckets marked not found there (their allocation is gone)
+			picked = max(0.0, frappe.utils.flt(r.get("picked_stems")) - frappe.utils.flt(r.get("not_found_stems")))
 			c["planned"] += frappe.utils.flt(r.get("plan_stems"))
-			c["allocated"] += frappe.utils.flt(r.get("picked_stems"))
+			c["allocated"] += picked
 			o = opls.setdefault(
 				r.get("opl") or "",
 				{
@@ -163,7 +165,7 @@ def get_order_analysis(
 			if r.get("primary") is not False:
 				o["demand"] += frappe.utils.flt(r.get("ordered_stems"))
 			o["planned"] += frappe.utils.flt(r.get("plan_stems"))
-			o["allocated"] += frappe.utils.flt(r.get("picked_stems"))
+			o["allocated"] += picked
 			o["issued"] += frappe.utils.flt(r.get("issued_stems"))
 			o["packed"] += frappe.utils.flt(r.get("packed_stems"))
 
