@@ -20,7 +20,8 @@ def _origin_warehouse(farm, fallback=None):
 	return (source_warehouse_for_farm(farm) if farm else None) or fallback or ""
 
 
-# Buckets locked by an open (non-Rejected) Discard Request must never count as
+# Buckets reported missing (an Open Bucket Replacement newer than their shelf row: not shelved again since)
+# and buckets locked by an open (non-Rejected) Discard Request must never count as
 # available or be allocated -- unless that row is already discarded, so a reused
 # bucket's fresh harvest does not inherit its previous life's hold. Injected into
 # the shelf-availability read paths so the allocation page agrees with the SO
@@ -33,6 +34,10 @@ DISCARD_EXCLUSION = """
               WHERE COALESCE(dr.workflow_state, '') != 'Rejected'
                 AND COALESCE(drb.discarded, 0) = 0
                 AND COALESCE(drb.bucket_id, '') != ''
+          )
+          AND NOT EXISTS (
+              SELECT 1 FROM `tabBucket Replacement` brx
+              WHERE brx.old_bucket = si.bucket_id AND brx.status = 'Open' AND brx.creation >= si.date_added
           )"""
 
 

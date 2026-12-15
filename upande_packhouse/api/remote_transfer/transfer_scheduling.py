@@ -6936,6 +6936,10 @@ def mark_bucket_not_found(pick_list_item, notes=None, report=None):
 			)
 		finally:
 			frappe.flags.not_found_evidence = None
+	# nothing replaces it: each line's allocation of it goes, so its stems are allocated again from another bucket
+	from upande_packhouse import allocation_plan
+
+	allocation_plan.release_not_found([w.name for w in waiting], "not found at the farm")
 	# Bucket Watchlist (Bucket Journey v2): watch the bucket until it turns up. Guarded: never raises.
 	try:
 		from upande_packhouse.api.v2 import rt_watchlist

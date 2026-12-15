@@ -874,6 +874,10 @@ def mark_not_found_for_issuing(
 		)
 	finally:
 		frappe.flags.not_found_evidence = None
+	# nothing replaces it: the line's allocation of it goes, so its stems are allocated again from another bucket
+	from upande_packhouse import allocation_plan
+
+	allocation_plan.release_not_found([r.name for r in rows], "not found at issuing")
 	frappe.get_doc("Order Pick List", opl_name).add_comment(
 		"Info",
 		_("Bucket {0} not found on shelf {1} at issuing: no bucket to replace it.{2}").format(
