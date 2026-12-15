@@ -491,8 +491,8 @@
   function render() {
     renderView();
     const rs = rows();
-    const t = rs.reduce((a, r) => { ["demand", "planned", "allocated", "on_shelf", "short", "shelf_short"].forEach((k) => (a[k] += r[k] || 0)); return a; },
-      { demand: 0, planned: 0, allocated: 0, on_shelf: 0, short: 0, shelf_short: 0 });
+    const t = rs.reduce((a, r) => { ["demand", "planned", "allocated", "on_shelf", "short", "shelf_short", "off_plan"].forEach((k) => (a[k] += r[k] || 0)); return a; },
+      { demand: 0, planned: 0, allocated: 0, on_shelf: 0, short: 0, shelf_short: 0, off_plan: 0 });
     const varieties = new Set(rs.map((r) => r.variety)).size;
     const nm = nonMoving();
     const mx = shortMixes();
@@ -501,7 +501,7 @@
       { label: "Planned", value: n(t.planned), unit: "stems", onClick: t.planned ? () => openTile("Planned", [["planned", "Planned"]], "planned") : null },
       { label: "Allocated", value: n(t.allocated), unit: "stems", onClick: t.allocated ? () => openTile("Allocated", [["demand", "Demand"], ["allocated", "Allocated"]], "allocated") : null },
       { label: "On shelf", value: n(t.on_shelf), unit: "stems", onClick: t.on_shelf ? () => openTile("On shelf", [["demand", "Demand"], ["on_shelf", "On shelf"]], "on_shelf") : null },
-      { label: "To allocate", value: n(t.short), unit: "stems", onClick: t.short ? () => openTile("To allocate", [["to_allocate_base", "Confirmed / planned"], ["allocated", "Allocated"], ["short", "To allocate"]], "short") : null },
+      { label: "To allocate", value: n(t.short), unit: "stems" + (t.off_plan >= 1 ? " · " + n(t.off_plan) + " allocated off plan" : ""), onClick: t.short ? () => openTile("To allocate", [["planned", "Planned"], ["allocated", "Allocated"], ["off_plan", "Off plan"], ["short", "To allocate"]], "short") : null },
       { label: "Short", value: n(t.shelf_short), unit: "stems", onClick: t.shelf_short ? () => openTile("Short", [["demand", "Demand"], ["allocated", "Allocated"], ["free", "Free on shelf"], ["shelf_short", "Short"]], "shelf_short") : null },
       { label: "Mixes short", value: n(mx.length), unit: PH.fmt.plural(mx.length, "mix", "mixes") + " missing 1–2 varieties", onClick: mx.length ? openMixes : null },
       { label: "Non-moving", value: n(nm.reduce((a, x) => a + x.stems, 0)), unit: "stems · " + PH.fmt.plural(new Set(nm.map((x) => x.variety)).size, "variety", "varieties"), onClick: nm.length ? openNonMoving : null },

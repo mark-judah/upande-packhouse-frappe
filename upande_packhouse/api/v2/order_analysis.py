@@ -223,9 +223,10 @@ def get_order_analysis(
 
 	# what each order line still has to get, line by line: one order's allocation never covers another's
 	for c in cells.values():
-		c["to_allocate"] = c["still_needed"] = 0.0
+		c["to_allocate"] = c["still_needed"] = c["off_plan"] = 0.0
 	for ln in per_line.values():
-		ln["cell"]["to_allocate"] += max(0.0, (ln["confirmed"] or ln["planned"]) - ln["allocated"])
+		ln["cell"]["to_allocate"] += max(0.0, ln["planned"] - ln["allocated"])
+		ln["cell"]["off_plan"] += max(0.0, ln["allocated"] - ln["planned"])
 		ln["cell"]["still_needed"] += max(0.0, ln["ordered"] - ln["allocated"])
 
 	# non-moving also: an ordered variety's free usable stems past what its orders still need (ordered less
@@ -248,8 +249,8 @@ def get_order_analysis(
 			continue  # stock nobody ordered: Avails shows it
 		c["order_ids"] = sorted(c["orders"])  # the Variety view counts an order on several lengths once
 		c["orders"] = len(c["orders"])
-		# to allocate: what was confirmed in Allocation Planning (else planned) and is not on a pick list yet
-		c["to_allocate_base"] = c["confirmed"] or c["planned"]
+		# to allocate: what Allocation Planning planned for each line and is not on a pick list yet
+		c["to_allocate_base"] = c["planned"]
 		c["short"] = c["to_allocate"]
 		# short: what the orders still need (ordered less what is already allocated to them) past the free usable
 		# stems on the shelves -- stems allocated or issued are the orders' already, never short
@@ -267,6 +268,7 @@ def get_order_analysis(
 			"on_shelf",
 			"short",
 			"shelf_short",
+			"off_plan",
 			"prod_yesterday",
 			"prod_today",
 			"opening",

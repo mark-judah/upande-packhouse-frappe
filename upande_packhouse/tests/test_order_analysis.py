@@ -205,5 +205,6 @@ class UnitTestToAllocateByLine(UnitTestCase):
 		):
 			r = oa.get_order_analysis(from_date="2026-12-01", to_date="2026-12-16")
 		c = r["rows"][0]
-		self.assertEqual(c["short"], 400)  # not 600 confirmed - 300 allocated = 300
+		self.assertEqual(c["short"], 400)  # not 600 planned - 300 allocated = 300
+		self.assertEqual(c["off_plan"], 100)  # A allocated 100 past its plan
 		self.assertEqual(c["shelf_short"], 400)
