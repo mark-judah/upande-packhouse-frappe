@@ -74,3 +74,20 @@ class TestSubmitFullyIssued(UnitTestCase):
 		self.assertTrue(blk.call_args.kwargs["lines_follow"])
 		self.assertTrue(doc.flags.ignore_opl_submit_checks)
 		doc.submit.assert_called_once()
+
+	def test_complete_boxes_issued_while_another_waits_stay_open(self):
+		# boxes 1-2 complete and issued, box 3's bucket still on a truck: the pick list stays a draft, so the
+		# complete boxes are packed now (Progressive Issuing) and the third is issued when it arrives
+		doc = MagicMock()
+		doc.flags = frappe._dict()
+		with (
+			patch.object(api.frappe.db, "get_value", return_value=0),
+			patch.object(api, "_pack_waiting_min_pct", return_value=100),
+			patch.object(
+				api, "_issued_stems", return_value={"OPL-1": {"issued": 400, "total": 600, "pct": 67, "moving": 1}}
+			),
+			patch.object(api, "_issue_progress", return_value={"OPL-1": {"total": 3, "issued": 2}}),
+			patch.object(api.frappe, "get_doc", return_value=doc),
+		):
+			api._submit_for_packing(["OPL-1"])
+		doc.submit.assert_not_called()
