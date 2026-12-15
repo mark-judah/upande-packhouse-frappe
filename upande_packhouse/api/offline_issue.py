@@ -565,6 +565,7 @@ def offline_issue_buckets(opl_name: str, farm: str | None = None):
 	from upande_packhouse.api.transfer_control import is_sales_farm
 
 	only_farm = farm if farm and not is_sales_farm(farm) else None
+	stamped = frappe.db.has_column("Pick List Item", "arrived_at")
 	rows = frappe.get_all(
 		"Pick List Item",
 		filters={"parent": opl_name, "parenttype": "Order Pick List", "bucket": ["is", "set"]},
@@ -582,9 +583,11 @@ def offline_issue_buckets(opl_name: str, farm: str | None = None):
 			"source_warehouse",
 			"warehouse",
 			"farm",
+			*(["arrived_at"] if stamped else []),
 		],
 		order_by="idx asc",
 	)
+	arrived = _arrived_buckets(opl_name, rows)
 	buckets = {}
 	for r in rows:
 		if only_farm:
@@ -605,11 +608,17 @@ def offline_issue_buckets(opl_name: str, farm: str | None = None):
 				"shelf": shelf or r.shelf,
 				"on_shelf": bool(shelf),
 				"not_found": bool(cint(r.not_found)),
-				"in_transit": bool(cint(r.in_transit) or cint(r.loaded_in_trolley)),
+				"in_transit": False,
+				"arrived": False,
 				"issued": True,
 				"issued_offline": False,
 			}
 		b["stems"] += flt(r.stock_qty)
+		if cint(r.in_transit) or cint(r.loaded_in_trolley):
+			if r.get("arrived_at") or r.bucket.upper() in arrived:
+				b["arrived"] = not b["on_shelf"]
+			else:
+				b["in_transit"] = True
 		# Issued once every row of it is; issued offline when any row went out that way.
 		b["issued"] = b["issued"] and bool(cint(r.issued))
 		b["issued_offline"] = b["issued_offline"] or bool(cint(r.issued_offline))
@@ -618,6 +627,31 @@ def offline_issue_buckets(opl_name: str, farm: str | None = None):
 	out = [b for b in buckets.values() if not b["issued"]]
 	out += [b for b in buckets.values() if b["issued"] and b["issued_offline"]]
 	return {"opl_name": opl_name, "buckets": out}
+
+
+def _arrived_buckets(opl_name, rows):
+	"""{UPPER(bucket)} of `opl_name`'s moving rows already scanned in at the packhouse
+	(an "Arrived at packhouse" event): off the truck, waiting to be shelved."""
+	moving = {
+		r.bucket
+		for r in rows
+		if (cint(r.in_transit) or cint(r.loaded_in_trolley)) and not r.get("arrived_at")
+	}
+	if not moving:
+		return set()
+	return {
+		(b or "").upper()
+		for b in frappe.get_all(
+			"Bucket Transfer Event",
+			filters={
+				"order_pick_list": opl_name,
+				"bucket": ["in", list(moving)],
+				"stage": "Arrived at packhouse",
+				"outcome": "Done",
+			},
+			pluck="bucket",
+		)
+	}
 
 
 def _offline_history(bucket):
