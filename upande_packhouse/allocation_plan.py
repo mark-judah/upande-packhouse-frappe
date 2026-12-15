@@ -201,7 +201,7 @@ def reserve_real(
 	_lock_pool(variety)
 	free = sum(b.free for b in free_for_line(farm, variety, length, soi, harvested_from))
 	free -= _planned_elsewhere(farm, variety, length, soi)
-	held = max(0.0, min(flt(stems), free))
+	held = max(0.0, min(flt(stems), free, line_room(soi)))
 	if held <= 0:
 		refresh_mirror(line["sales_order"], soi, farm)
 		return None, 0.0
@@ -210,7 +210,7 @@ def reserve_real(
 		plan, line, "Real", held, farm, variety, length, forecast_basis=forecast_basis, team=team
 	)
 	refresh_mirror(line["sales_order"], soi, farm)
-	return conf, held
+	return conf, (flt(conf.stems) if conf else 0.0)
 
 
 def plan_virtual(
@@ -241,9 +241,30 @@ def plan_virtual(
 	return conf
 
 
+def line_room(soi):
+	"""Stems a line can still be confirmed for: what it orders less what its plan already holds for it (every live
+	or fulfilled confirmation, re-counted first from what is really allocated, so a fulfilled one whose stems were
+	released is open again and counted, not confirmed a second time)."""
+	resync_fulfilment(soi)
+	ordered = flt(frappe.db.get_value("Sales Order Item", soi, "stock_qty"))
+	held = flt(
+		frappe.db.sql(
+			"""SELECT SUM(stems) FROM `tabAllocation Confirmation`
+			WHERE sales_order_item = %s AND status IN %s""",
+			(soi, (*LIVE, "Fulfilled")),
+		)[0][0]
+	)
+	return max(0.0, ordered - held)
+
+
 def _confirmation(
 	plan, line, source, stems, farm, variety, length, forecast_basis="", team=None, harvest=0.0
 ):
+	"""A new confirmation of a line, never past what the line orders (line_room). None when it has no room."""
+	stems = min(flt(stems), line_room(line["sales_order_item"]))
+	if stems <= 0.0001:
+		return None
+	harvest = min(flt(harvest), stems)
 	doc = frappe.get_doc(
 		{
 			"doctype": "Allocation Confirmation",
@@ -648,7 +669,8 @@ def replan_split(splits):
 				forecast_basis=main.forecast_basis or "",
 				team=main.team,
 			)
-			frappe.db.set_value("Allocation Confirmation", conf.name, "flag", "Other variety")
+			if conf:
+				frappe.db.set_value("Allocation Confirmation", conf.name, "flag", "Other variety")
 			touched.add((ln.parent, ln.name, main.farm))
 	for sales_order, soi, farm in touched:
 		refresh_mirror(sales_order, soi, farm)
@@ -912,6 +934,46 @@ def follow_changed_lines(doc, before):
 			refresh_mirror(sales_order, soi, farm)
 
 
+def trim_to_order(soi):
+	"""A line's plan cut down to what it orders: an order cut after its lines were confirmed (and allocated) keeps
+	no confirmation past it. The newest confirmations are cut first, the expected harvest before stock; a fulfilled
+	one keeps fulfilled stems only up to its new size. What is allocated past the order is not touched here.
+	Returns the confirmations changed."""
+	ordered = flt(frappe.db.get_value("Sales Order Item", soi, "stock_qty"))
+	confs = frappe.get_all(
+		"Allocation Confirmation",
+		filters={"sales_order_item": soi, "status": ("in", (*LIVE, "Fulfilled"))},
+		fields=["name", "source", "stems", "fulfilled_stems", "creation"],
+	)
+	excess = sum(flt(c.stems) for c in confs) - ordered
+	changed = []
+	for c in sorted(confs, key=lambda c: (c.source == "Real", str(c.creation)), reverse=True):
+		if excess <= 0.0001:
+			break
+		cut = min(flt(c.stems), excess)
+		excess -= cut
+		left = flt(c.stems) - cut
+		if left <= 0.0001:
+			release_confirmation(c.name, "Line changed", keep_open=True)
+		else:
+			done = min(flt(c.fulfilled_stems), left)
+			frappe.db.set_value(
+				"Allocation Confirmation",
+				c.name,
+				{
+					"stems": left,
+					"fulfilled_stems": done,
+					"status": "Fulfilled"
+					if done >= left - 0.0001
+					else "Partly Fulfilled"
+					if done > 0.0001
+					else ("Reserved" if c.source == "Real" else "Planned"),
+				},
+			)
+		changed.append(c.name)
+	return changed
+
+
 def _confirm_line(doc, row, main):
 	"""Confirm a line for its stems after Update Items, counted as the confirmation's own check counts them: what
 	is allocated to it, and what its live plan for what it asks now still holds. Past its stems, what is held and
@@ -970,6 +1032,7 @@ def _confirm_line(doc, row, main):
 				frappe.db.set_value("Allocation Confirmation", c.name, "stems", left)
 				if flt(c.fulfilled_stems) >= left - 0.0001:
 					frappe.db.set_value("Allocation Confirmation", c.name, "status", "Fulfilled")
+		trim_to_order(row.name)
 	elif have < want - 0.0001:
 		base = max(every, key=lambda c: flt(c.stems)) if every else main
 		from upande_packhouse.api.v2 import allocation_guards as guards
