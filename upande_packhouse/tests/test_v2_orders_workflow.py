@@ -100,6 +100,24 @@ class TestStageWording(UnitTestCase):
 		)
 		self.assertEqual(ow._stage(_item(opl=None)), "notalloc")
 
+	def test_packed_with_stems_still_to_issue_is_issuing(self):
+		# F.HUB DIFF Fuchsiana: 1,006 picked, 1,000 issued and packed -- 6 stems never issued
+		packed = dict(picked_stems=1006.0, issued_stems=1000.0, planned_stems=1000.0, packed_stems=1000.0)
+		packed.update(precooled_stems=0.0, staged_stems=0.0)
+		self.assertEqual(ow._stage(_item(**packed, open_issue_stems=6.0)), "issuing")
+		# the same stems reported not found are not owed: the line is packed
+		self.assertEqual(ow._stage(_item(**packed, open_issue_stems=0.0)), "packed")
+		# further on too: staged with a bucket still to issue stays issuing
+		self.assertEqual(ow._stage(_item(open_issue_stems=40.0)), "issuing")
+
+	def test_not_found_without_a_replacement_is_flagged(self):
+		it = _item(not_found_stems=200.0, primary=True, delivery_date=None)
+		it["stage"] = ow._stage(it)
+		self.assertIn("200 stems not found · not replaced", [x["label"] for x in ow._flags(it, None)])
+		it = _item(not_found_stems=0.0, primary=True, delivery_date=None)
+		it["stage"] = ow._stage(it)
+		self.assertNotIn("not_found", [x["code"] for x in ow._flags(it, None)])
+
 	def test_partly_dispatched_is_never_dispatched_or_invoiced(self):
 		it = _item(loaded_stems=800.0, dispatched_stems=300.0, sales_invoices=["SINV-1"])
 		self.assertEqual(ow._stage(it), "dispatching")

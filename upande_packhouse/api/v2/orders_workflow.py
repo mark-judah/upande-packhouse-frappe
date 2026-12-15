@@ -189,6 +189,7 @@ def _pairs(opl_names):
 			"issued_stems": 0.0,
 			"ready_pack_stems": 0.0,
 			"waiting_stems": 0.0,
+			"not_found_stems": 0.0,
 			"planned_stems": 0.0,
 			"buckets": 0,
 		}
@@ -211,6 +212,9 @@ def _pairs(opl_names):
 		                   AND (IFNULL(p.awaiting_transfer, 0) = 1 OR IFNULL(p.in_transit, 0) = 1
 		                        OR IFNULL(p.loaded_in_trolley, 0) = 1)
 		              THEN p.stock_qty ELSE 0 END) AS waiting,
+		          SUM(CASE WHEN IFNULL(p.not_found, 0) = 1 AND IFNULL(p.issued, 0) = 0
+		                   AND IFNULL(p.issued_offline, 0) = 0
+		              THEN p.stock_qty ELSE 0 END) AS not_found,
 		          COUNT(DISTINCT UPPER(p.bucket)) AS buckets
 		   FROM `tabPick List Item` p JOIN `tabOrder Pick List` o ON o.name = p.parent
 		   WHERE p.parent IN %(o)s
@@ -224,6 +228,7 @@ def _pairs(opl_names):
 		c["issued_stems"] += _num(r.issued)
 		c["ready_pack_stems"] += _num(r.ready_pack)
 		c["waiting_stems"] += _num(r.waiting)
+		c["not_found_stems"] += _num(r.not_found)
 		c["buckets"] += int(r.buckets or 0)
 	for r in frappe.db.sql(
 		"""SELECT parent AS opl, sales_order_item AS soi, SUM(stems) AS stems
@@ -489,6 +494,10 @@ def _stage(it):
 	whole = state == "done"
 	if stage == "issued":
 		return "to_pack" if whole else "issuing"
+	# packing (or anything after it) never hides stems still to issue: the line is issuing until every picked
+	# stem is issued or reported not found
+	if it.get("open_issue_stems", 0) > pipeline.STAGE_TOLERANCE:
+		return "issuing"
 	if stage == "dispatched" and whole and it["sales_invoices"]:
 		return "invoiced"
 	word = {
@@ -593,6 +602,14 @@ def _flags(it, today_d):
 			f.append({"code": "not_issued", "label": "Allocated · not issued", "sev": "warn"})
 		elif st == "to_pack":
 			f.append({"code": "not_packing", "label": "Issued · not packing", "sev": "warn"})
+		if it.get("not_found_stems", 0) > 0.5:
+			f.append(
+				{
+					"code": "not_found",
+					"label": "{0} stems not found · not replaced".format(int(it["not_found_stems"])),
+					"sev": "bad",
+				}
+			)
 		if it["primary"] and it["ordered_stems"] and it["picked_stems"] < it["ordered_stems"] - 0.5:
 			f.append({"code": "short", "label": "Short on pick list", "sev": "warn"})
 	f.sort(key=lambda x: 0 if x["sev"] == "bad" else 1)
@@ -858,6 +875,11 @@ def get_orders_workflow(
 			it["completion_pct"] = pipeline.completion_pct(it["staged_stems"], it["ordered_stems"])
 			# Gaps shown in the Issuing / Packing drill-downs.
 			it["not_issued_stems"] = max(0.0, it["picked_stems"] - it["issued_stems"])
+			# picked on this pick list and still to issue: neither issued nor reported not found
+			# reported not found and never replaced: a replaced row points at its new bucket, so these are the
+			# stems the order is short of until another bucket is allocated
+			it["not_found_stems"] = (cell or {}).get("not_found_stems") or 0.0
+			it["open_issue_stems"] = max(0.0, it["not_issued_stems"] - it["not_found_stems"])
 			it["not_packed_stems"] = max(0.0, it["planned_stems"] - it["packed_stems"])
 			it["planned_minus_picked"] = it["planned_stems"] - it["picked_stems"]
 			ordered_here = float(ln["ordered_stems"] or 0)
