@@ -2741,12 +2741,14 @@ frappe.pages["sales-allocation-v2"]._variety_cards = function (line, on_pick) {
 		callback: (r) => {
 			if (location !== P.selected_location) return d.hide();
 			const s = r.message || {};
-			// two choices: the line's specification's approved varieties, and the ordered variety's colour in its
-			// item group's family (its group, the parent and every group under it), spec or no spec
+			// three choices: the line's specification's approved varieties, the ordered variety's colour in its
+			// item group's family (its group, the parent and every group under it), and every colour of its own
+			// item group -- a swap is made here, on the line, so the line keeps its mix
 			const from_spec = s.source === "spec";
 			const lists = {
 				spec: from_spec ? (s.options || []).filter((o) => o.variety !== s.variety) : [],
 				color: (s.color_options || []).filter((o) => o.variety !== s.variety),
+				group: (s.group_options || []).filter((o) => o.variety !== s.variety),
 			};
 			const meta = (color, free, group) =>
 				[
@@ -2779,9 +2781,16 @@ frappe.pages["sales-allocation-v2"]._variety_cards = function (line, on_pick) {
 			}${s.item_group ? ` · ${esc(s.item_group)}` : ""} <span class="ds-so">${
 				lists.color.length
 			}</span></button>
+				<button type="button" class="location-btn" data-tab="group">${__("Same item group")}${
+				s.group ? ` · ${esc(s.group)}` : ""
+			} <span class="ds-so">${lists.group.length}</span></button>
 			</div>`;
 			const empty = (tab) =>
-				tab === "color"
+				tab === "group"
+					? __("No other variety in {0} has stock here", [
+							esc(s.group || __("this item group")),
+					  ])
+					: tab === "color"
 					? !s.color
 						? __("{0} has no colour set", [esc(s.variety)])
 						: __("No other {0} variety in {1} has stock here", [
@@ -2918,7 +2927,15 @@ frappe.pages["sales-allocation-v2"]._variety_cards = function (line, on_pick) {
 				});
 			};
 			// the specification first when it has a variety with stock, else the same colour
-			render(lists.spec.length || !lists.color.length ? "spec" : "color");
+			render(
+				lists.spec.length
+					? "spec"
+					: lists.color.length
+					? "color"
+					: lists.group.length
+					? "group"
+					: "spec"
+			);
 		},
 		error: () => d.hide(),
 	});
@@ -3420,6 +3437,12 @@ frappe.pages["sales-allocation-v2"]._render_item_block = function (item) {
 	const grand_allocated = total_allocated + allocated_session;
 	const required = item.pending_stock_qty || 0;
 	const remaining = required - grand_allocated;
+	// what the bucket rows offer now: stems this session put on another line of the variety are off every line's
+	// buckets (_take_from_bucket), and the total read with the order did not follow them
+	const available = (item.batches || []).reduce(
+		(t, b) => t + Math.max(0, +b.available_qty || 0),
+		0
+	);
 	// a bucket with less than a bunch free is not listed; FIFO still takes it and the why panel shows it.
 	// Listed oldest first; a tie keeps the server's order (exact before downgrade, own shelves before remote).
 	// Allocate still takes exact length first.
@@ -3549,8 +3572,8 @@ frappe.pages["sales-allocation-v2"]._render_item_block = function (item) {
 				remaining > 0 ? "var(--warn)" : "var(--good)"
 			};">${remaining.toLocaleString()}</div></div>
             <div class="stat"><div class="st-l">Available</div><div class="st-v" style="color:${
-				(item.total_available_qty || 0) >= remaining ? "var(--good)" : "var(--bad)"
-			};">${(item.total_available_qty || 0).toLocaleString()}</div></div>
+				available >= remaining ? "var(--good)" : "var(--bad)"
+			};">${available.toLocaleString()}</div></div>
         </div>
         ${confirmedBanner}${incomingBanner}`;
 	// ── Cut stage filter + bucket table
@@ -4924,9 +4947,10 @@ frappe.pages["sales-allocation-v2"]._render_day_farms = function () {
 	const single = farms.length === 1;
 	if (single) P._day_farms = [farms[0].farm];
 	else if (P._day_farms == null && farms.length) {
-		// on load and on Refresh only the sales farm is on: a remote farm is added by toggling it
+		// on load and on Refresh only the sales farm is on (every farm for a sales farm set to open with all of
+		// them, Production Settings): a farm is added or taken off by toggling it
 		const sales = farms.filter((f) => Number(f.sales_shelf) > 0).map((f) => f.farm);
-		P._day_farms = sales.length ? sales : farms.map((f) => f.farm);
+		P._day_farms = loc.open_all || !sales.length ? farms.map((f) => f.farm) : sales;
 	}
 	const $group = $("#dayFarmsV2").closest(".sa-tb-group");
 	const shown = !single;
