@@ -3697,7 +3697,18 @@ def _attach_incoming(lines, location_farms):
 		x["incoming"] = {k: flt(st.get(k)) for k in ("received", "quarantine", "harvested")}
 		x["incoming_places"] = sorted(
 			(
-				{"stage": stage, "farm": farm, "warehouse": wh, "stems": v[0], "buckets": len(v[1])}
+				{
+					"stage": stage,
+					"farm": farm,
+					"warehouse": wh,
+					"stems": v[0],
+					"buckets": len(v[1]),
+					# each bucket: its stems, when it was harvested and received, oldest harvest first
+					"bucket_list": sorted(
+						({"bucket": bk, **d} for bk, d in v[2].items()),
+						key=lambda d: (d.get("harvested_at") or "9", d["bucket"]),
+					),
+				}
 				for (stage, farm, wh), v in (places.get(key) or {}).items()
 			),
 			key=lambda r: -r["stems"],

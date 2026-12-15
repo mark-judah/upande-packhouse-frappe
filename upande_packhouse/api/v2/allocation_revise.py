@@ -43,9 +43,10 @@ def stock_stages(farm, varieties, places=None, process_day=None):
 	def place(key, stage, farm_, warehouse, stems, bucket):
 		if places is None:
 			return
-		p = places.setdefault(key, {}).setdefault((stage, farm_ or "", warehouse or ""), [0.0, set()])
+		p = places.setdefault(key, {}).setdefault((stage, farm_ or "", warehouse or ""), [0.0, set(), {}])
 		p[0] += flt(stems)
 		p[1].add(bucket)
+		p[2][bucket] = p[2].get(bucket, 0.0) + flt(stems)
 
 	out = defaultdict(lambda: {"shelf": 0.0, "received": 0.0, "quarantine": 0.0, "harvested": 0.0})
 	if not varieties:
@@ -110,6 +111,51 @@ def stock_stages(farm, varieties, places=None, process_day=None):
 			if r.variety in wanted:
 				out[(r.variety, r.stem_length)][stage] += flt(r.stems)
 				place((r.variety, r.stem_length), stage, r.farm, r.warehouse, r.stems, bucket)
+	if places:
+		times = bucket_times(
+			{b for by_place in places.values() for p in by_place.values() for b in p[2]}, since
+		)
+		for by_place in places.values():
+			for p in by_place.values():
+				p[2] = {b: {"stems": stems, **times.get(b, {})} for b, stems in p[2].items()}
+	return out
+
+
+def bucket_times(buckets, since):
+	"""{bucket: {harvested_at, received_at}} for buckets on their way to the shelf, from their stock entries'
+	posting date and time: received_at the latest receipt (into quarantine too), harvested_at the first harvest
+	scan of the fill that receipt took in (the harvest scans since the receipt before it) -- for a bucket not
+	received yet, the first harvest scan since its last receipt."""
+	if not buckets:
+		return {}
+	receipts = set(RECEIPT_TYPES) | {"Receiving Quarantined"}
+	by = defaultdict(list)
+	for b, kind, at in frappe.db.sql(
+		"""SELECT custom_bucket_id, stock_entry_type, TIMESTAMP(posting_date, posting_time)
+		   FROM `tabStock Entry`
+		   WHERE custom_bucket_id IN %(b)s AND docstatus = 1 AND stock_entry_type IN %(t)s
+		     AND posting_date >= %(since)s""",
+		{"b": tuple(buckets), "t": tuple(receipts | {"Harvesting"}), "since": add_days(since, -7)},
+	):
+		by[b].append((at, kind))
+	out = {}
+	for b, entries in by.items():
+		entries.sort()
+		got = [i for i, (_at, kind) in enumerate(entries) if kind in receipts]
+		received_at = harvested_at = None
+		if got and not any(kind == "Harvesting" for _at, kind in entries[got[-1] + 1 :]):
+			last = got[-1]
+			received_at = entries[last][0]
+			before = got[-2] if len(got) > 1 else -1
+			cut = [at for at, kind in entries[before + 1 : last] if kind == "Harvesting"]
+		else:
+			start = got[-1] + 1 if got else 0
+			cut = [at for at, kind in entries[start:] if kind == "Harvesting"]
+		harvested_at = min(cut) if cut else None
+		out[b] = {
+			"harvested_at": str(harvested_at) if harvested_at else "",
+			"received_at": str(received_at) if received_at else "",
+		}
 	return out
 
 

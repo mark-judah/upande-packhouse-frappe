@@ -840,6 +840,7 @@ frappe.pages["sales-allocation-v2"].add_styles = function () {
         .ufd-sa2 .ds-places { flex-basis: 100%; border-collapse: collapse; font-size: 12px; color: var(--ink-3); }
         .ufd-sa2 .ds-places td { padding: 4px 12px 4px 0; white-space: nowrap; }
         .ufd-sa2 .ds-places td.num { text-align: right; }
+        .ufd-sa2 .ds-places tr.ds-bk td { padding-top: 0; font-size: 11px; }
         .ufd-sa2 .ds-places strong { color: var(--ink); }
         .ufd-sa2 .ds-stage { font: 600 11px var(--sans); color: var(--ink); }
         .ufd-sa2 .ds-coming { margin: 0; padding: 4px 14px; border-radius: 0; border-bottom: 1px solid rgba(10,10,10,0.08); color: var(--ink-3); font-size: 12px; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; }
@@ -6820,6 +6821,8 @@ frappe.pages["sales-allocation-v2"]._set_shortages = function (shortages) {
 // Where stock not on the shelf yet is: one row per stage, farm and warehouse, most stems first.
 frappe.pages["sales-allocation-v2"]._coming_places = function (places, esc, n) {
 	if (!(places || []).length) return "";
+	// a harvest or receipt time: day and hour, the way the packhouse reads it
+	const when = (v) => frappe.datetime.str_to_user(String(v).slice(0, 16));
 	const STAGE = {
 		received: __("Received"),
 		quarantine: __("Quarantine"),
@@ -6833,7 +6836,17 @@ frappe.pages["sales-allocation-v2"]._coming_places = function (places, esc, n) {
 				<td>${esc(r.warehouse)}</td>
 				<td class="num">${__("{0} buckets", [n(r.buckets)])}</td>
 				<td class="num"><strong>${n(r.stems)}</strong></td>
+			</tr>${(r.bucket_list || [])
+				.map(
+					(b) => `<tr class="ds-bk">
+				<td></td>
+				<td><strong>${esc(b.bucket)}</strong></td>
+				<td>${b.harvested_at ? __("Harvested {0}", [esc(when(b.harvested_at))]) : ""}</td>
+				<td>${b.received_at ? __("Received {0}", [esc(when(b.received_at))]) : ""}</td>
+				<td class="num">${n(b.stems)}</td>
 			</tr>`
+				)
+				.join("")}`
 		)
 		.join("")}</tbody></table>`;
 };
