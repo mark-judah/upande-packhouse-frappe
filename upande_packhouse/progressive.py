@@ -176,12 +176,23 @@ def bucket_issuable(opl_name, bucket):
 	)
 	if not rows:
 		return True, ""  # not on this pick list: the issue scan's own checks answer
-	if any(not st["boxes"].get(_box(r)) for r in rows):
+	# a bucket on the sales farm's shelf is issued now, its box complete or not: its stems wait at the packhouse,
+	# and the box is packed once every bucket in it is issued (throw_if_box_not_ready)
+	why = bucket_reason(rows)
+	if not why:
 		return True, ""
-	box = _box(rows[0])
-	return False, _(
-		"Box {0} of {1} is not complete yet ({2}): issue it once its buckets are shelved."
-	).format(box, opl_name, st["boxes"].get(box))
+	return False, _("{0} is not on the shelf here yet ({1}): issue it once it is shelved.").format(
+		str(bucket).upper(), why
+	)
+
+
+def bucket_reason(rows):
+	"""Why a bucket's own pick rows keep it from being issued -- "" once it is on the sales farm's shelf."""
+	for r in rows:
+		why = waiting_reason(r)
+		if why:
+			return why
+	return ""
 
 
 def throw_if_box_not_ready(opl_name, box_ids):

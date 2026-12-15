@@ -4705,15 +4705,16 @@ def getReadySaleOrderItemsData():
 				box_state = {}
 				for o, st in progress_of.items():
 					per_bucket = {}
+					rows_of = {}
 					for r in frappe.get_all(
 						"Pick List Item",
 						filters={"parent": o, "parenttype": "Order Pick List"},
-						fields=["name", "bucket", "custom_box_id"],
+						fields=list(progressive.ROW_FIELDS),
 					):
-						box = cint(r.custom_box_id) or r.name
-						why = st["boxes"].get(box, "")
-						# a bucket in one complete box can be issued: "" wins over a reason
-						per_bucket[r.bucket] = "" if (per_bucket.get(r.bucket) == "" or not why) else why
+						rows_of.setdefault(r.bucket, []).append(r)
+					# a bucket on the shelf here is issued now, its box complete or not: only its own rows count
+					for b, rs in rows_of.items():
+						per_bucket[b] = progressive.bucket_reason(rs)
 					# not open yet: nothing of it is issued, every bucket waits
 					if not st["open"]:
 						per_bucket = {b: progressive.closed_reason(st) for b in per_bucket}
