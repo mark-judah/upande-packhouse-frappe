@@ -379,10 +379,22 @@ class TestRelease(IntegrationTestCase):
 
 	def test_an_issued_row_is_never_released_even_with_a_stale_reason(self):
 		row = frappe._dict(
-			sales_order="SO-X", sales_order_item="SOI-X", bucket_id="ISSUED1", variety="Aqua", length="52cm",
-			qty=50.0, reason="order_cancelled", issued=1, farm=None, customer=None, customer_name=None,
+			sales_order="SO-X",
+			sales_order_item="SOI-X",
+			bucket_id="ISSUED1",
+			variety="Aqua",
+			length="52cm",
+			qty=50.0,
+			reason="order_cancelled",
+			issued=1,
+			farm=None,
+			customer=None,
+			customer_name=None,
 		)
-		with patch.object(st, "_allocations", return_value=[row]), patch.object(st, "_blocked_pairs", return_value={}):
+		with (
+			patch.object(st, "_allocations", return_value=[row]),
+			patch.object(st, "_blocked_pairs", return_value={}),
+		):
 			groups, _s = st._release_groups(st._args({}))
 		self.assertEqual(groups, [])
 

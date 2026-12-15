@@ -6958,17 +6958,17 @@ frappe.pages["sales-allocation-v2"]._coming_places = function (places, esc, n) {
 				<td>${b.received_at ? __("Received {0}", [esc(when(b.received_at))]) : ""}</td>
 				<td class="num">${n(b.stems)}</td>
 			</tr>${
-						b.refused
-							? `<tr class="ds-bk ds-bk--refused">
+				b.refused
+					? `<tr class="ds-bk ds-bk--refused">
 				<td></td>
 				<td colspan="4"><span class="ds-bad">${__("Shelving refused {0}", [
 					esc(when(b.refused.at)),
 				])}</span>${b.refused.shelf ? ` · ${esc(b.refused.shelf)}` : ""}${
-									b.refused.user ? ` · ${esc(b.refused.user)}` : ""
-							  }${b.refused.reason ? ` · ${esc(b.refused.reason)}` : ""}</td>
+							b.refused.user ? ` · ${esc(b.refused.user)}` : ""
+					  }${b.refused.reason ? ` · ${esc(b.refused.reason)}` : ""}</td>
 			</tr>`
-							: ""
-					}`
+					: ""
+			}`
 				)
 				.join("")}`
 		)
@@ -7397,7 +7397,10 @@ frappe.pages["sales-allocation-v2"]._donor_mix_row = function (g, moved, esc, n)
 			...mix.map((m) =>
 				m.per_box > 0
 					? Math.floor(
-							(Math.max(0, m.held - (m.sales_order_item === g.sales_order_item ? take : 0)) +
+							(Math.max(
+								0,
+								m.held - (m.sales_order_item === g.sales_order_item ? take : 0)
+							) +
 								1e-6) /
 								m.per_box
 					  )
@@ -7409,9 +7412,11 @@ frappe.pages["sales-allocation-v2"]._donor_mix_row = function (g, moved, esc, n)
 	return `<tr class="ds-mix"><td colspan="7">${mix
 		.map(
 			(m) =>
-				`<span class="ds-mix__v${m.sales_order_item === g.sales_order_item ? " is-this" : ""}">${esc(
-					m.item_name
-				)} ${esc(m.length)} <strong>${n(m.held)}</strong>/${n(m.ordered)}</span>`
+				`<span class="ds-mix__v${
+					m.sales_order_item === g.sales_order_item ? " is-this" : ""
+				}">${esc(m.item_name)} ${esc(m.length)} <strong>${n(m.held)}</strong>/${n(
+					m.ordered
+				)}</span>`
 		)
 		.join('<span class="ds-dot"> · </span>')}<span class="ds-dot"> · </span><span class="${
 		after < before ? "ds-bad" : "ds-ok"

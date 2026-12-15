@@ -55,7 +55,9 @@ class TestLineRoom(UnitTestCase):
 			patch.object(ap.frappe, "get_doc", side_effect=lambda d: Doc(d)),
 		):
 			plan = frappe._dict(name="AP-1", delivery_date="2026-12-16")
-			ap._confirmation(plan, {"sales_order": "SO", "sales_order_item": "SOI"}, "Virtual", 400, "F", "V", "52cm")
+			ap._confirmation(
+				plan, {"sales_order": "SO", "sales_order_item": "SOI"}, "Virtual", 400, "F", "V", "52cm"
+			)
 		self.assertEqual(made["stems"], 100.0)
 
 	def test_no_room_makes_nothing(self):
@@ -81,7 +83,9 @@ class TestTrimToOrder(UnitTestCase):
 		with (
 			patch.object(ap.frappe.db, "get_value", return_value=ordered),
 			patch.object(ap.frappe, "get_all", return_value=confs),
-			patch.object(ap.frappe.db, "set_value", side_effect=lambda dt, n, v, *a, **k: sets.update({n: v})),
+			patch.object(
+				ap.frappe.db, "set_value", side_effect=lambda dt, n, v, *a, **k: sets.update({n: v})
+			),
 			patch.object(ap, "release_confirmation", side_effect=lambda n, *a, **k: released.append(n)),
 		):
 			ap.trim_to_order("SOI")

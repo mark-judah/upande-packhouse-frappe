@@ -1190,10 +1190,14 @@ def get_confirmation_summary(
 				"ordered": ordered,
 				# free on the shelves at the ordered length and longer
 				"stock": _stock_from(
-					_shelf_stock(farm), c0.ordered_variety or ln.item_code, c0.ordered_length or ln.custom_length
+					_shelf_stock(farm),
+					c0.ordered_variety or ln.item_code,
+					c0.ordered_length or ln.custom_length,
 				),
 				"stock_lengths": _stock_by_length(
-					_shelf_stock(farm), c0.ordered_variety or ln.item_code, c0.ordered_length or ln.custom_length
+					_shelf_stock(farm),
+					c0.ordered_variety or ln.item_code,
+					c0.ordered_length or ln.custom_length,
 				),
 				"confirmed": before,
 				"revised": confirmed if revised else None,

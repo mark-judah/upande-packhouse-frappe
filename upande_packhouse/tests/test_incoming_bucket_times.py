@@ -70,7 +70,10 @@ class TestBucketTimes(UnitTestCase):
 
 	def test_quarantine_counts_as_received(self):
 		got = self._times(
-			[("B1", "Harvesting", t("2026-12-14 08:15")), ("B1", "Receiving Quarantined", t("2026-12-14 16:00"))]
+			[
+				("B1", "Harvesting", t("2026-12-14 08:15")),
+				("B1", "Receiving Quarantined", t("2026-12-14 16:00")),
+			]
 		)
 		self.assertEqual(got["received_at"], "2026-12-14 16:00:00")
 

@@ -128,6 +128,8 @@ class UnitTestOrderAnalysis(UnitTestCase):
 			patch("upande_packhouse.api.v2.core.stock.bucket_rows", return_value=STOCK),
 			patch.object(oa.avails_mod, "_colours", return_value={}),
 			patch.object(oa, "_orders_of_kind", return_value={"SO2"}),
+			patch("upande_packhouse.quality_b.quality_b_stock_farms", return_value=[]),
+			patch("upande_packhouse.quality_b.shelf_stock", return_value={}),
 		):
 			r = oa.get_order_analysis(from_date="2026-12-10", order_kind="qualityb")
 		self.assertEqual(r["totals"]["demand"], 300)
@@ -173,8 +175,22 @@ class UnitTestVarietyCustomers(UnitTestCase):
 
 	def test_a_buyers_history_is_its_orders_latest_first(self):
 		rows = [
-			frappe._dict(delivery_date="2026-12-09", sales_order="SO2", po_no="P2", status="To Deliver and Bill", lengths="52cm", stems=5000),
-			frappe._dict(delivery_date="2026-11-02", sales_order="SO1", po_no=None, status="Completed", lengths=None, stems=200),
+			frappe._dict(
+				delivery_date="2026-12-09",
+				sales_order="SO2",
+				po_no="P2",
+				status="To Deliver and Bill",
+				lengths="52cm",
+				stems=5000,
+			),
+			frappe._dict(
+				delivery_date="2026-11-02",
+				sales_order="SO1",
+				po_no=None,
+				status="Completed",
+				lengths=None,
+				stems=200,
+			),
 		]
 		with patch.object(oa.frappe.db, "sql", return_value=rows) as sql:
 			got = oa.get_customer_variety_history(customer="C2", variety="Moonwalk")["orders"]
@@ -190,11 +206,30 @@ class UnitTestToAllocateByLine(UnitTestCase):
 				{
 					"rows": [
 						# allocated past its confirmation (300 of 200) ...
-						{"soi": "A", "sales_order": "S1", "variety": "Aqua", "length": "52cm", "primary": True,
-						 "ordered_stems": 300, "confirmed_stems": 200, "plan_stems": 200, "picked_stems": 300, "allocated_stems": 300},
+						{
+							"soi": "A",
+							"sales_order": "S1",
+							"variety": "Aqua",
+							"length": "52cm",
+							"primary": True,
+							"ordered_stems": 300,
+							"confirmed_stems": 200,
+							"plan_stems": 200,
+							"picked_stems": 300,
+							"allocated_stems": 300,
+						},
 						# ... and another line with nothing allocated yet: it still has all 400 to get
-						{"soi": "B", "sales_order": "S2", "variety": "Aqua", "length": "52cm", "primary": True,
-						 "ordered_stems": 400, "confirmed_stems": 400, "plan_stems": 400, "picked_stems": 0},
+						{
+							"soi": "B",
+							"sales_order": "S2",
+							"variety": "Aqua",
+							"length": "52cm",
+							"primary": True,
+							"ordered_stems": 400,
+							"confirmed_stems": 400,
+							"plan_stems": 400,
+							"picked_stems": 0,
+						},
 					]
 				}
 			]

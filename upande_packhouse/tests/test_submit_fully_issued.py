@@ -45,7 +45,9 @@ class TestSubmitFullyIssued(UnitTestCase):
 	def test_a_mix_with_its_not_found_bucket_replaced_goes_on(self):
 		# 2927ac not found on OPL-2026-11925, replaced with KYFU2Q: the row now holds KYFU2Q, not flagged, and
 		# its allocation moved with it -- the mix is full
-		opl = _opl([{"bucket": "KYFU2Q", "issued": 1, "not_found": 0, "sales_order_item": "L1"}], mix_group="1")
+		opl = _opl(
+			[{"bucket": "KYFU2Q", "issued": 1, "not_found": 0, "sales_order_item": "L1"}], mix_group="1"
+		)
 		self.assertEqual(self._blockers(opl, lines_follow=True, short=()), [])
 
 	def test_a_bucket_on_a_truck_still_waits(self):
@@ -59,7 +61,9 @@ class TestSubmitFullyIssued(UnitTestCase):
 			patch.object(api.frappe.db, "get_value", return_value=0),
 			patch.object(api, "_pack_waiting_min_pct", return_value=100),
 			patch.object(
-				api, "_issued_stems", return_value={"OPL-1": {"issued": 1614, "total": 1614, "pct": 100, "moving": 0}}
+				api,
+				"_issued_stems",
+				return_value={"OPL-1": {"issued": 1614, "total": 1614, "pct": 100, "moving": 0}},
 			),
 			patch.object(api, "_issue_progress", return_value={"OPL-1": progress}),
 			patch.object(api.frappe, "get_doc", return_value=doc),
@@ -84,7 +88,9 @@ class TestSubmitFullyIssued(UnitTestCase):
 			patch.object(api.frappe.db, "get_value", return_value=0),
 			patch.object(api, "_pack_waiting_min_pct", return_value=100),
 			patch.object(
-				api, "_issued_stems", return_value={"OPL-1": {"issued": 400, "total": 600, "pct": 67, "moving": 1}}
+				api,
+				"_issued_stems",
+				return_value={"OPL-1": {"issued": 400, "total": 600, "pct": 67, "moving": 1}},
 			),
 			patch.object(api, "_issue_progress", return_value={"OPL-1": {"total": 3, "issued": 2}}),
 			patch.object(api.frappe, "get_doc", return_value=doc),

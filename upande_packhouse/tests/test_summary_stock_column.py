@@ -1,3 +1,4 @@
+from typing import ClassVar
 from unittest.mock import patch
 
 import frappe
@@ -9,7 +10,10 @@ from upande_packhouse.api.v2 import allocation_teams as at
 class TestSummaryStock(UnitTestCase):
 	"""The Confirmation Summary's Stock column: free stems at the line's length and every longer one."""
 
-	STOCK = {"Moonwalk": [(42, 200.0), (52, 300.0), (62, 100.0), (72, 50.0)], "Aqua": [(52, 80.0)]}
+	STOCK: ClassVar[dict] = {
+		"Moonwalk": [(42, 200.0), (52, 300.0), (62, 100.0), (72, 50.0)],
+		"Aqua": [(52, 80.0)],
+	}
 
 	def test_its_length_and_longer(self):
 		self.assertEqual(at._stock_from(self.STOCK, "Moonwalk", "52cm"), 450.0)
@@ -18,7 +22,8 @@ class TestSummaryStock(UnitTestCase):
 
 	def test_the_hover_lists_each_length_from_the_lines_up(self):
 		self.assertEqual(
-			at._stock_by_length(self.STOCK, "Moonwalk", "52cm"), [["Moonwalk-52cm", 300], ["Moonwalk-62cm", 100], ["Moonwalk-72cm", 50]]
+			at._stock_by_length(self.STOCK, "Moonwalk", "52cm"),
+			[["Moonwalk-52cm", 300], ["Moonwalk-62cm", 100], ["Moonwalk-72cm", 50]],
 		)
 		self.assertEqual(at._stock_by_length(self.STOCK, "Moonwalk", "82cm"), [])
 

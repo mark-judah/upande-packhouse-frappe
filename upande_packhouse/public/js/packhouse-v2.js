@@ -730,7 +730,8 @@
 			hide();
 			owner = el;
 			tip = document.createElement("div");
-			tip.className = "ph-tip" + (el.dataset.tipTone ? " ph-tip--" + el.dataset.tipTone : "");
+			tip.className =
+				"ph-tip" + (el.dataset.tipTone ? " ph-tip--" + el.dataset.tipTone : "");
 			// data-tip-rows: [[label, value], ...] -- one line each, the value in bold
 			let rows = null;
 			try {

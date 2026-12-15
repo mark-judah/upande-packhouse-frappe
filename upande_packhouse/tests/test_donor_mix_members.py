@@ -27,18 +27,26 @@ class TestDonorMixMembers(UnitTestCase):
 
 	def test_mixed_box_members(self):
 		row = frappe._dict(
-			parent="SO-1", custom_mixed_box=1, custom_mixed_bunch=0, custom_mix_group="M1", custom_bunch_group=""
+			parent="SO-1",
+			custom_mixed_box=1,
+			custom_mixed_bunch=0,
+			custom_mix_group="M1",
+			custom_bunch_group="",
 		)
 		held = {"a": 200, "b": 120}
 		with (
-			patch.object(da.frappe, "get_all", return_value=[_m("a", "Ariya", 200), _m("b", "Athena", 200)]) as ga,
+			patch.object(
+				da.frappe, "get_all", return_value=[_m("a", "Ariya", 200), _m("b", "Athena", 200)]
+			) as ga,
 			patch.object(da.sa, "_cumulative_allocated_stems", side_effect=lambda s: held[s]),
 			patch.object(da, "_pending_stems", return_value=0),
 		):
 			got = da._donor_mix(row)
 		self.assertEqual(ga.call_args.kwargs["filters"], {"parent": "SO-1", "custom_mix_group": "M1"})
-		self.assertEqual([(g["item_code"], g["held"], g["ordered"], g["per_box"]) for g in got],
-			[("Ariya", 200, 200, 40), ("Athena", 120, 200, 40)])
+		self.assertEqual(
+			[(g["item_code"], g["held"], g["ordered"], g["per_box"]) for g in got],
+			[("Ariya", 200, 200, 40), ("Athena", 120, 200, 40)],
+		)
 
 	def test_straight_line_has_no_mix(self):
 		row = frappe._dict(parent="SO-1", custom_mixed_box=0, custom_mixed_bunch=0)

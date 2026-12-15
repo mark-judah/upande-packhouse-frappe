@@ -332,7 +332,6 @@ def aged_stock(farms=None, delivery_date=None):
 	)
 
 	from upande_packhouse.api.v2.core import stock
-
 	from upande_packhouse.availability import missing_bucket_ids
 
 	age_for = discard_age_resolver()

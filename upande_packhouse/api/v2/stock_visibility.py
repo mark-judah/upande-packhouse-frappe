@@ -180,6 +180,7 @@ def _coldroom(farms, lengths, rose, q, w_from, w_to):
 		out.append(r)
 	return out
 
+
 # ------------------------------------------------------------------ roll-up
 
 

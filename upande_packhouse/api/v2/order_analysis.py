@@ -238,7 +238,13 @@ def get_order_analysis(
 			if over > 0.5:
 				n = non_moving.setdefault(
 					(c["variety"], c["length"]),
-					{"variety": c["variety"], "length": c["length"], "stems": 0.0, "buckets": 0, "oldest_days": 0},
+					{
+						"variety": c["variety"],
+						"length": c["length"],
+						"stems": 0.0,
+						"buckets": 0,
+						"oldest_days": 0,
+					},
 				)
 				n["stems"] += over
 				n["buckets"] += c["buckets"]
@@ -541,9 +547,7 @@ def get_variety_customers(order_kind: Any = None):
 	)
 	by = {}
 	for r in rows:
-		v = by.setdefault(
-			r.variety, {"variety": r.variety, "stems": 0.0, "orders": 0, "customers": []}
-		)
+		v = by.setdefault(r.variety, {"variety": r.variety, "stems": 0.0, "orders": 0, "customers": []})
 		stems = frappe.utils.flt(r.stems)
 		v["stems"] += stems
 		v["orders"] += int(r.orders or 0)
@@ -602,4 +606,3 @@ def get_customer_variety_history(customer: str, variety: str, order_kind: Any = 
 			for r in rows
 		],
 	}
-
