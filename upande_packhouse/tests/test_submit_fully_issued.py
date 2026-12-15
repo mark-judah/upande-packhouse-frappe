@@ -15,8 +15,9 @@ def _opl(rows, **kw):
 
 
 class TestSubmitFullyIssued(UnitTestCase):
-	def _blockers(self, opl, lines_follow):
+	def _blockers(self, opl, lines_follow, mixed=False):
 		with (
+			patch.object(sa1.frappe, "get_all", return_value=["L1"] if mixed else []),
 			patch.object(sa1, "opl_short_lines", return_value=["5r2k3j42qm (2014/2352 stems)"]),
 			patch(
 				"upande_packhouse.upande_packhouse.page.sales_allocation_v2.sales_allocation_v2.not_found_blockers",
@@ -32,6 +33,14 @@ class TestSubmitFullyIssued(UnitTestCase):
 	def test_issued_in_full_the_rest_follows(self):
 		opl = _opl([{"bucket": "B1", "issued": 1}])
 		self.assertEqual(self._blockers(opl, lines_follow=True), [])
+
+	def test_a_mixed_box_waits_for_its_whole_mix(self):
+		opl = _opl([{"bucket": "B1", "issued": 1, "sales_order_item": "L1"}])
+		self.assertEqual(len(self._blockers(opl, lines_follow=True, mixed=True)), 1)
+
+	def test_a_mix_group_on_the_pick_list_waits_too(self):
+		opl = _opl([{"bucket": "B1", "issued": 1}], mix_group="1")
+		self.assertEqual(len(self._blockers(opl, lines_follow=True)), 1)
 
 	def test_a_bucket_on_a_truck_still_waits(self):
 		opl = _opl([{"bucket": "B1", "in_transit": 1}])
