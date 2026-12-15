@@ -47,6 +47,7 @@
       <button data-value="variety">By variety</button>
       <button data-value="length">By stem length</button>
       <button data-value="opl">By OPL</button>
+      <button data-value="customers">By customer</button>
     </div>
     <span class="ph-card__meta" id="meta"></span>
   </div>
@@ -318,10 +319,46 @@
     </table></div>`);
   }
 
+  // each variety's buyers for these dates: its customers, the biggest first, with their orders and stems
+  function customersByVariety() {
+    const q = (st.get("q") || "").toLowerCase();
+    const by = new Map();
+    ((data && data.order_lines) || []).filter((l) => !q || (l.variety || "").toLowerCase().includes(q)).forEach((l) => {
+      const v = by.get(l.variety) || { variety: l.variety, stems: 0, orders: new Set(), customers: new Map() };
+      const name = l.customer || "—";
+      const c = v.customers.get(name) || { customer: name, stems: 0, orders: new Set() };
+      c.stems += l.stems || 0;
+      c.orders.add(l.sales_order || l.order);
+      v.customers.set(name, c);
+      v.stems += l.stems || 0;
+      v.orders.add(l.sales_order || l.order);
+      by.set(l.variety, v);
+    });
+    return [...by.values()]
+      .map((v) => ({ ...v, orders: v.orders.size, customers: [...v.customers.values()].map((c) => ({ ...c, orders: c.orders.size })).sort((a, b) => b.stems - a.stems) }))
+      .sort((a, b) => b.stems - a.stems);
+  }
+
+  function renderCustomers() {
+    const el = PH.$("#t-view");
+    const vars = customersByVariety();
+    if (!vars.length) return PH.empty(el, "No orders", "Nothing ordered for these dates.");
+    const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0) + "%";
+    const total = vars.reduce((a, v) => a + v.stems, 0);
+    PH.set(el, `<div class="ph-table-wrap"><table class="ph-table ph-table--compact oa-pivot oa-cust">
+      <thead><tr><th>Variety</th><th>Customer</th><th>Orders</th><th>Stems</th><th>Share</th></tr></thead>
+      <tbody>${vars.map((v) => `<tr class="oa-var" data-v="${PH.esc(v.variety)}"><td><span class="oa-v">${dot(v.variety)}${PH.esc(v.variety || "—")}</span></td><td>${PH.esc(PH.fmt.plural(v.customers.length, "customer"))}</td><td>${n(v.orders)}</td><td><b>${n(v.stems)}</b></td><td></td></tr>`
+        + v.customers.map((c) => `<tr><td></td><td>${PH.esc(c.customer)}</td><td>${n(c.orders)}</td><td>${n(c.stems)}</td><td>${pct(c.stems, v.stems)}</td></tr>`).join("")).join("")}</tbody>
+      <tfoot><tr><td colspan="3">Total · ${PH.fmt.plural(vars.length, "variety", "varieties")}</td><td>${n(total)}</td><td></td></tr></tfoot>
+    </table></div>`);
+    el.querySelectorAll("tr[data-v]").forEach((tr) => tr.addEventListener("click", () => openVariety(tr.dataset.v)));
+  }
+
   function renderView() {
     const v = st.get("view");
     if (v === "length") renderLength();
     else if (v === "opl") renderOpl();
+    else if (v === "customers") renderCustomers();
     else renderVariety();
   }
 
@@ -465,6 +502,11 @@
   document.getElementById("export").addEventListener("click", () => {
     const s = st.get();
     const name = "order_analysis_" + (s.kind || "export") + "_" + s.view + "_" + s.from + "_" + s.to + ".csv";
+    if (s.view === "customers") {
+      const out = [];
+      customersByVariety().forEach((v) => v.customers.forEach((c) => out.push({ variety: v.variety, customer: c.customer, orders: c.orders, stems: c.stems, variety_stems: v.stems })));
+      return PH.csv(name, out, ["variety", "customer", "orders", "stems", "variety_stems"].map((key) => ({ key, label: key })));
+    }
     if (s.view === "opl") {
       return PH.csv(name, (data.opls || []).map((o) => ({ ...o, opl: o.opl || "Not on a pick list", processing: PH.date.add(o.delivery_date, -1), ordered: o.demand })),
         ["opl", "team", "order", "customer", "delivery_date", "processing", "stage", "varieties", "ordered", "allocated", "issued", "packed"].map((key) => ({ key, label: key })));
