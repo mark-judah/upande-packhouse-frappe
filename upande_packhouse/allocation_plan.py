@@ -82,7 +82,36 @@ def live_confirmations(soi=None, plan=None, source=None):
 	return frappe.get_all("Allocation Confirmation", filters=filters, fields=["*"])
 
 
-def free_for_line(farm, variety, length, soi, harvested_from=None):
+class ShelfSnapshot:
+	"""One farm's shelf rows and received-not-shelved buckets, read once and shared by every line a run confirms
+	(convert_virtual): the run holds lines from the plan, not buckets, so what is on the shelf does not change
+	under it, and reading it again for each of hundreds of lines was most of the planning board's load time."""
+
+	def __init__(self):
+		self._shelf, self._recv = {}, {}
+
+	def shelf(self, farm, variety, length):
+		if farm not in self._shelf:
+			by = defaultdict(list)
+			for r in stock.bucket_rows(farms=[farm]):
+				by[(r.variety, r.stem_length or "")].append(r)
+			self._shelf[farm] = by
+		by = self._shelf[farm]
+		if length:
+			return list(by.get((variety, length), []))
+		return [r for (v, _l), rows in by.items() if v == variety for r in rows]
+
+	def received(self, farm, variety, length):
+		if farm not in self._recv:
+			self._recv[farm] = received.received_unshelved(farms=[farm])
+		return [
+			r
+			for r in self._recv[farm]
+			if r.variety == variety and (not length or (r.stem_length or "") == length)
+		]
+
+
+def free_for_line(farm, variety, length, soi, harvested_from=None, snapshot=None):
 	"""Buckets a line can be confirmed against now, oldest first, so ageing stock is used first:
 
 	  on the shelf            free stems, not too old, not cooling
@@ -91,7 +120,11 @@ def free_for_line(farm, variety, length, soi, harvested_from=None):
 	A line with a cut stage only takes shelf buckets
 	at that stage: the ones Sales Allocation offers it. `harvested_from` keeps only buckets harvested on or
 	after that day."""
-	rows = stock.bucket_rows(farms=[farm], varieties=[variety], lengths=[length] if length else None)
+	rows = (
+		snapshot.shelf(farm, variety, length)
+		if snapshot
+		else stock.bucket_rows(farms=[farm], varieties=[variety], lengths=[length] if length else None)
+	)
 	if harvested_from:
 		rows = [r for r in rows if r.age_anchor and getdate(r.age_anchor) >= getdate(harvested_from)]
 	stage = frappe.db.get_value("Sales Order Item", soi, "custom_cut_stage") if soi else None
@@ -103,8 +136,12 @@ def free_for_line(farm, variety, length, soi, harvested_from=None):
 		rows = [r for r in rows if _cut_stage_fits(r.cut_stage, stage)]
 	recv = [
 		r
-		for r in received.received_unshelved(
-			farms=[farm], varieties=[variety], lengths=[length] if length else None
+		for r in (
+			snapshot.received(farm, variety, length)
+			if snapshot
+			else received.received_unshelved(
+				farms=[farm], varieties=[variety], lengths=[length] if length else None
+			)
 		)
 		if (r.stem_length or "") == (length or "")
 		and (not harvested_from or getdate(r.harvest_date or r.received_on) >= getdate(harvested_from))
@@ -183,7 +220,18 @@ def _live_of_line(soi, source):
 
 
 def reserve_real(
-	*, plan, line, farm, variety, length, stems, user=None, team=None, harvested_from=None, forecast_basis=""
+	*,
+	plan,
+	line,
+	farm,
+	variety,
+	length,
+	stems,
+	user=None,
+	team=None,
+	harvested_from=None,
+	forecast_basis="",
+	snapshot=None,
 ):
 	"""Plan up to `stems` of a line from shelf stock. Returns (confirmation or None, confirmed stems).
 
@@ -199,7 +247,7 @@ def reserve_real(
 			refresh_mirror(line["sales_order"], soi, existing.farm)
 
 	_lock_pool(variety)
-	free = sum(b.free for b in free_for_line(farm, variety, length, soi, harvested_from))
+	free = sum(b.free for b in free_for_line(farm, variety, length, soi, harvested_from, snapshot))
 	free -= _planned_elsewhere(farm, variety, length, soi)
 	held = max(0.0, min(flt(stems), free, line_room(soi)))
 	if held <= 0:
@@ -242,19 +290,31 @@ def plan_virtual(
 
 
 def line_room(soi):
-	"""Stems a line can still be confirmed for: what it orders less what its plan already holds for it (every live
-	or fulfilled confirmation, re-counted first from what is really allocated, so a fulfilled one whose stems were
-	released is open again and counted, not confirmed a second time)."""
+	"""Stems a line can still be confirmed for, counted as Allocation Confirmation.validate_not_above_order counts
+	them: what it orders less what is allocated to it and what its other live confirmations still hold. Each
+	confirmation's fulfilled stems are re-counted first from what is really allocated (resync_fulfilment), so one
+	left "Fulfilled" after part of its allocation was released holds that part again and is never confirmed a
+	second time. A confirmation being replaced (flags.ac_replacing) does not count."""
 	resync_fulfilment(soi)
 	ordered = flt(frappe.db.get_value("Sales Order Item", soi, "stock_qty"))
-	held = flt(
+	allocated = flt(
 		frappe.db.sql(
-			"""SELECT SUM(stems) FROM `tabAllocation Confirmation`
-			WHERE sales_order_item = %s AND status IN %s""",
-			(soi, (*LIVE, "Fulfilled")),
+			"""SELECT SUM(quantity_allocated) FROM `tabBucket Allocations`
+			WHERE sales_order_item = %s AND IFNULL(cancelled, 0) = 0""",
+			soi,
 		)[0][0]
 	)
-	return max(0.0, ordered - held)
+	replacing = set(frappe.flags.get("ac_replacing") or ())
+	outstanding = sum(
+		max(0.0, flt(c.stems) - flt(c.fulfilled_stems))
+		for c in frappe.get_all(
+			"Allocation Confirmation",
+			filters={"sales_order_item": soi, "status": ("in", LIVE)},
+			fields=["name", "stems", "fulfilled_stems"],
+		)
+		if c.name not in replacing
+	)
+	return max(0.0, ordered - allocated - outstanding)
 
 
 def _confirmation(
@@ -1144,7 +1204,7 @@ def release_passed_days():
 # ---------------------------------------------------------------- expected stock reaches the shelf
 
 
-def convert_virtual(delivery_date=None, farm=None):
+def convert_virtual(delivery_date=None, farm=None, snapshot=None):
 	"""Expected stems become real as the flowers reach the shelf: every confirmation planned from the forecast is
 	confirmed from stock for as many stems of its cutting day's harvest (or later) as the shelf can now give that
 	line (oldest plans first), and keeps only the rest as expected. Older stock is never counted for a plan.
@@ -1158,6 +1218,7 @@ def convert_virtual(delivery_date=None, farm=None):
 			frappe.get_all("Allocation Plan", filters={"farm": farm}, pluck="name") or ["-"],
 		)
 	converted = 0.0
+	snapshot = snapshot or ShelfSnapshot()
 	for c in frappe.get_all(
 		"Allocation Confirmation", filters=filters, fields=["*"], order_by="creation asc"
 	):
@@ -1172,7 +1233,9 @@ def convert_virtual(delivery_date=None, farm=None):
 		)
 		real = max(0.0, flt(held_now.stems) - flt(held_now.fulfilled_stems)) if held_now else 0.0
 		cut = add_days(c.delivery_date, -HARVEST_LEAD_DAYS)
-		free = sum(b.free for b in free_for_line(c.farm, c.variety, c.length, soi, cut))
+		free = sum(b.free for b in free_for_line(c.farm, c.variety, c.length, soi, cut, snapshot))
+		if free <= real + 0.0001:  # nothing more on the shelf for it: no need to count the other lines' plans
+			continue
 		free -= _planned_elsewhere(c.farm, c.variety, c.length, soi)
 		# what this expected-harvest confirmation still has to cover: its stems already allocated (fulfilled)
 		# are the line's allocation, never held a second time
@@ -1207,6 +1270,7 @@ def convert_virtual(delivery_date=None, farm=None):
 					team=c.team,
 					harvested_from=cut,
 					forecast_basis=c.forecast_basis,
+					snapshot=snapshot,
 				)
 			finally:
 				frappe.flags.ac_replacing = None

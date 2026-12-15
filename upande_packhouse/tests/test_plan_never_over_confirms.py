@@ -15,21 +15,32 @@ def _c(name, stems, fulfilled=0.0, source="Virtual", status="Planned", creation=
 class TestLineRoom(UnitTestCase):
 	"""A new confirmation is never past what its line orders."""
 
-	def _room(self, ordered, held):
+	def _room(self, ordered, allocated, confs=(), replacing=None):
 		with (
 			patch.object(ap, "resync_fulfilment"),
 			patch.object(ap.frappe.db, "get_value", return_value=ordered),
-			patch.object(ap.frappe.db, "sql", return_value=[[held]]),
+			patch.object(ap.frappe.db, "sql", return_value=[[allocated]]),
+			patch.object(ap.frappe, "get_all", return_value=list(confs)),
 		):
-			return ap.line_room("SOI")
+			frappe.flags.ac_replacing = replacing
+			try:
+				return ap.line_room("SOI")
+			finally:
+				frappe.flags.ac_replacing = None
 
 	def test_room_is_what_the_order_still_needs(self):
 		self.assertEqual(self._room(300, 200), 100)
+		self.assertEqual(self._room(300, 0, [_c("A", 120)]), 180)
 
 	def test_a_line_planned_in_full_has_no_room(self):
-		# Eyeliner: Fulfilled 300 of a 300-stem line, part of it released: no second confirmation
-		self.assertEqual(self._room(300, 300), 0)
+		# Eyeliner: 200 allocated and 100 still held of a 300-stem line: no second confirmation
+		self.assertEqual(self._room(300, 200, [_c("A", 300, 200, source="Real")]), 0)
 		self.assertEqual(self._room(952, 1428), 0)
+
+	def test_the_confirmation_being_replaced_does_not_block_its_own_conversion(self):
+		# expected harvest reaching the shelf: the Virtual one it replaces is not counted beside the hold
+		self.assertEqual(self._room(200, 0, [_c("V", 200)], replacing={"V"}), 200)
+		self.assertEqual(self._room(200, 0, [_c("V", 200)]), 0)
 
 	def test_a_confirmation_is_cut_to_the_room(self):
 		made = {}
