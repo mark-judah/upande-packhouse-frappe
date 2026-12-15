@@ -13,7 +13,7 @@ save time (_line_packrate, _uom_factor) -- one formula, not a second one.
 """
 
 import frappe
-from frappe.utils import flt
+from frappe.utils import cint, flt
 
 from upande_packhouse.sales_order_engine import _line_packrate, _uom_factor
 
@@ -227,6 +227,40 @@ def _line_bunches_on(order_pick_list, so_item, stems_per_bunch):
 	return int(stems / stems_per_bunch + 1e-9) if stems_per_bunch else 0
 
 
+def _quality_b_box_stems(it):
+	"""Stems a Quality B (webstore) line packs per box: the webstore box's pack rate on the line, or 0 when the
+	line is not a Quality B one or carries no box."""
+	from upande_packhouse.quality_b import ORDER_TYPE
+
+	stems = cint(flt(it.get("custom_pack_rate")))
+	if stems <= 0 or not it.get("parent"):
+		return 0
+	if frappe.db.get_value("Sales Order", it.get("parent"), "order_type") != ORDER_TYPE:
+		return 0
+	return stems
+
+
+def _quality_b_boxes(order_pick_list, row, items):
+	"""A Quality B line's boxes, its variety alone: full boxes of the webstore box's stems (whole bunches), the
+	last box holding what is left. None when the line is not a Quality B one or fits one box."""
+	it = next((i for i in items if i.get("name") == row["sales_order_item"]), None)
+	per_bunch = cint(row["stems_per_bunch"])
+	cap = (_quality_b_box_stems(it) // per_bunch) * per_bunch if it and per_bunch else 0
+	if cap <= 0:
+		return None
+	bunches = _line_bunches_on(order_pick_list, row["sales_order_item"], per_bunch) or cint(row["bunches"])
+	if bunches * per_bunch <= cap:
+		return None
+	out, box, cap_bunches = [], 0, cap // per_bunch
+	while bunches > 0:
+		box += 1
+		take = min(cap_bunches, bunches)
+		stems = take * per_bunch
+		out.append({**row, "box_number": box, "bunches": take, "stems": stems, "pack_rate": stems})
+		bunches -= take
+	return out
+
+
 def sync_packing_guide(order_pick_list, so_items):
 	"""(Re)build every Packing Guide row this OPL should have for `so_items`
 	(a list of Sales Order Item docs/dicts, all belonging to the same OPL --
@@ -300,6 +334,12 @@ def sync_packing_guide(order_pick_list, so_items):
 				if carried is None or box_number in carried:
 					rows.extend(box_rows)
 		for row in per_item_rows:
+			if num_boxes == 1 and row["box_kind"] == "Straight Box":
+				split = _quality_b_boxes(order_pick_list, row, items)
+				if split:
+					row.pop("_per_box", None)
+					rows.extend(split)
+					continue
 			per_box = row.pop("_per_box", None)
 			# a straight line split over pick lists: this one's boxes hold only the stems on it
 			left = (
