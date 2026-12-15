@@ -730,7 +730,7 @@
 			hide();
 			owner = el;
 			tip = document.createElement("div");
-			tip.className = "ph-tip";
+			tip.className = "ph-tip" + (el.dataset.tipTone ? " ph-tip--" + el.dataset.tipTone : "");
 			tip.textContent = el.getAttribute("data-tip");
 			document.body.appendChild(tip);
 			const r = el.getBoundingClientRect(),
