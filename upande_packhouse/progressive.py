@@ -30,6 +30,7 @@ ROW_FIELDS = (
 	"shelved",
 	"not_found",
 	"issued",
+	"arrived_at",
 )
 
 
@@ -46,6 +47,9 @@ def waiting_reason(row):
 	"""Why a pick row's bucket is not on the sales farm's shelf yet, or "" when it is."""
 	if cint(row.get("not_found")):
 		return _("not found")
+	# off the truck at the sales farm, the in-transit mark stays until it is shelved: shelve it
+	if row.get("arrived_at") and not cint(row.get("shelved")):
+		return _("arrived, not shelved")
 	if cint(row.get("in_transit")):
 		return _("on a truck")
 	if cint(row.get("loaded_in_trolley")) and not cint(row.get("shelved")):
@@ -74,6 +78,9 @@ def readiness(opl_name, rows=None):
 	for r in rows:
 		key = _box(r)
 		why = waiting_reason(r)
+		# the box names the bucket holding it up: the buckets beside it are on the shelf, ready
+		if why and r.get("bucket"):
+			why = "{0} {1}".format(str(r.bucket).upper(), why)
 		if why and not boxes.get(key):
 			boxes[key] = why
 		else:
