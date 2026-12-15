@@ -3730,6 +3730,9 @@ def _line_boxes(soi, memo):
 					"custom_mixed_bunch",
 					"custom_packrate",
 					"custom_packrate_mixed_box",
+					"parent",
+					"custom_mix_group",
+					"custom_bunch_group",
 				],
 				as_dict=True,
 			)
@@ -3742,8 +3745,50 @@ def _line_boxes(soi, memo):
 			"line_boxes": cint(row.get("custom_number_of_boxes")),
 			# a mixed box or bunch: the line fills only its own share of each box
 			"line_mixed": cint(row.get("custom_mixed_box")) or cint(row.get("custom_mixed_bunch")),
+			"line_mix": _donor_mix(row),
 		}
 	return memo[soi]
+
+
+def _donor_mix(row):
+	"""A mixed line's box: every variety packed in it on its order, with stems held (released plus waiting
+	release), stems ordered and stems per box -- so a move can say whether the mix still fills its boxes."""
+	if cint(row.get("custom_mixed_bunch")) and row.get("custom_bunch_group"):
+		field, group = "custom_bunch_group", row.custom_bunch_group
+	elif cint(row.get("custom_mixed_box")) and row.get("custom_mix_group"):
+		field, group = "custom_mix_group", row.custom_mix_group
+	else:
+		return []
+	members = frappe.get_all(
+		"Sales Order Item",
+		filters={"parent": row.parent, field: group},
+		fields=[
+			"name",
+			"idx",
+			"item_code",
+			"item_name",
+			"custom_length",
+			"stock_qty AS original_stock_qty",
+			"custom_number_of_boxes",
+			"custom_mixed_box",
+			"custom_mixed_bunch",
+			"custom_packrate",
+			"custom_packrate_mixed_box",
+		],
+		order_by="idx asc",
+	)
+	return [
+		{
+			"sales_order_item": m.name,
+			"item_code": m.item_code,
+			"item_name": m.item_name or m.item_code,
+			"length": m.custom_length or "",
+			"held": flt(sa._cumulative_allocated_stems(m.name)) + _pending_stems(m.name),
+			"ordered": flt(m.original_stock_qty),
+			"per_box": _per_box(m),
+		}
+		for m in members
+	]
 
 
 def _donors(item, sales_order, location_farms, location=None):

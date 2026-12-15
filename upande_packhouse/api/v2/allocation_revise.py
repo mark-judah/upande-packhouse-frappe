@@ -156,7 +156,35 @@ def bucket_times(buckets, since):
 			"harvested_at": str(harvested_at) if harvested_at else "",
 			"received_at": str(received_at) if received_at else "",
 		}
+	_attach_refused(out, since)
 	return out
+
+
+def _attach_refused(out, since):
+	"""Each bucket's latest refused shelving scan since its fill was harvested: {at, shelf, farm, user, reason}."""
+	if not out or not frappe.db.table_exists("Bucket Transfer Event"):
+		return
+	latest = {}
+	for r in frappe.db.sql(
+		"""SELECT bucket, event_time, shelf, farm, user, details FROM `tabBucket Transfer Event`
+		   WHERE bucket IN %(b)s AND stage = 'Shelving refused' AND event_time >= %(since)s
+		   ORDER BY event_time""",
+		{"b": tuple(out), "since": add_days(since, -7)},
+		as_dict=True,
+	):
+		key = next((b for b in out if b.upper() == (r.bucket or "").upper()), None)
+		t = out.get(key) or {}
+		start = t.get("harvested_at") or t.get("received_at")
+		if key and (not start or str(r.event_time) >= start):
+			latest[key] = r
+	for b, r in latest.items():
+		out[b]["refused"] = {
+			"at": str(r.event_time),
+			"shelf": r.shelf or "",
+			"farm": r.farm or "",
+			"user": frappe.utils.get_fullname(r.user) if r.user else "",
+			"reason": r.details or "",
+		}
 
 
 def _cycle_rows(farms, since, fresh=False):
