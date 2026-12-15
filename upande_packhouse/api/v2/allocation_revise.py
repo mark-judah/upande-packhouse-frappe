@@ -32,6 +32,10 @@ CYCLE = (
 )
 
 
+#: Days a harvest can wait for its receiving: shelving refuses a longer harvest-to-receiving gap.
+HARVEST_TO_RECEIVE_DAYS = 1
+
+
 def stock_stages(farm, varieties, places=None, process_day=None):
 	"""{(variety, length): {shelf, received, quarantine, harvested}} in stems that no pick list uses: free on
 	the shelf (plan holds included), received and not shelved, received into quarantine and not released, and
@@ -103,9 +107,14 @@ def stock_stages(farm, varieties, places=None, process_day=None):
 	):
 		shelved[bucket] = added
 	wanted = set(vs)
+	# shelving refuses a bucket received more than a day after its harvest: an older harvest never received
+	# is not coming
+	cut_from = getdate(add_days(today(), -HARVEST_TO_RECEIVE_DAYS))
 	for bucket, (stage, entries) in tails.items():
 		since_cut = min(r.posting_date for r in entries)
 		if shelved.get(bucket) and shelved[bucket] >= since_cut:
+			continue
+		if stage == "harvested" and getdate(since_cut) < cut_from:
 			continue
 		for r in entries:
 			if r.variety in wanted:
