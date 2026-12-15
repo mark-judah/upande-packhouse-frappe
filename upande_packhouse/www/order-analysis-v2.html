@@ -76,6 +76,8 @@
   .oa-len{color:var(--ink-3);font-weight:500;margin-left:2px}
   .oa-sub{display:inline-block;padding-left:22px}
   .oa-pivot tr.oa-var td{font-weight:700;background:var(--surface-2)}
+  .oa-pivot tr.oa-fold{cursor:pointer}
+  .oa-caret{display:inline-block;width:14px;margin-right:4px;color:var(--muted,#6b6b6b)}
   .ph-kpi__unit{white-space:normal;overflow:visible;text-overflow:clip}
   @media (min-width: 900px) { #kpis.ph-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 </style>
@@ -322,6 +324,7 @@
   // each variety's buyers over all time (all submitted orders of the Orders filter's kind), the biggest first
   const CUST_API = "upande_packhouse.api.v2.order_analysis.get_variety_customers";
   const custCache = {};
+  const custOpen = new Set();
   function customersByVariety() {
     const q = (st.get("q") || "").toLowerCase();
     return (custCache[st.get("kind") || ""] || []).filter((v) => !q || (v.variety || "").toLowerCase().includes(q));
@@ -343,10 +346,21 @@
     const total = vars.reduce((a, v) => a + v.stems, 0);
     PH.set(el, `<div class="ph-table-wrap"><table class="ph-table ph-table--compact oa-pivot oa-cust">
       <thead><tr><th>Variety</th><th>Customer</th><th>Orders</th><th>Stems</th><th>Share</th></tr></thead>
-      <tbody>${vars.map((v) => `<tr class="oa-var" data-v="${PH.esc(v.variety)}"><td><span class="oa-v">${dot(v.variety)}${PH.esc(v.variety || "—")}</span></td><td>${PH.esc(PH.fmt.plural(v.customers.length, "customer"))}</td><td>${n(v.orders)}</td><td><b>${n(v.stems)}</b></td><td></td></tr>`
-        + v.customers.map((c) => `<tr><td></td><td>${PH.esc(c.customer)}</td><td>${n(c.orders)}</td><td>${n(c.stems)}</td><td>${pct(c.stems, v.stems)}</td></tr>`).join("")).join("")}</tbody>
+      <tbody>${vars.map((v, i) => `<tr class="oa-var oa-fold" data-i="${i}" tabindex="0" aria-expanded="${custOpen.has(v.variety)}"><td><span class="oa-caret" aria-hidden="true">${custOpen.has(v.variety) ? "▾" : "▸"}</span><span class="oa-v">${dot(v.variety)}${PH.esc(v.variety || "—")}</span></td><td>${PH.esc(PH.fmt.plural(v.customers.length, "customer"))}</td><td>${n(v.orders)}</td><td><b>${n(v.stems)}</b></td><td></td></tr>`
+        + v.customers.map((c) => `<tr data-of="${i}"${custOpen.has(v.variety) ? "" : " hidden"}><td></td><td>${PH.esc(c.customer)}</td><td>${n(c.orders)}</td><td>${n(c.stems)}</td><td>${pct(c.stems, v.stems)}</td></tr>`).join("")).join("")}</tbody>
       <tfoot><tr><td colspan="3">Total · ${PH.fmt.plural(vars.length, "variety", "varieties")}</td><td>${n(total)}</td><td></td></tr></tfoot>
     </table></div>`);
+    const toggle = (tr) => {
+      const v = vars[+tr.dataset.i].variety, open = !custOpen.has(v);
+      if (open) custOpen.add(v); else custOpen.delete(v);
+      tr.setAttribute("aria-expanded", open);
+      tr.querySelector(".oa-caret").textContent = open ? "▾" : "▸";
+      el.querySelectorAll(`tr[data-of="${tr.dataset.i}"]`).forEach((r) => (r.hidden = !open));
+    };
+    el.querySelectorAll("tr.oa-fold").forEach((tr) => {
+      tr.addEventListener("click", () => toggle(tr));
+      tr.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(tr); } });
+    });
   }
 
   function renderView() {
