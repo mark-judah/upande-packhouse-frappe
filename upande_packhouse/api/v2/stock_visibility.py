@@ -64,7 +64,7 @@ from upande_packhouse.api.v2.core import pipeline, region, stock
 from upande_packhouse.api.v2.core.rose import rose_sql, rose_type
 
 AGE_EDGES = (3, 7)  # fresh [0,3) . aging [3,7) . old [7, inf) days
-COLDROOM_LIVE_DAYS = 3
+COLDROOM_LIVE_DAYS = 5
 STATE_FIELDS = ("stems", "held", "allocated", "free", "allocatable", "allocated_in_held", "over_allocated")
 
 
@@ -142,98 +142,43 @@ def _orders(farms, lengths, rose, q, d_from, d_to):
 		ln.alloc_to_line = min(_f(ln.allocated_stems), _f(ln.ordered_stems))
 		ln.to_allocate = max(0.0, _f(ln.ordered_stems) - ln.alloc_to_line)
 	if farms is not None:
-		# Order-side farm scope (README rule 6): the ORDER's farm.
-		of = {
-			r.name: r.farm
-			for r in frappe.db.sql(
-				f"""SELECT so.name, {region.order_farm_sql("so", "opl")} AS farm
-				    FROM `tabSales Order` so
-				    LEFT JOIN (SELECT sales_order, MIN(farm) AS farm FROM `tabOrder Pick List`
-				               WHERE docstatus < 2 GROUP BY sales_order) opl ON opl.sales_order = so.name
-				    WHERE so.name IN %(n)s""",
-				{"n": tuple({ln.parent for ln in lines})},
-				as_dict=True,
-			)
-		}  # nosemgrep: the f-string hole is fixed SQL
+		# the sales farm that packs each line (region.line_sales_farms): the farm Orders & Workflow puts it on
+		of = region.line_sales_farms(lines)
 		fset = set(region.sql_tuple(farms))
-		lines = [ln for ln in lines if of.get(ln.parent) in fset]
+		lines = [ln for ln in lines if of.get(ln.name) in fset]
 	return lines
 
 
 def _coldroom(farms, lengths, rose, q, w_from, w_to):
-	"""Received buckets not yet shelved / issued / discarded (see module doc)."""
-	params = {"f": w_from, "t": w_to}
-	cond = ""
-	if farms is not None:
-		cond += " AND se.farm IN %(farms)s"
-		params["farms"] = region.sql_tuple(farms)
-	cond += rose_sql("i.item_group", rose, params)
-	rec = frappe.db.sql(
-		f"""
-		SELECT se.name, se.custom_bucket_id AS bucket_id, se.posting_date, se.farm,
-		       IFNULL(TRIM(se.custom_stem_length), '') AS length,
-		       sed.item_code AS variety, i.item_name, i.item_group,
-		       SUM(sed.transfer_qty) AS stems
-		FROM `tabStock Entry` se FORCE INDEX (stock_entry_type_docstatus_posting_date_index)
-		INNER JOIN `tabStock Entry Detail` sed ON sed.parent = se.name
-		LEFT JOIN `tabItem` i ON i.name = sed.item_code
-		WHERE se.stock_entry_type IN ('Receiving', 'Late Receipt') AND se.docstatus = 1
-		  AND se.posting_date BETWEEN %(f)s AND %(t)s
-		  AND IFNULL(se.custom_bucket_id, '') != '' {cond}
-		GROUP BY se.name, sed.item_code
-		""",
-		params,
-		as_dict=True,
-	)  # nosemgrep: the f-string holes are fixed SQL, values are bound
-	rec = [r for r in rec if _qmatch(q, r.variety, r.item_name)]
-	for r in rec:
-		r.length = r.length or "--"
-	if lengths:
-		rec = [r for r in rec if r.length in lengths]
-	if not rec:
-		return []
-	# Latest receipt per bucket inside the window wins.
-	latest = {}
-	for r in rec:
-		cur = latest.get(r.bucket_id)
-		if cur is None or (r.posting_date, r.name) > cur:
-			latest[r.bucket_id] = (r.posting_date, r.name)
-	b = tuple(latest)
-	since = min(v[0] for v in latest.values())
-	gone = set()
-	# On a shelf now
-	gone |= set(
-		frappe.db.sql_list(
-			"SELECT DISTINCT bucket_id FROM `tabShelf Item` WHERE stem_qty > 0 AND bucket_id IN %(b)s",
-			{"b": b},
-		)
-	)
-	# A later receipt / harvest (new cycle, also beyond the window) or a discard
-	for r in frappe.db.sql(
-		"""SELECT custom_bucket_id AS bucket_id, stock_entry_type AS t, posting_date, name
-		   FROM `tabStock Entry` FORCE INDEX (stock_entry_type_docstatus_posting_date_index)
-		   WHERE stock_entry_type IN ('Receiving', 'Late Receipt', 'Harvesting', 'Discard')
-		     AND docstatus = 1 AND posting_date >= %(s)s AND custom_bucket_id IN %(b)s""",
-		{"b": b, "s": since},
-		as_dict=True,
-	):
-		d, n = latest[r.bucket_id]
-		if r.t == "Discard" and r.posting_date >= d:
-			gone.add(r.bucket_id)
-		elif r.t != "Discard" and (r.posting_date, r.name) > (d, n) and r.name != n:
-			gone.add(r.bucket_id)
-	# Issued since the receipt
-	for r in frappe.db.sql(
-		"""SELECT pli.bucket AS bucket_id, MAX(DATE(pli.modified)) AS d
-		   FROM `tabPick List Item` pli
-		   WHERE pli.issued = 1 AND pli.bucket IN %(b)s GROUP BY pli.bucket""",
-		{"b": b},
-		as_dict=True,
-	):
-		if r.d and r.d >= latest[r.bucket_id][0]:
-			gone.add(r.bucket_id)
-	return [r for r in rec if r.bucket_id not in gone and latest[r.bucket_id][1] == r.name]
+	"""Received buckets still waiting for a shelf, received in the window: Cold Room's own reader
+	(cold_room._not_shelved), so the two pages show the same buckets and stems."""
+	from upande_packhouse.api.v2 import cold_room
 
+	sc = cold_room._scope(from_date=w_from, to_date=w_to, crop=rose)
+	sc.farms = farms
+	rows = cold_room._not_shelved(sc)
+	names = {}
+	if rows:
+		names = {
+			r.name: r
+			for r in frappe.get_all(
+				"Item",
+				filters={"name": ["in", list({r.variety for r in rows})]},
+				fields=["name", "item_name", "item_group"],
+			)
+		}
+	out = []
+	for r in rows:
+		it = names.get(r.variety) or frappe._dict()
+		r.item_name, r.item_group = it.get("item_name") or r.variety, it.get("item_group")
+		r.length = (r.stem_length or "").strip() or "--"
+		r.posting_date = r.received_on
+		if not _qmatch(q, r.variety, r.item_name):
+			continue
+		if lengths and r.length not in lengths:
+			continue
+		out.append(r)
+	return out
 
 # ------------------------------------------------------------------ roll-up
 
@@ -308,7 +253,7 @@ def build(filters):
 		w_from, w_to = d_from, d_to
 	else:
 		w_to = getdate(today())
-		w_from = getdate(add_days(w_to, -COLDROOM_LIVE_DAYS))
+		w_from = getdate(add_days(w_to, -COLDROOM_LIVE_DAYS))  # Cold Room's window (cold_room.FLOW_DAYS)
 	cold = _coldroom(farms, lengths, rose, q, w_from, w_to)
 
 	options = {

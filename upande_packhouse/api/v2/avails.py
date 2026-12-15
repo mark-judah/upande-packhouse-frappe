@@ -179,23 +179,11 @@ def get_avails(
 	if lengths:
 		lines = [ln for ln in lines if _len(ln.custom_length) in lengths]
 	pipeline.attach_pipeline(lines)
-	# Order farm (README rule 6): Sales Order.farm, else custom_farm, else pick list farm
-	# -- the same COALESCE as region.order_farm_sql(), resolved here because the lines
-	# are already fetched through the shared pipeline.
-	so_farm = {}
-	if lines:
-		so_farm = {
-			r.name: r.f
-			for r in frappe.db.sql(
-				f"SELECT so.name, NULLIF(so.farm, '') AS sf, NULLIF(so.custom_farm, '') AS cf, "
-				f"{rg.order_farm_sql('so', None)} AS f FROM `tabSales Order` so WHERE so.name IN %(n)s",
-				{"n": tuple({ln.parent for ln in lines})},
-				as_dict=True,
-			)
-		}
+	# the sales farm that packs each line (rg.line_sales_farms): the same farm Orders & Workflow puts it on
+	line_farm = rg.line_sales_farms(lines)
 	orders = set()
 	for ln in lines:
-		fm = so_farm.get(ln.parent) or (ln.opl_farm or "").split(",")[0].strip() or None
+		fm = line_farm.get(ln.name) or None
 		if farms is not None and fm not in farms:
 			continue
 		fm = fm or NO_FARM

@@ -22,6 +22,7 @@ OW = {
 					"ordered_stems": 400,
 					"plan_stems": 400,
 					"picked_stems": 200,
+					"allocated_stems": 200,
 				},
 				{
 					"soi": "L1",
@@ -33,6 +34,7 @@ OW = {
 					"plan_stems": 0,
 					"picked_stems": 150,
 					"not_found_stems": 50,
+					"allocated_stems": 100,
 				},
 				{
 					"soi": "L2",
@@ -189,7 +191,7 @@ class UnitTestToAllocateByLine(UnitTestCase):
 					"rows": [
 						# allocated past its confirmation (300 of 200) ...
 						{"soi": "A", "sales_order": "S1", "variety": "Aqua", "length": "52cm", "primary": True,
-						 "ordered_stems": 300, "confirmed_stems": 200, "plan_stems": 200, "picked_stems": 300},
+						 "ordered_stems": 300, "confirmed_stems": 200, "plan_stems": 200, "picked_stems": 300, "allocated_stems": 300},
 						# ... and another line with nothing allocated yet: it still has all 400 to get
 						{"soi": "B", "sales_order": "S2", "variety": "Aqua", "length": "52cm", "primary": True,
 						 "ordered_stems": 400, "confirmed_stems": 400, "plan_stems": 400, "picked_stems": 0},

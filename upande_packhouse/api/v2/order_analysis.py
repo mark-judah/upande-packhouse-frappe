@@ -137,8 +137,9 @@ def get_order_analysis(
 						"mix": r.get("mix_name") or "",
 					}
 				)
-			# allocated: stems on pick lists, less buckets marked not found there (their allocation is gone)
-			picked = max(0.0, frappe.utils.flt(r.get("picked_stems")) - frappe.utils.flt(r.get("not_found_stems")))
+			# allocated: the line's Bucket Allocations not cancelled (core/pipeline's allocated, as Orders & Workflow
+			# shows it; a bucket marked not found has its allocation cancelled), on its first pick list row only
+			picked = frappe.utils.flt(r.get("allocated_stems"))
 			c["planned"] += frappe.utils.flt(r.get("plan_stems"))
 			c["allocated"] += picked
 			ln = per_line.setdefault(
