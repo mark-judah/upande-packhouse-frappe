@@ -230,6 +230,43 @@ class UnitTestQualityBSkipsHeldStems(UnitTestCase):
 		self.assertEqual([a["qty"] for a in made["al"]], [80.0])
 
 
+class TestWebstoreShelfStock(UnitTestCase):
+	"""The webstore sells Quality B from the shelves -- Grade B buckets and aged ones at the Quality B farms, less
+	what Pending Allocations hold -- never from the Grade B warehouses' balance."""
+
+	def test_only_free_shelf_stems_are_sold(self):
+		from upande_packhouse.upande_packhouse.page.sales_allocation_v2 import sales_allocation_v2 as sa
+
+		grade_b = [
+			{"bucket_id": "GB1", "variety": "Aqua", "stem_length": "52cm", "free": 80.0},
+			{"bucket_id": "GB2", "variety": "Wham", "stem_length": "60cm", "free": 50.0},
+		]
+		aged = [
+			frappe._dict(
+				bucket_id="OLD", variety="Aqua", stem_length="52cm", shelf_farm="Kapkolia", qb_free=40
+			),
+			# the same bucket as a Grade B one: counted once
+			frappe._dict(
+				bucket_id="gb1", variety="Aqua", stem_length="52cm", shelf_farm="Kapkolia", qb_free=80
+			),
+			# on a shelf of a farm that packs no Quality B
+			frappe._dict(
+				bucket_id="KAREN", variety="Aqua", stem_length="52cm", shelf_farm="Karen", qb_free=500
+			),
+		]
+		with (
+			patch.object(qb, "quality_b_stock_farms", return_value=["Kapkolia"]),
+			patch.object(qb, "_grade_b_free", return_value=grade_b),
+			patch.object(qb, "aged_stock", return_value=aged),
+			patch.object(sa, "pending_holds", return_value={("GB2", "Wham", "60cm"): [("SO-1", 50.0)]}),
+		):
+			self.assertEqual(qb._read_shelf_stock(), {"Aqua": 120.0})
+
+	def test_no_quality_b_farm_sells_nothing(self):
+		with patch.object(qb, "quality_b_stock_farms", return_value=[]):
+			self.assertEqual(qb._read_shelf_stock(), {})
+
+
 @unittest.skipUnless(
 	importlib.util.find_spec("upande_quality"), "aged_stock reads the discard age from upande_quality"
 )

@@ -1090,3 +1090,96 @@ def _variety_colors(item_codes):
 		)
 	}
 	return {k: hexes.get(v) or "" for k, v in item_colour.items()}
+
+
+# ---- By farm: what each farm still holds ---------------------------------------------------------------------------
+
+#: Removals that do not move a bucket: if nothing happened to it since, it is most likely still standing there.
+OFF_SHELF_REASONS = ("Shelf Cleared", "Stale Allocation", "Transferred (Trolley/Truck)")
+OFF_SHELF_DAYS = 7
+
+
+@frappe.whitelist()
+def getFarmStock(farms: str | None = None, days: int | str | None = None):
+	"""{farm: {"shelf": [...], "off_shelf": [...]}} for each farm in `farms` (comma-separated):
+	`shelf`, per variety and stem length, the buckets and stems on its shelves, how many orders requested, and the
+	rest left behind; `off_shelf`, the buckets taken off its shelves in the last `days` days (cleared, stale clean-up,
+	loaded) that never went anywhere since -- no shelf, no stock entry, not on the way -- per variety and length with
+	their buckets."""
+	from upande_packhouse.api.v2.core import stock
+
+	names = [f.strip() for f in (farms or frappe.form_dict.get("farms") or "").split(",") if f.strip()]
+	if not names:
+		return {}
+	since = frappe.utils.add_days(frappe.utils.now_datetime(), -(frappe.utils.cint(days) or OFF_SHELF_DAYS))
+	out = {f: {"shelf": [], "off_shelf": []} for f in names}
+
+	shelf = {}
+	for r in stock.bucket_rows(farms=names):
+		key = (r.shelf_farm, r.variety, r.stem_length or "")
+		row = shelf.setdefault(
+			key,
+			{
+				"variety": r.variety,
+				"stem_length": r.stem_length or "",
+				"buckets": 0,
+				"stems": 0.0,
+				"requested": 0.0,
+			},
+		)
+		row["buckets"] += 1
+		row["stems"] += float(r.stems or 0)
+		row["requested"] += float(r.allocated or 0) + float(r.held or 0)
+	for (farm, _v, _l), row in shelf.items():
+		if farm in out:
+			row["left"] = max(0.0, row["stems"] - row["requested"])
+			out[farm]["shelf"].append(row)
+
+	for farm, rows in _off_shelf(names, since).items():
+		out[farm]["off_shelf"] = rows
+	for f in out.values():
+		f["shelf"].sort(key=lambda r: (r["variety"] or "", r["stem_length"]))
+		f["off_shelf"].sort(key=lambda r: (r["variety"] or "", r["stem_length"]))
+	return out
+
+
+def _off_shelf(farms, since):
+	rows = frappe.db.sql(
+		"""SELECT l.farm, l.bucket_id, l.variety, IFNULL(l.stem_length, '') AS stem_length, l.stem_qty, l.reason,
+		          l.shelf, l.removed_on
+		FROM `tabShelving Log` l
+		WHERE l.farm IN %(farms)s AND l.reason IN %(reasons)s AND l.removed_on >= %(since)s
+		  AND IFNULL(l.bucket_id, '') != ''
+		  AND NOT EXISTS (SELECT 1 FROM `tabShelf Item` si WHERE si.bucket_id = l.bucket_id AND si.parenttype = 'Shelf')
+		  AND NOT EXISTS (SELECT 1 FROM `tabShelving Log` l2 WHERE l2.bucket_id = l.bucket_id
+		                  AND l2.shelved_on > l.removed_on - INTERVAL 5 MINUTE)
+		  AND NOT EXISTS (SELECT 1 FROM `tabStock Entry` se WHERE se.custom_bucket_id = l.bucket_id
+		                  AND se.docstatus = 1 AND se.creation > l.removed_on)
+		  AND NOT EXISTS (SELECT 1 FROM `tabPick List Item` pli WHERE pli.bucket = l.bucket_id
+		                  AND pli.parenttype = 'Order Pick List'
+		                  AND (IFNULL(pli.in_transit, 0) = 1 OR IFNULL(pli.loaded_in_trolley, 0) = 1)
+		                  AND IFNULL(pli.issued, 0) = 0 AND IFNULL(pli.shelved, 0) = 0)
+		ORDER BY l.removed_on DESC""",
+		{"farms": tuple(farms), "reasons": OFF_SHELF_REASONS, "since": since},
+		as_dict=True,
+	)
+	groups, seen = {}, set()
+	for r in rows:
+		# a bucket once, at its latest removal
+		k = (str(r.bucket_id).upper(), r.variety)
+		if k in seen:
+			continue
+		seen.add(k)
+		g = groups.setdefault(
+			(r.farm, r.variety, r.stem_length),
+			{"variety": r.variety, "stem_length": r.stem_length, "buckets": 0, "stems": 0.0, "ids": []},
+		)
+		g["buckets"] += 1
+		g["stems"] += float(r.stem_qty or 0)
+		g["ids"].append(
+			{"bucket": r.bucket_id, "reason": r.reason, "shelf": r.shelf, "removed_on": str(r.removed_on)}
+		)
+	out = {}
+	for (farm, _v, _l), g in groups.items():
+		out.setdefault(farm, []).append(g)
+	return out

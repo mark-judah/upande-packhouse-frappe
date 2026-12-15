@@ -2437,7 +2437,7 @@ frappe.pages["sales-allocation-v2"]._render_bucket_diag_strip = function (item, 
 	const reasons = data.reasons || [];
 	const blocking = reasons.filter((r) => r.code !== "eligible" && r.code !== "fully_allocated");
 	$trigger.toggleClass("has-issues", blocking.length > 0);
-	if (!data.total_buckets) {
+	if (!data.total_buckets && !data.off_shelf_buckets) {
 		$panel.html(
 			`<div class="bd-strip"><div class="bd-summary">No buckets on the shelf at all for this variety at ${
 				data.required_length || "this length"
@@ -2462,7 +2462,11 @@ frappe.pages["sales-allocation-v2"]._render_bucket_diag_strip = function (item, 
         <div class="bd-strip">
             <div class="bd-summary">${data.total_buckets} bucket${
 		data.total_buckets === 1 ? "" : "s"
-	} on the shelf for this variety — here's what's happening with each</div>
+	} on the shelf for this variety${
+		data.off_shelf_buckets
+			? ` · ${data.off_shelf_buckets} taken off a shelf in the last ${data.off_shelf_days} days`
+			: ""
+	}</div>
             ${chips}
         </div>`);
 	$panel.find(".bd-chip").on("click", function () {
@@ -4854,9 +4858,10 @@ frappe.pages["sales-allocation-v2"]._render_day_farms = function () {
 	const single = farms.length === 1;
 	if (single) P._day_farms = [farms[0].farm];
 	else if (P._day_farms == null && farms.length) {
-		// on load and on Refresh only the sales farm is on: a remote farm is added by toggling it
+		// on load and on Refresh only the sales farm is on (every farm for a sales farm set to open with all of
+		// them, Production Settings): a farm is added or taken off by toggling it
 		const sales = farms.filter((f) => Number(f.sales_shelf) > 0).map((f) => f.farm);
-		P._day_farms = sales.length ? sales : farms.map((f) => f.farm);
+		P._day_farms = loc.open_all || !sales.length ? farms.map((f) => f.farm) : sales;
 	}
 	const $group = $("#dayFarmsV2").closest(".sa-tb-group");
 	const shown = !single;

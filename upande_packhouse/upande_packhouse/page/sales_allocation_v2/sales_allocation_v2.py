@@ -330,6 +330,12 @@ def default_delivery_date() -> str:
 @frappe.whitelist()
 def get_location_config():
 	farms_by_location = _get_production_config()["farms_by_location"]
+	# Production Settings > Sales Farms That Open With All Their Farms: those open with every farm ticked
+	open_all = {
+		r.farm
+		for r in (frappe.get_cached_doc("Production Settings").get("allocation_open_all_farms") or [])
+		if r.farm
+	}
 
 	locations = []
 	for loc_name, farms in farms_by_location.items():
@@ -348,6 +354,7 @@ def get_location_config():
 				"farms": farms,
 				"sales_farms": sales_farms,
 				"remote_farms": remote_farms,
+				"open_all": 1 if loc_name in open_all or open_all & set(sales_farms) else 0,
 				# farm details for the frontend filter checkboxes
 				"farm_details": [
 					{
@@ -2642,6 +2649,7 @@ def get_bucket_visibility_diagnostics(
 			"required_length": required_length,
 			"spec_cut_stage": spec_cut_stage,
 			"total_buckets": 0,
+			"off_shelf_buckets": 0,
 			"reasons": [],
 		}
 
@@ -2877,6 +2885,8 @@ def get_bucket_visibility_diagnostics(
 				"buckets": bucket_list,
 			}
 		)
+	off = _off_shelf_reasons(item_code, location_farms, discard_age)
+	reasons += off
 
 	return {
 		"success": True,
@@ -2884,8 +2894,123 @@ def get_bucket_visibility_diagnostics(
 		"required_length": required_length,
 		"spec_cut_stage": spec_cut_stage,
 		"total_buckets": len(rows),
+		"off_shelf_buckets": sum(r["count"] for r in off),
+		"off_shelf_days": discard_age,
 		"reasons": reasons,
 	}
+
+
+# Where a bucket that left its shelf went, by the reason its Shelving Log was closed with
+OFF_SHELF_META = [
+	("offline_issued", "Issued offline", ("Offline Issuing",)),
+	("issued", "Issued to an order", ("Issued to Sales Order",)),
+	("shelf_cleared", "Cleared off the shelf", ("Shelf Cleared",)),
+	("stale_released", "Released as a stale allocation", ("Stale Allocation",)),
+	("on_transfer", "Taken off for a transfer", ("Transferred (Trolley/Truck)",)),
+	("off_shelf", "Taken off the shelf", None),
+]
+
+
+def _off_shelf_reasons(item_code, farms, days):
+	"""The variety's buckets at `farms` harvested in the last `days` days that were on a shelf and are not on one
+	now (nor harvested again since): one group per way they left (OFF_SHELF_META), each bucket with the shelf it
+	left, when, who took it off and why (offline issuing), or the order it was issued to."""
+	if not farms:
+		return []
+	logs = frappe.db.sql(
+		"""SELECT l.name, l.bucket_id, l.shelf, l.farm, l.stem_length, l.stem_qty, l.reason, l.removed_on,
+		          l.cut_stage, DATEDIFF(CURDATE(), COALESCE(l.harvest_date, DATE(l.shelved_on))) AS age_days
+		   FROM `tabShelving Log` l
+		   WHERE l.variety = %(item)s AND l.farm IN %(farms)s AND l.removed_on IS NOT NULL
+		     AND COALESCE(l.harvest_date, DATE(l.shelved_on)) >= CURDATE() - INTERVAL %(days)s DAY
+		     AND l.reason NOT IN ('Shelved', 'Transferred (Shelf-to-Shelf)')
+		     AND NOT EXISTS (SELECT 1 FROM `tabShelf Item` si WHERE si.bucket_id = l.bucket_id
+		                     AND si.variety = l.variety AND si.parent NOT LIKE %(released)s)
+		     AND NOT EXISTS (SELECT 1 FROM `tabStock Entry` se WHERE se.custom_bucket_id = l.bucket_id
+		                     AND se.stock_entry_type = 'Harvesting' AND se.docstatus < 2
+		                     AND se.creation > l.removed_on)
+		   ORDER BY l.removed_on""",
+		{"item": item_code, "farms": tuple(farms), "days": cint(days), "released": "%~released"},
+		as_dict=True,
+	)
+	latest = {}
+	for r in logs:  # a bucket's last time off a shelf
+		latest[r.bucket_id] = r
+	if not latest:
+		return []
+	names = [r.name for r in latest.values()]
+	why = {
+		c.reference_name: (c.content or "").replace("Removed from shelf offline:", "").strip()
+		for c in frappe.get_all(
+			"Comment",
+			filters={"reference_doctype": "Shelving Log", "reference_name": ("in", names)},
+			fields=["reference_name", "content"],
+		)
+	}
+	by = dict(
+		frappe.db.sql(
+			"""SELECT c.reference_name, IFNULL(u.full_name, c.owner) FROM `tabComment` c
+			   LEFT JOIN `tabUser` u ON u.name = c.owner
+			   WHERE c.reference_doctype = 'Shelving Log' AND c.reference_name IN %s""",
+			(tuple(names),),
+		)
+	)
+	issued = {}
+	for p in frappe.db.sql(
+		"""SELECT p.bucket, p.issued_at, p.issued_by, IFNULL(p.issued_offline, 0) AS offline, o.name AS opl,
+		          COALESCE(NULLIF(so.custom_order_name, ''), so.name) AS order_name
+		   FROM `tabPick List Item` p
+		   JOIN `tabOrder Pick List` o ON o.name = p.parent
+		   LEFT JOIN `tabSales Order` so ON so.name = o.sales_order
+		   WHERE p.bucket IN %s AND p.item_code = %s AND (p.issued = 1 OR p.issued_offline = 1)
+		   ORDER BY p.issued_at""",
+		(tuple(latest), item_code),
+		as_dict=True,
+	):
+		issued[p.bucket] = p
+	groups = {code: [] for code, _l, _r in OFF_SHELF_META}
+	for b, r in latest.items():
+		code = next((c for c, _l, rs in OFF_SHELF_META if rs and r.reason in rs), "off_shelf")
+		when = frappe.utils.format_datetime(r.removed_on, "d MMM HH:mm")
+		p = issued.get(b)
+		to = " · issued to {0} ({1})".format(p.order_name or "-", p.opl) if p else ""
+		if code == "offline_issued":
+			detail = "Off {0} {1}{2}{3}{4}".format(
+				r.shelf or "",
+				when,
+				" by " + by[r.name] if by.get(r.name) else "",
+				": " + why[r.name] if why.get(r.name) else "",
+				to,
+			)
+		elif code == "issued":
+			detail = "Issued {0}{1}{2}".format(when, " by " + p.issued_by if p and p.issued_by else "", to)
+		else:
+			detail = "Off {0} {1} ({2}){3}".format(r.shelf or "", when, r.reason, to)
+		groups[code].append(
+			{
+				"bucket_id": b,
+				"stem_length": r.stem_length,
+				"stems": flt(r.stem_qty),
+				"available_qty": 0,
+				"farm": r.farm,
+				"shelf": r.shelf,
+				"age_days": r.age_days,
+				"cut_stage": r.cut_stage,
+				"detail": detail,
+			}
+		)
+	return [
+		{
+			"code": code,
+			"label": label,
+			"count": len(groups[code]),
+			"stems": sum(x["stems"] for x in groups[code]),
+			"buckets": groups[code],
+			"off_shelf": True,
+		}
+		for code, label, _r in OFF_SHELF_META
+		if groups[code]
+	]
 
 
 def _parse_cm(length_str):
@@ -4338,7 +4463,7 @@ def _split_ready(so_item, allocs):
 	"""(ready, waiting) for one straight line. A bucket on the sales farm's shelves is ready; one still on a
 	remote farm waits for the truck. Ready stems go on a pick list of their own in whole boxes, so the
 	complete boxes on the sales farm are packed now; the part box they would leave waits with the remote
-	stems for the rest of its stems."""
+	stems for the rest of its stems. A bucket goes whole: the last one the whole boxes draw on goes with them."""
 	ready = [a for a in allocs if cint(a.get("_is_sales_shelf", 1))]
 	waiting = [a for a in allocs if not cint(a.get("_is_sales_shelf", 1))]
 	if not waiting:
@@ -4355,14 +4480,16 @@ def _split_ready(so_item, allocs):
 		)[0][0]
 	)
 	keep = int((placed + sum(flt(a["qty"]) for a in ready)) / per_box + 1e-9) * per_box - placed
+	# a bucket is never cut in two: issued for one pick list, the share left on the other was never scanned,
+	# stayed on the shelf under a used bucket and was cleared off it. One the whole boxes draw on goes on
+	# their pick list whole (its extra stems start the part box there); any other waits whole.
 	whole, rest = [], []
 	for a in ready:
-		take = max(0.0, min(flt(a["qty"]), keep))
-		keep -= take
-		if take > 0:
-			whole.append({**a, "qty": take})
-		if flt(a["qty"]) - take > 0.001:
-			rest.append({**a, "qty": flt(a["qty"]) - take})
+		if keep > 0.001:
+			whole.append(a)
+			keep -= flt(a["qty"])
+		else:
+			rest.append(a)
 	return whole, rest + waiting
 
 
@@ -4653,14 +4780,17 @@ def processing_farms(sales_order, sois, location=None):
 HANDED_ON = ("Revised", "Line changed")
 
 
-def planned_stems(sois):
+def planned_stems(sois, delivery_passed=False):
 	"""{sales_order_item: stems Allocation Planning confirmed for it}: its live confirmations and the ones
 	already allocated (fulfilled, or released as allocated) -- so a line allocated part of the way still aims at
 	what was planned, not at what was ordered. Lines never planned are left out. In a planning pass each line is
-	read once."""
+	read once. delivery_passed: also the plans released only because the delivery date passed (what a past day
+	planned, for reporting; allocation leaves them out)."""
 	sois = [s for s in sois or [] if s]
 	if not sois:
 		return {}
+	if delivery_passed:
+		return _planned_stems_read(sois, delivery_passed=True)
 	memo = planning_memo("planned_stems")
 	if memo is not None:
 		ask = [x for x in sois if x not in memo]
@@ -4672,14 +4802,15 @@ def planned_stems(sois):
 	return _planned_stems_read(sois)
 
 
-def _planned_stems_read(sois):
+def _planned_stems_read(sois, delivery_passed=False):
+	released = ("Allocated", "Delivery passed") if delivery_passed else ("Allocated",)
 	raw = {
 		soi: flt(stems)
 		for soi, stems in frappe.db.sql(
 			# a confirmation revised or redone after the line changed hands its plan to the new one: what it had
 			# allocated stays the line's (Update Items, then Revise: 1,774 allocated of 1,974, 2,174 more planned)
 			"""SELECT sales_order_item, SUM(CASE
-			        WHEN status IN %(kept)s OR (status = 'Released' AND release_reason = 'Allocated') THEN stems
+			        WHEN status IN %(kept)s OR (status = 'Released' AND release_reason IN %(released_whole)s) THEN stems
 			        WHEN status = 'Released' AND release_reason IN %(handed_on)s THEN fulfilled_stems
 			        ELSE 0 END)
 			FROM `tabAllocation Confirmation`
@@ -4690,7 +4821,8 @@ def _planned_stems_read(sois):
 				"s": tuple(sois),
 				"kept": (*allocation_plan.LIVE, "Fulfilled"),
 				"handed_on": HANDED_ON,
-				"released": ("Allocated", *HANDED_ON),
+				"released_whole": released,
+				"released": (*released, *HANDED_ON),
 			},
 		)
 		if flt(stems) > 0

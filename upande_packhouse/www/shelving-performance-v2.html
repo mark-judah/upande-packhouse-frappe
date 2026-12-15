@@ -201,6 +201,9 @@
       ? `${PH.fmt.num(v)} <small class="sp-share">· ${PH.fmt.num(r.from_farms_shelved || 0)} shelved (${PH.fmt.pct((100 * (r.from_farms_shelved || 0)) / v, 1)})</small>`
       : "0" }) },
     { key: "shelved_pct", label: "Shelved", html: (v, r) => score(v, level(v, 95, 80, true), r.shelved) },
+    { key: "shelved_elsewhere", label: "Shelved at other farms", num: true, total: true, html: (v, r) => ({ __raw: v
+      ? `${PH.fmt.num(v)} <small class="sp-share">· ${Object.entries(r.shelved_at || {}).map(([f, n]) => PH.esc(f) + " " + PH.fmt.num(n)).join(" · ")}</small>`
+      : "0" }) },
     { key: "p90_minutes", label: "Slowest 10% over", format: mins },
     { key: "waiting", label: "Not shelved", num: true, total: true },
     { key: "moved", label: "Moved on", num: true, total: true },
@@ -462,7 +465,7 @@
   }
 
   const CSV = {
-    rooms: ["farm", "received", "from_harvest", "from_farms", "from_farms_shelved", "shelved", "shelved_pct", "p90_minutes", "waiting", "called", "missing"],
+    rooms: ["farm", "received", "from_harvest", "from_farms", "from_farms_shelved", "shelved", "shelved_pct", "shelved_elsewhere", "p90_minutes", "waiting", "called", "missing"],
     greenhouses: ["greenhouse", "farm", "harvested", "received", "received_pct", "shelved", "shelved_pct", "p90_minutes", "waiting"],
     shelvers: ["name", "user", "farms", "buckets", "stems", "on_time_pct"],
     waiting: ["bucket", "farm", "variety", "stems", "source", "received_at", "received_by", "hours"],

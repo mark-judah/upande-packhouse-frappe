@@ -337,19 +337,19 @@
     // each share as the Analysis gives it: by boxes, by stems while the stage before has no whole box
     const of = (a, b) => (f[b].boxes ? share(f[a].boxes, f[b].boxes) : share(f[a].stems, f[b].stems));
     const issued = of("issued", "allocated");
-    const staged = of("staged", "demand");
+    const staged = of("staged", "planned");
     PH.kpis("#kpis", [
       { label: "Orders", value: f.total.orders, unit: n(f.demand.boxes) + " boxes (" + n(f.demand.stems) + " stems)", title: "Orders delivering in these dates.", onClick: () => showOrders("orders") },
       { label: "Planned", value: n(f.planned.boxes) + " / " + n(f.demand.boxes), unit: "boxes", title: "Boxes set by allocation planning, of those ordered (as in the Analysis).", onClick: showAnalysis },
       { label: "Issued of picked", value: issued == null ? "—" : issued, suffix: issued == null ? "" : "%", unit: n(f.issued.boxes) + " / " + n(f.allocated.boxes) + " boxes", title: "Issued of those on pick lists (as in the Analysis).", bar: issued || 0, barClass: issued >= 100 ? "good" : "", onClick: () => drill("issuing") },
       { label: "Boxes packed", value: n(f.packed.boxes) + " / " + n(f.planned.boxes), unit: "", title: "Boxes packed of those planned (as in the Analysis).", onClick: () => drill("boxes") },
       { label: "Dispatched", value: k.dispatched_pct == null ? "—" : PH.fmt.pct(k.dispatched_pct, 1), unit: "", title: "Stems dispatched of those ordered.", bar: k.dispatched_pct || 0, barClass: k.dispatched_pct >= 100 ? "good" : "", onClick: () => drill("dispatched") },
-      { label: "Analysis", value: staged == null ? "—" : staged, suffix: staged == null ? "" : "%", unit: "", title: "Boxes staged of those ordered, stage by stage.", bar: staged || 0, onClick: showAnalysis },
+      { label: "Analysis", value: staged == null ? "—" : staged, suffix: staged == null ? "" : "%", unit: n(f.staged.boxes) + " / " + n(f.planned.boxes) + " boxes", title: "Boxes staged of those planned, stage by stage.", bar: staged || 0, onClick: showAnalysis },
     ]);
   }
 
   /* ── Orders: every order in view, in a drawer from the right ── */
-  /* ── Analysis: demand → planned → allocated → issued → packed → staged → precooled, each step against the one before ── */
+  /* ── Analysis: demand → planned → allocated → issued → packed → staged → precooled, each step against the planned boxes ── */
   const STEPS = [["demand", "Demand", "ordered stems"], ["planned", "Planned", "set by allocation planning"], ["allocated", "Allocated", "on pick lists"], ["issued", "Issued", "scanned out to packing"], ["packed", "Packed", "in boxes"], ["staged", "Staged", "boxes staged for dispatch"], ["precooled", "Precooled", "boxes through precooling"], ["loaded", "Loaded", "boxes on the truck"], ["dispatched", "Dispatched", "sent to the customer"]];
   // Per stage: stems, boxes, and the orders and order lines that reached it. A line's figures add up over its
   // pick lists; a mixed box or bunch counts its boxes once, as many as its scarcest variety fills.
@@ -398,18 +398,19 @@
         <div class="ow-an-grid2">${stat("Orders", n(f.total.orders))}${stat("Customers", n(f.total.customers))}${stat("Order lines", n(f.total.lines))}${stat("Boxes", n(f.demand.boxes))}</div>
         <div class="ow-an-sub">${n(f.demand.stems)} stems ordered</div>
       </div>`;
-    // one card per stage: name and its share of the stage before on top, its boxes large, stems under them,
+    // one card per stage: name and its share of the planned boxes on top, its boxes large, stems under them,
     // the bar along the bottom
-    // each stage against the one before it: its boxes and stems out of that stage's, the share by boxes
-    // (by stems while the stage before has no whole box), never shown as 100% until all of it is there
+    // each stage against the plan (Planned itself against what was ordered): its boxes and stems out of the
+    // plan's, the share by boxes (by stems while nothing is planned in whole boxes), never shown as 100% until
+    // all of it is there
     const share = (a, b) => (b ? (a >= b ? Math.round((100 * a) / b) : Math.min(99, Math.floor((100 * a) / b))) : null);
     const tiles = STEPS.map(([k, label], i) => {
-      const prevK = i ? STEPS[i - 1][0] : null;
+      const prevK = i ? (k === "planned" ? "demand" : "planned") : null;
       const p = i ? (f[prevK].boxes ? share(f[k].boxes, f[prevK].boxes) : share(f[k].stems, f[prevK].stems)) : null;
       const totalBoxes = k === "demand" ? "" : `<small> / ${n(f[prevK].boxes)}</small>`;
       const stems = k === "demand" ? n(f[k].stems) : n(f[k].stems) + " / " + n(f[prevK].stems);
       return `<div class="ph-kpi ow-an-card">
-        <div class="ow-an-top"><span class="ph-kpi__label">${label}</span>${i ? `<span class="ow-an-pct">${p == null ? "—" : p + "%"}<small>of ${STEPS[i - 1][1].toLowerCase()}</small></span>` : ""}</div>
+        <div class="ow-an-top"><span class="ph-kpi__label">${label}</span>${i ? `<span class="ow-an-pct">${p == null ? "—" : p + "%"}<small>of ${k === "planned" ? "ordered" : "planned"}</small></span>` : ""}</div>
         <div class="ow-an-big">${n(f[k].boxes)}${totalBoxes}</div>
         <div class="ow-an-sub">boxes · ${stems} stems</div>
         ${i ? `<div class="ow-an-bar"><div style="width:${Math.min(100, p || 0)}%"></div></div>` : `<div class="ow-an-sub ow-an-foot">${n(f.total.orders)} orders · ${n(f.total.lines)} order lines</div>`}

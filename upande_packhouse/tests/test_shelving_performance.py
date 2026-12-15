@@ -52,3 +52,40 @@ class TestShelvingMatch(TestCase):
 		s = sp._summary(rs, 120)
 		self.assertEqual((s["received"], s["shelved"], s["on_time"]), (4, 3, 2))
 		self.assertEqual((s["shelved_pct"], s["on_time_pct"], s["median_minutes"]), (75.0, 50.0, 90))
+
+
+class TestShelvedAtAnotherFarm(TestCase):
+	"""Received at one farm, carried to another and shelved there: shelved, not waiting, and where it went."""
+
+	def test_shelved_at_another_farm_counts_as_shelved(self):
+		r = receipt("B1", "Kapkolia", T0)
+		sp._match([r], [], [shelving("B1", "Chepsito", T0 + timedelta(hours=3))])
+		self.assertIsNotNone(r["shelving"])
+		self.assertEqual(r["shelved_at"], "Chepsito")
+		# the time it took includes the trip: not timed against the farm that received it
+		self.assertIsNone(r["minutes"])
+
+	def test_its_own_shelf_wins(self):
+		r = receipt("B1", "Kapkolia", T0)
+		sp._match(
+			[r],
+			[shelving("B1", "Kapkolia", T0 + timedelta(hours=2))],
+			[
+				shelving("B1", "Chepsito", T0 + timedelta(hours=1)),
+				shelving("B1", "Kapkolia", T0 + timedelta(hours=2)),
+			],
+		)
+		self.assertIsNone(r["shelved_at"])
+		self.assertEqual(r["minutes"], 120)
+
+	def test_not_by_the_buckets_next_harvest(self):
+		first, second = receipt("B1", "Kapkolia", T0), receipt("B1", "Chepsito", T0 + timedelta(days=1))
+		sp._match([first, second], [], [shelving("B1", "Chepsito", T0 + timedelta(days=1, minutes=20))])
+		self.assertIsNone(first["shelving"])
+
+	def test_summary_counts_it_shelved_and_leaves_it_out_of_on_time(self):
+		rs = [{"minutes": 30}, {"minutes": None, "shelved_at": "Chepsito"}, {"minutes": None}]
+		s = sp._summary(rs, 120)
+		self.assertEqual((s["shelved"], s["shelved_elsewhere"], s["on_time"]), (2, 1, 1))
+		self.assertEqual(s["on_time_pct"], 50.0)
+		self.assertEqual(sp._shelved_at([{"shelved_at": "Chepsito"}, {"shelved_at": None}]), {"Chepsito": 1})

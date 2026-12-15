@@ -316,6 +316,7 @@ def get_packing_insights(
 		"issuers": _issuers(act_where, act_params, day),
 		"line": line,
 		"waits": _waits(act_where, act_params, day),
+		"issue_start": _issue_start(act_where, act_params, day),
 	}
 
 
@@ -687,6 +688,79 @@ def _line(act_where, act_params, today):
 		"mins": _minutes(r.first_t, r.last_t),
 	}
 	return line
+
+
+def _issue_start(act_where, act_params, day):
+	"""When issuing started on the work day: per team (first issue, who and on which order, last issue, stems,
+	issuers) and per issuer (team, first and last issue, stems), earliest first."""
+	# nosemgrep: frappe-sql-format-injection -- _TEAM is a constant and act_where the scope's own filter (_scope); every value is bound
+	rows = frappe.db.sql(
+		f"""SELECT {_TEAM} AS team, p.issued_by, IFNULL(u.full_name, p.issued_by) AS who, p.issued_at,
+		           p.stock_qty, o.name AS opl, COALESCE(NULLIF(so.custom_order_name, ''), so.name) AS order_name
+		    FROM `tabPick List Item` p
+		    JOIN `tabOrder Pick List` o ON o.name = p.parent
+		    JOIN `tabSales Order` so ON so.name = o.sales_order
+		    LEFT JOIN `tabUser` u ON u.name = p.issued_by
+		    WHERE {act_where} AND p.issued_at >= %(ph_today)s AND p.issued_at < %(ph_next)s
+		    ORDER BY p.issued_at""",
+		{**act_params, "ph_today": day, "ph_next": str(add_days(day, 1))},
+		as_dict=True,
+	)
+	teams, people = {}, {}
+	for r in rows:
+		t = teams.get(r.team)
+		if t is None:
+			t = teams[r.team] = {
+				"team": r.team or "-",
+				"first": r.issued_at,
+				"first_by": r.who or "-",
+				"first_order": r.order_name or r.opl,
+				"last": r.issued_at,
+				"stems": 0.0,
+				"issuers": set(),
+				"orders": set(),
+			}
+		t["last"] = r.issued_at
+		t["stems"] += _num(r.stock_qty)
+		t["issuers"].add(r.issued_by)
+		t["orders"].add(r.opl)
+		key = r.issued_by or "-"
+		pp = people.get(key)
+		if pp is None:
+			pp = people[key] = {
+				"who": r.who or "-",
+				"teams": [],
+				"first": r.issued_at,
+				"last": r.issued_at,
+				"stems": 0.0,
+			}
+		if (r.team or "-") not in pp["teams"]:
+			pp["teams"].append(r.team or "-")
+		pp["last"] = r.issued_at
+		pp["stems"] += _num(r.stock_qty)
+	return {
+		"teams": [
+			{
+				**t,
+				"first": _hm(t["first"]),
+				"last": _hm(t["last"]),
+				"issuers": len(t["issuers"]),
+				"orders": len(t["orders"]),
+				"stems": _num(t["stems"]),
+			}
+			for t in teams.values()
+		],
+		"people": [
+			{
+				**pp,
+				"team": ", ".join(pp["teams"]),
+				"first": _hm(pp["first"]),
+				"last": _hm(pp["last"]),
+				"stems": _num(pp["stems"]),
+			}
+			for pp in people.values()
+		],
+	}
 
 
 def _step(stems, first, last):
