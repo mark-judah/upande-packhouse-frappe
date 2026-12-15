@@ -379,9 +379,6 @@ def day_forecast_by_farm(varieties, day, farms):
 		if _order_kind() == "qualityb":
 			return {}
 		conds, params = [], {"y": year, "w": week, "d": day}
-		if varieties is not None:
-			conds.append("f.variety IN %(v)s")
-			params["v"] = tuple(varieties) or ("",)
 		if farms:
 			conds.append("wh.custom_farm IN %(farms)s")
 			params["farms"] = tuple(farms)
@@ -409,13 +406,15 @@ def day_forecast_by_farm(varieties, day, farms):
 			out[r.variety][r.farm] += flt(r.day) if r.day is not None else flt(r.week) / 7.0
 		return out
 
-	key = (
-		"day_fc",
-		str(day),
-		tuple(sorted(varieties)) if varieties is not None else None,
-		tuple(farms or ()),
-	)
-	return _memo(key, read)
+	# every variety of the day in one read, shared by each variety asking for its own (hundreds per board)
+	every = _memo(("day_fc", str(day), tuple(farms or ())), read)
+	if varieties is None:
+		return every
+	out = defaultdict(lambda: defaultdict(float))
+	for v in varieties:
+		if v in every:
+			out[v] = every[v]
+	return out
 
 
 def _prefetch_forecasts(varieties, delivery_date, farm):
@@ -1004,12 +1003,13 @@ def get_board(
 	day = days[0]
 	# Stock that has reached the shelf since the last visit takes over from the expected harvest -- held for the
 	# lines, so only when a planner opens the board, never for anyone else who can read it.
+	snapshot = plans.ShelfSnapshot()  # the shelves read once for the whole week
 	for d in days if set(PLANNERS) & set(frappe.get_roles()) else []:
 		plan_name = _plan_name(d, farm)
 		if plan_name and frappe.db.exists(
 			"Allocation Confirmation", {"plan": plan_name, "source": "Virtual", "status": "Planned"}
 		):
-			plans.convert_virtual(d, farm)
+			plans.convert_virtual(d, farm, snapshot)
 	pools = _build_pools_week(days, farm) if week else _build_pools(day, farm)
 	kpis = {
 		"lines": sum(p["lines"] for p in pools),
@@ -1469,12 +1469,11 @@ def _held_sources(confs):
 	shelf of its farm, variety and length first, the rest from what is received and waiting for a shelf."""
 	out = {}
 	pools = {}
+	snapshot = plans.ShelfSnapshot()  # each farm's shelves read once
 	for c in confs:
 		key = (c.farm, c.variety, c.length or "")
 		if key not in pools:
-			rows = stock.bucket_rows(
-				farms=[c.farm], varieties=[c.variety], lengths=[c.length] if c.length else None
-			)
+			rows = snapshot.shelf(c.farm, c.variety, c.length or "")
 			pools[key] = [sum(flt(r.allocatable) for r in rows if (r.stem_length or "") == key[2])]
 		left = max(0.0, flt(c.stems) - flt(c.fulfilled_stems))
 		shelf = min(left, pools[key][0])
@@ -1635,6 +1634,8 @@ def get_confirmed_orders(delivery_date: str | None = None, farm: str | None = No
 	orders_in = {c.sales_order for c in confs}
 	lines = [ln for ln in _lines(day) if ln.parent in orders_in]
 	supply = _stock_by_pool(farm, {ln.item_code for ln in lines} | {c.variety for c in confs}, day)
+	# every variety's forecast and forecast error in two reads, not two per variety
+	_prefetch_forecasts(sorted({ln.item_code for ln in lines} | {c.variety for c in confs}), day, farm)
 	ch = _confirmed_here(day, farm)
 	held = _held_sources([c for c in confs if c.source == "Real"])
 	names = dict(
@@ -1654,6 +1655,7 @@ def get_confirmed_orders(delivery_date: str | None = None, farm: str | None = No
 		else {}
 	)
 	out = {}
+	line_teams = plans.teams_for_lines([ln.name for ln in lines])  # every line's team in one read
 	for ln in lines:
 		cs = by_soi.get(ln.name, [])
 		ordered, allocated = flt(ln.ordered_stems), flt(ln.allocated_stems)
@@ -1728,7 +1730,7 @@ def get_confirmed_orders(delivery_date: str | None = None, farm: str | None = No
 				"confirmed_variety": key_v if cs else "",
 				"confirmed_length": key_l if cs else "",
 				"farm": cs[0].farm if cs else "",
-				"team": plans.team_for_line(ln.name) or plans.group_team(_mix_key(ln)) or "",
+				"team": line_teams.get(ln.name) or plans.group_team(_mix_key(ln)) or "",
 				"sources": sources,
 				"missing": any(c.status == "Broken" for c in cs),
 				"pool": _pool_totals(day, farm, key_v, key_l, supply, ch),

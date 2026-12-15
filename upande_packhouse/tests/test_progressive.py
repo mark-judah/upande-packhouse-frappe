@@ -41,9 +41,28 @@ class UnitTestProgressiveIssuing(UnitTestCase):
 		st = self._read(rows)
 		self.assertEqual(
 			st["boxes"],
-			{1: "awaiting transfer", 2: "", 3: "on a truck", 4: "loaded, not shelved", 5: "not found"},
+			{
+				1: "B awaiting transfer",
+				2: "",
+				3: "D on a truck",
+				4: "E loaded, not shelved",
+				5: "F not found",
+			},
 		)
 		self.assertEqual((st["total"], st["ready"]), (5, 1))
+
+	def test_an_arrived_bucket_is_not_on_a_truck_and_the_box_names_it(self):
+		# K6RWXR off the truck at the sales farm, still marked in transit until shelved: the buckets beside it
+		# (shelved, or never moved) show which bucket to shelve, not "on a truck"
+		rows = [
+			_row(5, "UUI1GY"),
+			_row(5, "k6rwxr", in_transit=1, awaiting_transfer=1, arrived_at="2026-12-15 17:45:11"),
+			_row(6, "W21Q7X", in_transit=1, awaiting_transfer=1),
+		]
+		st = self._read(rows)
+		self.assertEqual(st["boxes"], {5: "K6RWXR arrived, not shelved", 6: "W21Q7X on a truck"})
+		shelved = self._read([_row(5, "K6RWXR", arrived_at="2026-12-15 17:45:11", shelved=1)])
+		self.assertEqual(shelved["boxes"], {5: ""})
 
 	def test_issuing_opens_at_the_threshold_or_with_every_box_of_a_small_order(self):
 		rows = [_row(1, "A"), _row(2, "B"), _row(3, "C", awaiting_transfer=1)]
@@ -63,3 +82,29 @@ class UnitTestProgressiveIssuing(UnitTestCase):
 		st = self._read([_row(1, "A")], short=True)
 		self.assertTrue(st["short"])
 		self.assertFalse(st["open"])
+
+	def test_a_shelved_bucket_issues_while_its_box_waits_for_another(self):
+		# WMR box 5: UUI1GY on the shelf, K6RWXR off the truck but not shelved -- UUI1GY is issued now
+		rows = [
+			_row(5, "UUI1GY"),
+			_row(5, "K6RWXR", in_transit=1, awaiting_transfer=1, arrived_at="2026-12-15 17:45:11"),
+			_row(6, "A"),
+			_row(7, "B"),
+		]
+
+		def issuable(bucket):
+			with (
+				patch.object(pr.frappe, "get_cached_doc", return_value=_settings(1, 2)),
+				patch.object(pr.frappe.db, "get_value", return_value=0),
+				patch.object(pr, "_short", return_value=False),
+				patch.object(
+					pr.frappe, "get_all", side_effect=[rows, [r for r in rows if r.bucket == bucket]]
+				),
+			):
+				return pr.bucket_issuable("OPL-TEST", bucket)
+
+		self.assertEqual(issuable("UUI1GY"), (True, ""))
+		ok, msg = issuable("K6RWXR")
+		self.assertFalse(ok)
+		self.assertIn("K6RWXR is not on the shelf here yet (arrived, not shelved)", msg)
+		self.assertEqual(pr.bucket_reason([_row(5, "UUI1GY")]), "")

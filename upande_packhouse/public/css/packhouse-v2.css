@@ -613,6 +613,10 @@ body:has(.ph-overlay){overflow:hidden}
 @keyframes ph-tip-in{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
 .ph-tip::after{content:"";position:absolute;left:var(--ax,50%);top:100%;transform:translateX(-50%);border:6px solid transparent;border-top-color:var(--ink,#111)}
 .ph-tip--below::after{top:auto;bottom:100%;border-top-color:transparent;border-bottom-color:var(--ink,#111)}
+.ph-tip__row b{font-weight:700}
+.ph-tip--light{background:#fff;color:var(--ink,#111);border:1px solid rgba(10,10,10,.12)}
+.ph-tip--light::after{border-top-color:#fff}
+.ph-tip--light.ph-tip--below::after{border-top-color:transparent;border-bottom-color:#fff}
 
 .ph-ss{min-width:180px;max-width:100%;cursor:text;text-overflow:ellipsis}
 .ph-ss:focus{cursor:text}

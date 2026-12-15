@@ -22,6 +22,7 @@ OW = {
 					"ordered_stems": 400,
 					"plan_stems": 400,
 					"picked_stems": 200,
+					"allocated_stems": 200,
 				},
 				{
 					"soi": "L1",
@@ -31,7 +32,9 @@ OW = {
 					"primary": False,
 					"ordered_stems": 400,
 					"plan_stems": 0,
-					"picked_stems": 100,
+					"picked_stems": 150,
+					"not_found_stems": 50,
+					"allocated_stems": 100,
 				},
 				{
 					"soi": "L2",
@@ -57,6 +60,8 @@ def _stock(variety, length, farm, stems, too_old=False, held=False):
 		stems=stems,
 		too_old=too_old,
 		in_discard_request=held,
+		free=stems,
+		age_days=0,
 	)
 
 
@@ -80,11 +85,13 @@ class UnitTestOrderAnalysis(UnitTestCase):
 			patch.object(oa.orders_workflow, "get_orders_workflow", return_value=OW),
 			patch("upande_packhouse.api.v2.core.stock.bucket_rows", return_value=STOCK),
 			patch.object(oa.avails_mod, "_colours", return_value={}),
+			patch.object(oa, "_orders_of_kind", return_value={"SO1", "SO2"}),
 		):
 			self.r = oa.get_order_analysis(from_date="2026-12-10")
 		self.by = {(c["variety"], c["length"]): c for c in self.r["rows"]}
 
 	def test_demand_counts_a_split_line_once_and_picks_add_up(self):
+		# the second pick list's 150 includes 50 stems of buckets not found: 100 of it is allocated
 		c = self.by[("Athena", "52cm")]
 		self.assertEqual((c["demand"], c["planned"], c["allocated"]), (400, 400, 300))
 
@@ -99,8 +106,8 @@ class UnitTestOrderAnalysis(UnitTestCase):
 
 	def test_short_of_the_shelves(self):
 		self.assertEqual(self.by[("Athena", "52cm")]["short"], 100)
-		# short of the shelves: demand the usable stock cannot cover (400 ordered, 80 usable)
-		self.assertEqual(self.by[("Athena", "52cm")]["shelf_short"], 320)
+		# short: what the order still needs past the free usable stock (400 ordered, 300 allocated, 80 free)
+		self.assertEqual(self.by[("Athena", "52cm")]["shelf_short"], 20)
 		self.assertEqual(self.by[("Athena", "62cm")]["shelf_short"], 0)
 
 	def test_stock_nobody_ordered_is_left_out(self):
@@ -110,11 +117,34 @@ class UnitTestOrderAnalysis(UnitTestCase):
 		nm = {(n["variety"], n["length"]): n for n in self.r["non_moving"]}
 		self.assertEqual((nm[("Wham", "52cm")]["stems"], nm[("Wham", "52cm")]["buckets"]), (100, 2))
 		self.assertNotIn(("Wham", "62cm"), nm)  # past its discard age
-		self.assertNotIn(("Athena", "72cm"), nm)  # its variety is ordered
+		# an ordered variety's stock past what its orders need: a length nobody ordered, and 62cm's 500 for 300
+		self.assertEqual(nm[("Athena", "72cm")]["stems"], 900)
+		self.assertEqual(nm[("Athena", "62cm")]["stems"], 200)
+		self.assertNotIn(("Athena", "52cm"), nm)  # all of it is needed
+
+	def test_another_kind_of_order_is_left_out(self):
+		with (
+			patch.object(oa.orders_workflow, "get_orders_workflow", return_value=OW),
+			patch("upande_packhouse.api.v2.core.stock.bucket_rows", return_value=STOCK),
+			patch.object(oa.avails_mod, "_colours", return_value={}),
+			patch.object(oa, "_orders_of_kind", return_value={"SO2"}),
+			patch("upande_packhouse.quality_b.quality_b_stock_farms", return_value=[]),
+			patch("upande_packhouse.quality_b.shelf_stock", return_value={}),
+		):
+			r = oa.get_order_analysis(from_date="2026-12-10", order_kind="qualityb")
+		self.assertEqual(r["totals"]["demand"], 300)
 
 	def test_totals(self):
 		self.assertEqual(self.r["totals"]["demand"], 700)
 		self.assertEqual(self.r["totals"]["lines"], 2)
+
+
+class UnitTestOrderKind(UnitTestCase):
+	def test_export_is_every_other_order(self):
+		self.assertEqual(oa._kind(None), "export")
+		self.assertEqual(oa._kind("qualityb"), "qualityb")
+		self.assertEqual(oa._kind("seafreight"), "seafreight")
+		self.assertEqual(oa._kind("anything"), "export")
 
 
 class UnitTestOrderAnalysisDays(UnitTestCase):
@@ -127,3 +157,91 @@ class UnitTestOrderAnalysisDays(UnitTestCase):
 
 	def test_a_long_range_is_capped(self):
 		self.assertEqual(len(oa._harvest_days("2026-12-01", "2026-12-31")), oa.SUPPLY_DAYS)
+
+
+class UnitTestVarietyCustomers(UnitTestCase):
+	def test_each_variety_lists_its_buyers_biggest_first(self):
+		rows = [
+			frappe._dict(variety="Moonwalk", customer="C1", customer_name="A", stems=3000, orders=2),
+			frappe._dict(variety="Moonwalk", customer="C2", customer_name="B", stems=5000, orders=1),
+			frappe._dict(variety="Athena", customer="C2", customer_name="B", stems=200, orders=1),
+		]
+		with patch.object(oa.frappe.db, "sql", return_value=rows):
+			got = oa.get_variety_customers()["varieties"]
+		self.assertEqual([v["variety"] for v in got], ["Moonwalk", "Athena"])
+		m = got[0]
+		self.assertEqual((m["stems"], m["orders"]), (8000, 3))
+		self.assertEqual([c["customer"] for c in m["customers"]], ["B", "A"])
+
+	def test_a_buyers_history_is_its_orders_latest_first(self):
+		rows = [
+			frappe._dict(
+				delivery_date="2026-12-09",
+				sales_order="SO2",
+				po_no="P2",
+				status="To Deliver and Bill",
+				lengths="52cm",
+				stems=5000,
+			),
+			frappe._dict(
+				delivery_date="2026-11-02",
+				sales_order="SO1",
+				po_no=None,
+				status="Completed",
+				lengths=None,
+				stems=200,
+			),
+		]
+		with patch.object(oa.frappe.db, "sql", return_value=rows) as sql:
+			got = oa.get_customer_variety_history(customer="C2", variety="Moonwalk")["orders"]
+		self.assertIn("ORDER BY so.delivery_date DESC", sql.call_args[0][0])
+		self.assertEqual([o["sales_order"] for o in got], ["SO2", "SO1"])
+		self.assertEqual((got[1]["po_no"], got[1]["lengths"]), ("", ""))
+
+
+class UnitTestToAllocateByLine(UnitTestCase):
+	def test_one_orders_allocation_never_covers_anothers(self):
+		ow = {
+			"sections": [
+				{
+					"rows": [
+						# allocated past its confirmation (300 of 200) ...
+						{
+							"soi": "A",
+							"sales_order": "S1",
+							"variety": "Aqua",
+							"length": "52cm",
+							"primary": True,
+							"ordered_stems": 300,
+							"confirmed_stems": 200,
+							"plan_stems": 200,
+							"picked_stems": 300,
+							"allocated_stems": 300,
+						},
+						# ... and another line with nothing allocated yet: it still has all 400 to get
+						{
+							"soi": "B",
+							"sales_order": "S2",
+							"variety": "Aqua",
+							"length": "52cm",
+							"primary": True,
+							"ordered_stems": 400,
+							"confirmed_stems": 400,
+							"plan_stems": 400,
+							"picked_stems": 0,
+						},
+					]
+				}
+			]
+		}
+		with (
+			patch.object(oa.orders_workflow, "get_orders_workflow", return_value=ow),
+			patch("upande_packhouse.api.v2.core.stock.bucket_rows", return_value=[]),
+			patch.object(oa.avails_mod, "_colours", return_value={}),
+			patch.object(oa, "_orders_of_kind", return_value={"S1", "S2"}),
+		):
+			r = oa.get_order_analysis(from_date="2026-12-01", to_date="2026-12-16")
+		c = r["rows"][0]
+		self.assertEqual(c["short"], 400)  # not 600 planned - 300 allocated = 300
+		self.assertEqual(c["off_plan"], 100)  # A allocated 100 past its plan
+		self.assertEqual(c["shelf_short"], 400)

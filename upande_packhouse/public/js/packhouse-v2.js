@@ -730,8 +730,26 @@
 			hide();
 			owner = el;
 			tip = document.createElement("div");
-			tip.className = "ph-tip";
-			tip.textContent = el.getAttribute("data-tip");
+			tip.className =
+				"ph-tip" + (el.dataset.tipTone ? " ph-tip--" + el.dataset.tipTone : "");
+			// data-tip-rows: [[label, value], ...] -- one line each, the value in bold
+			let rows = null;
+			try {
+				rows = el.dataset.tipRows ? JSON.parse(el.dataset.tipRows) : null;
+			} catch (e) {
+				rows = null;
+			}
+			if (Array.isArray(rows)) {
+				rows.forEach((r) => {
+					const line = document.createElement("div"),
+						v = document.createElement("b");
+					line.className = "ph-tip__row";
+					line.append(String(r[0]) + " ");
+					v.textContent = String(r[1]);
+					line.append(v);
+					tip.append(line);
+				});
+			} else tip.textContent = el.getAttribute("data-tip");
 			document.body.appendChild(tip);
 			const r = el.getBoundingClientRect(),
 				w = tip.offsetWidth,

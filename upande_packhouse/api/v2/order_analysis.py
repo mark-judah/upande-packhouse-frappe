@@ -35,15 +35,50 @@ from upande_packhouse.api.v2.core import region as region_core
 SUPPLY_DAYS = 7
 
 
+def _kind(order_kind):
+	"""export (every order that is neither of the others), seafreight or qualityb (webstore, Shopping Cart)."""
+	return order_kind if order_kind in ("qualityb", "seafreight") else "export"
+
+
+def _orders_of_kind(kind, from_date, to_date):
+	"""The submitted Sales Orders delivering in the range that are of `kind`."""
+	sea = (
+		"IFNULL(custom_mode_of_transport, '') = 'Sea Freight'"
+		if frappe.db.has_column("Sales Order", "custom_mode_of_transport")
+		else "0"
+	)
+	cond = {
+		"qualityb": "IFNULL(order_type, '') = 'Shopping Cart'",
+		"seafreight": f"IFNULL(order_type, '') != 'Shopping Cart' AND {sea}",
+		"export": f"IFNULL(order_type, '') != 'Shopping Cart' AND NOT ({sea})",
+	}[kind]
+	# the f-string hole is a fixed SQL fragment; values are bound
+	return set(
+		frappe.db.sql_list(  # nosemgrep
+			f"""SELECT name FROM `tabSales Order`
+			    WHERE docstatus = 1 AND delivery_date BETWEEN %s AND %s AND {cond}""",
+			(from_date, to_date),
+		)
+	)
+
+
 @frappe.whitelist()
 def get_order_analysis(
-	from_date: Any = None, to_date: Any = None, region: Any = None, farm: Any = None, crop: Any = None
+	from_date: Any = None,
+	to_date: Any = None,
+	region: Any = None,
+	farm: Any = None,
+	crop: Any = None,
+	order_kind: Any = None,
 ):
-	"""Rows per (variety, length) with demand, planned, allocated and on-shelf stems, plus totals."""
+	"""Rows per (variety, length) with demand, planned, allocated and on-shelf stems, plus totals, for one kind of
+	order (`order_kind`): export (default), sea freight or Quality B -- never added together."""
 	from_date = from_date or frappe.utils.today()
 	to_date = to_date or from_date
 	if from_date > to_date:
 		from_date, to_date = to_date, from_date
+	kind = _kind(order_kind)
+	in_kind = _orders_of_kind(kind, from_date, to_date)
 
 	cells = {}
 
@@ -59,6 +94,9 @@ def get_order_analysis(
 				"allocated": 0.0,
 				"on_shelf": 0.0,
 				"on_shelf_aged": 0.0,
+				"free": 0.0,
+				"buckets": 0,
+				"oldest_days": 0,
 				"prod_yesterday": 0.0,
 				"prod_today": 0.0,
 				"opening": 0.0,
@@ -69,11 +107,12 @@ def get_order_analysis(
 		return cells[key]
 
 	order_lines = []
+	per_line = {}  # soi -> its cell and its confirmed / planned / ordered / allocated stems, summed over its rows
 	opls = {}  # pick list -> its figures (the By OPL view); "" = order lines on no pick list yet
 	ow = orders_workflow.get_orders_workflow(from_date=from_date, to_date=to_date, region=region, farm=farm)
 	for section in ow.get("sections") or []:
 		for r in section.get("rows") or []:
-			if not r.get("soi"):
+			if not r.get("soi") or r.get("sales_order") not in in_kind:
 				continue
 			c = cell(r.get("variety"), r.get("length"))
 			# an order line split over several pick lists repeats its ordered stems: counted on its primary row
@@ -98,8 +137,19 @@ def get_order_analysis(
 						"mix": r.get("mix_name") or "",
 					}
 				)
+			# allocated: the line's Bucket Allocations not cancelled (core/pipeline's allocated, as Orders & Workflow
+			# shows it; a bucket marked not found has its allocation cancelled), on its first pick list row only
+			picked = frappe.utils.flt(r.get("allocated_stems"))
 			c["planned"] += frappe.utils.flt(r.get("plan_stems"))
-			c["allocated"] += frappe.utils.flt(r.get("picked_stems"))
+			c["allocated"] += picked
+			ln = per_line.setdefault(
+				r["soi"], {"cell": c, "confirmed": 0.0, "planned": 0.0, "ordered": 0.0, "allocated": 0.0}
+			)
+			if r.get("primary") is not False:
+				ln["confirmed"] += frappe.utils.flt(r.get("confirmed_stems"))
+				ln["ordered"] += frappe.utils.flt(r.get("ordered_stems"))
+			ln["planned"] += frappe.utils.flt(r.get("plan_stems"))
+			ln["allocated"] += picked
 			o = opls.setdefault(
 				r.get("opl") or "",
 				{
@@ -125,7 +175,7 @@ def get_order_analysis(
 			if r.get("primary") is not False:
 				o["demand"] += frappe.utils.flt(r.get("ordered_stems"))
 			o["planned"] += frappe.utils.flt(r.get("plan_stems"))
-			o["allocated"] += frappe.utils.flt(r.get("picked_stems"))
+			o["allocated"] += picked
 			o["issued"] += frappe.utils.flt(r.get("issued_stems"))
 			o["packed"] += frappe.utils.flt(r.get("packed_stems"))
 
@@ -138,7 +188,19 @@ def get_order_analysis(
 	# non-moving: usable stock of the varieties nobody ordered for these dates, per variety and length
 	non_moving = {}
 	ordered_set = set(ordered)
-	if scope != []:
+	if kind == "qualityb":
+		# Quality B is sold from the Quality B shelf stock (Grade B and aged buckets), by variety: what the
+		# webstore offers; its lines carry no stem length
+		from upande_packhouse import quality_b
+
+		qb_farms = set(quality_b.quality_b_stock_farms())
+		if scope is None or qb_farms & set(scope):
+			stock_now = quality_b.shelf_stock()
+			for (variety, length), c in cells.items():
+				if length == "":
+					c["on_shelf"] += frappe.utils.flt(stock_now.get(variety))
+					c["free"] += frappe.utils.flt(stock_now.get(variety))
+	elif scope != []:
 		for r in stock.bucket_rows(farms=scope):
 			stems = frappe.utils.flt(r.stems)
 			length = avails_mod._len(r.stem_length)
@@ -146,6 +208,11 @@ def get_order_analysis(
 			if r.variety in ordered_set:
 				c = cell(r.variety, length)
 				c["on_shelf" if usable else "on_shelf_aged"] += stems
+				if usable:
+					c["free"] += frappe.utils.flt(r.free)
+					if frappe.utils.flt(r.free) > 0:
+						c["buckets"] += 1
+						c["oldest_days"] = max(c["oldest_days"], int(r.age_days or 0))
 			elif usable and stems > 0:
 				n = non_moving.setdefault(
 					(r.variety, length),
@@ -155,16 +222,46 @@ def get_order_analysis(
 				n["buckets"] += 1
 				n["oldest_days"] = max(n["oldest_days"], int(r.age_days or 0))
 
+	# what each order line still has to get, line by line: one order's allocation never covers another's
+	for c in cells.values():
+		c["to_allocate"] = c["still_needed"] = c["off_plan"] = 0.0
+	for ln in per_line.values():
+		ln["cell"]["to_allocate"] += max(0.0, ln["planned"] - ln["allocated"])
+		ln["cell"]["off_plan"] += max(0.0, ln["allocated"] - ln["planned"])
+		ln["cell"]["still_needed"] += max(0.0, ln["ordered"] - ln["allocated"])
+
+	# non-moving also: an ordered variety's free usable stems past what its orders still need (ordered less
+	# allocated), at each length -- a length nobody ordered is all past it
+	if kind != "qualityb":
+		for c in cells.values():
+			over = c["free"] - c["still_needed"]
+			if over > 0.5:
+				n = non_moving.setdefault(
+					(c["variety"], c["length"]),
+					{
+						"variety": c["variety"],
+						"length": c["length"],
+						"stems": 0.0,
+						"buckets": 0,
+						"oldest_days": 0,
+					},
+				)
+				n["stems"] += over
+				n["buckets"] += c["buckets"]
+				n["oldest_days"] = max(n["oldest_days"], c["oldest_days"])
+
 	rows = []
 	for c in cells.values():
 		if not (c["demand"] or c["planned"] or c["allocated"]):
 			continue  # stock nobody ordered: Avails shows it
 		c["order_ids"] = sorted(c["orders"])  # the Variety view counts an order on several lengths once
 		c["orders"] = len(c["orders"])
-		# to allocate: what was confirmed in Allocation Planning (else planned) and is not on a pick list yet
-		c["to_allocate_base"] = c["confirmed"] or c["planned"]
-		c["short"] = max(0.0, c["to_allocate_base"] - c["allocated"])
-		c["shelf_short"] = max(0.0, c["demand"] - c["on_shelf"])
+		# to allocate: what Allocation Planning planned for each line and is not on a pick list yet
+		c["to_allocate_base"] = c["planned"]
+		c["short"] = c["to_allocate"]
+		# short: what the orders still need (ordered less what is already allocated to them) past the free usable
+		# stems on the shelves -- stems allocated or issued are the orders' already, never short
+		c["shelf_short"] = max(0.0, c["still_needed"] - c["free"])
 		rows.append(c)
 	rows.sort(key=lambda c: (c["variety"].lower(), _length_key(c["length"])))
 
@@ -178,6 +275,7 @@ def get_order_analysis(
 			"on_shelf",
 			"short",
 			"shelf_short",
+			"off_plan",
 			"prod_yesterday",
 			"prod_today",
 			"opening",
@@ -278,7 +376,12 @@ def _supply(cell, cells, from_date, to_date, region, farm):
 
 @frappe.whitelist()
 def get_order_supply(
-	from_date: Any = None, to_date: Any = None, region: Any = None, farm: Any = None, pairs: Any = None
+	from_date: Any = None,
+	to_date: Any = None,
+	region: Any = None,
+	farm: Any = None,
+	pairs: Any = None,
+	order_kind: Any = None,
 ):
 	"""The supply columns, loaded after the page: for each ordered (variety, length) in `pairs` (JSON [[variety,
 	length], ...]), yesterday's and today's production, opening stock and forecast."""
@@ -414,3 +517,92 @@ def _opening_closing(cell, varieties, farms, day):
 		c["day_out"] += day_out
 		c["opening_aged" if aged(f, b, v, start) else "opening"] += opening
 		c["closing_aged" if aged(f, b, v, end) else "closing"] += closing
+
+
+@frappe.whitelist()
+def get_variety_customers(order_kind: Any = None):
+	"""Every customer that has bought each variety, over all submitted orders of `order_kind` (export, sea freight
+	or Quality B): their stems and orders. Services are left out."""
+	sea = (
+		"IFNULL(so.custom_mode_of_transport, '') = 'Sea Freight'"
+		if frappe.db.has_column("Sales Order", "custom_mode_of_transport")
+		else "0"
+	)
+	cond = {
+		"qualityb": "IFNULL(so.order_type, '') = 'Shopping Cart'",
+		"seafreight": f"IFNULL(so.order_type, '') != 'Shopping Cart' AND {sea}",
+		"export": f"IFNULL(so.order_type, '') != 'Shopping Cart' AND NOT ({sea})",
+	}[_kind(order_kind)]
+	# the f-string hole is a fixed SQL fragment; nothing is user input
+	rows = frappe.db.sql(  # nosemgrep
+		f"""SELECT soi.item_code AS variety, so.customer,
+		           MAX(COALESCE(NULLIF(so.customer_name, ''), so.customer)) AS customer_name,
+		           SUM(soi.stock_qty) AS stems, COUNT(DISTINCT so.name) AS orders
+		    FROM `tabSales Order Item` soi
+		    INNER JOIN `tabSales Order` so ON so.name = soi.parent
+		    LEFT JOIN `tabItem` i ON i.name = soi.item_code
+		    WHERE so.docstatus = 1 AND IFNULL(i.item_group, '') != 'Services' AND {cond}
+		    GROUP BY soi.item_code, so.customer""",
+		as_dict=True,
+	)
+	by = {}
+	for r in rows:
+		v = by.setdefault(r.variety, {"variety": r.variety, "stems": 0.0, "orders": 0, "customers": []})
+		stems = frappe.utils.flt(r.stems)
+		v["stems"] += stems
+		v["orders"] += int(r.orders or 0)
+		v["customers"].append(
+			{
+				"customer": r.customer_name or r.customer,
+				"customer_id": r.customer,
+				"stems": stems,
+				"orders": int(r.orders or 0),
+			}
+		)
+	out = sorted(by.values(), key=lambda v: -v["stems"])
+	for v in out:
+		v["customers"].sort(key=lambda c: -c["stems"])
+	return {"success": True, "varieties": out}
+
+
+@frappe.whitelist()
+def get_customer_variety_history(customer: str, variety: str, order_kind: Any = None):
+	"""One customer's submitted orders of one variety (of `order_kind`), the latest delivery first: delivery date,
+	order, their reference and stems."""
+	sea = (
+		"IFNULL(so.custom_mode_of_transport, '') = 'Sea Freight'"
+		if frappe.db.has_column("Sales Order", "custom_mode_of_transport")
+		else "0"
+	)
+	cond = {
+		"qualityb": "IFNULL(so.order_type, '') = 'Shopping Cart'",
+		"seafreight": f"IFNULL(so.order_type, '') != 'Shopping Cart' AND {sea}",
+		"export": f"IFNULL(so.order_type, '') != 'Shopping Cart' AND NOT ({sea})",
+	}[_kind(order_kind)]
+	# the f-string hole is a fixed SQL fragment; values are bound
+	rows = frappe.db.sql(  # nosemgrep
+		f"""SELECT so.delivery_date, so.name AS sales_order, so.po_no, so.status,
+		           GROUP_CONCAT(DISTINCT NULLIF(soi.custom_length, '') ORDER BY soi.custom_length SEPARATOR ', ') AS lengths,
+		           SUM(soi.stock_qty) AS stems
+		    FROM `tabSales Order Item` soi
+		    INNER JOIN `tabSales Order` so ON so.name = soi.parent
+		    WHERE so.docstatus = 1 AND so.customer = %(c)s AND soi.item_code = %(v)s AND {cond}
+		    GROUP BY so.name
+		    ORDER BY so.delivery_date DESC, so.name DESC""",
+		{"c": customer, "v": variety},
+		as_dict=True,
+	)
+	return {
+		"success": True,
+		"orders": [
+			{
+				"delivery_date": str(r.delivery_date or ""),
+				"sales_order": r.sales_order,
+				"po_no": r.po_no or "",
+				"status": r.status or "",
+				"lengths": r.lengths or "",
+				"stems": frappe.utils.flt(r.stems),
+			}
+			for r in rows
+		],
+	}

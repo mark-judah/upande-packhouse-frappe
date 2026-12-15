@@ -825,7 +825,11 @@ def balance_teams(delivery_date: str, farm: str):
 
 @frappe.whitelist()
 def get_real_stock_shortages(
-	delivery_date: str | None = None, farm: str | None = None, week: str | None = None
+	delivery_date: str | None = None,
+	farm: str | None = None,
+	week: str | None = None,
+	date_from: str | None = None,
+	date_to: str | None = None,
 ):
 	"""The confirmed varieties against the real stock: per variety and length, the confirmed stems still to come
 	from the harvest (not holding buckets yet), what is free on the sales farm's shelves now, how much of it that
@@ -835,7 +839,7 @@ def get_real_stock_shortages(
 	if len(farms) > 1:
 		merged = {}
 		for f in farms:
-			for r in get_real_stock_shortages(delivery_date, f, week)["rows"]:
+			for r in get_real_stock_shortages(delivery_date, f, week, date_from, date_to)["rows"]:
 				m = merged.setdefault(
 					(r["variety"], r["length"]),
 					{**r, "needed": 0, "on_shelf": 0, "can_fill": 0, "short": 0, "orders": 0},
@@ -852,7 +856,13 @@ def get_real_stock_shortages(
 			"can_fill": sum(r["can_fill"] for r in rows),
 		}
 	farm = (farms[0] if farms else None) or pg._default_farm()
-	days = pg._week(week)[1] if week else [pg._day(delivery_date)]
+	days = (
+		_days_between(date_from, date_to)
+		if date_from
+		else pg._week(week)[1]
+		if week
+		else [pg._day(delivery_date)]
+	)
 	plan_names = [p for p in (pg._plan_name(d, farm) for d in days) if p]
 	need, orders = defaultdict(float), defaultdict(set)
 	if plan_names:
@@ -900,6 +910,54 @@ def get_real_stock_shortages(
 	}
 
 
+def _days_between(date_from, date_to=None):
+	"""Every delivery day from `date_from` to `date_to` (at most 62 days)."""
+	start = getdate(date_from)
+	end = max(start, getdate(date_to or date_from))
+	return [str(add_days(start, i)) for i in range(min((end - start).days, 61) + 1)]
+
+
+def _shelf_stock(farm):
+	"""{variety: [(length cm, stems)]} free on the shelves of `farm`'s allocation location: not allocated, not on
+	a discard request, not past the farm's allocation age. Read once per request and farm."""
+	cache = getattr(frappe.local, "pg_summary_shelf_stock", None)
+	if cache is None:
+		cache = frappe.local.pg_summary_shelf_stock = {}
+	if farm in cache:
+		return cache[farm]
+	from upande_packhouse.api.v2.core import stock
+	from upande_packhouse.availability import length_cm
+	from upande_packhouse.upande_packhouse.page.sales_allocation_v2 import sales_allocation_v2 as sa
+
+	farms = (sa._get_production_config().get("farms_by_location") or {}).get(farm) or [farm]
+	out = defaultdict(list)
+	for r in stock.bucket_rows(farms=farms):
+		stems = flt(r.free) - flt(r.aged_stems)
+		if stems > 0:
+			out[r.variety].append((length_cm(r.stem_length), stems))
+	cache[farm] = out
+	return out
+
+
+def _stock_from(stock, variety, length):
+	"""Stems of `variety` free at `length` and every longer length."""
+	from upande_packhouse.availability import length_cm
+
+	need = length_cm(length)
+	return sum(stems for cm, stems in stock.get(variety, []) if cm >= need)
+
+
+def _stock_by_length(stock, variety, length):
+	"""[[variety-length, stems]] of `variety` free at `length` and every longer length, shortest first."""
+	from upande_packhouse.availability import length_cm
+
+	need, by = length_cm(length), defaultdict(float)
+	for cm, stems in stock.get(variety, []):
+		if cm >= need:
+			by[cm] += stems
+	return [[f"{variety}-{cm}cm" if cm else variety, round(by[cm])] for cm in sorted(by)]
+
+
 def _box_of(ln, boxes):
 	"""The box a summary line is packed in, for grouping the order's lines: a mix (a spec's mixed bunches and its
 	mixed box are one box, box_groups) by its name, a straight line on its own."""
@@ -941,6 +999,8 @@ def get_confirmation_summary(
 	farm: str | None = None,
 	week: str | None = None,
 	team: str | None = None,
+	date_from: str | None = None,
+	date_to: str | None = None,
 ):
 	"""Every confirmed order with its lines: what each counts on, what the system did, and the result. With
 	`week`, every delivery day of it, day by day. With `team`, that team's orders only (`teams` lists them all).
@@ -949,7 +1009,7 @@ def get_confirmation_summary(
 	if len(farms) > 1:
 		out = {"success": True, "farm": farms[0], "farms": farms, "orders": [], "totals": {}, "teams": []}
 		for f in farms:
-			r = get_confirmation_summary(delivery_date, f, week, team)
+			r = get_confirmation_summary(delivery_date, f, week, team, date_from, date_to)
 			for k in ("delivery_date", "week", "days"):
 				if k in r:
 					out[k] = r[k]
@@ -959,8 +1019,12 @@ def get_confirmation_summary(
 				out["totals"][k] = out["totals"].get(k, 0) + v
 		return out
 	farm = farms[0] if farms else None
-	if week:
+	if date_from:
+		days = _days_between(date_from, date_to)
+		week = None
+	elif week:
 		week, days = pg._week(week)
+	if date_from or week:
 		out = {
 			"success": True,
 			"delivery_date": days[0],
@@ -1048,10 +1112,19 @@ def get_confirmation_summary(
 		ordered = flt(ln.ordered_stems)
 		held = sum(flt(c.stems) for c in cs if c.source == "Real")
 		expected = sum(flt(c.stems) for c in cs if c.source != "Real")
+		# a line is never confirmed past what it orders: an order cut after its confirmation, or a second
+		# confirmation of a line already confirmed in full, counts only up to the order
+		if ordered > 0:
+			held = min(held, ordered)
+			expected = min(expected, ordered - held)
 		confirmed = held + expected
 		revised = soi in first
 		before = sum(flt(c.stems) for c in first[soi]) if revised else confirmed
-		production = sum(flt(c.stems) for c in cs if (c.forecast_basis or "").startswith("production"))
+		if ordered > 0:
+			before = min(before, ordered)
+		production = min(
+			confirmed, sum(flt(c.stems) for c in cs if (c.forecast_basis or "").startswith("production"))
+		)
 		# open: what is neither allocated nor still confirmed -- a confirmation's fulfilled stems are allocated
 		# already, so they count once (in allocated_stems), never twice
 		still_confirmed = sum(max(0.0, flt(c.stems) - flt(c.fulfilled_stems)) for c in cs)
@@ -1115,6 +1188,17 @@ def get_confirmation_summary(
 				if c0.length and c0.ordered_length and c0.length != c0.ordered_length
 				else (ln.custom_mix_name if mix_key(ln) else ""),
 				"ordered": ordered,
+				# free on the shelves at the ordered length and longer
+				"stock": _stock_from(
+					_shelf_stock(farm),
+					c0.ordered_variety or ln.item_code,
+					c0.ordered_length or ln.custom_length,
+				),
+				"stock_lengths": _stock_by_length(
+					_shelf_stock(farm),
+					c0.ordered_variety or ln.item_code,
+					c0.ordered_length or ln.custom_length,
+				),
 				"confirmed": before,
 				"revised": confirmed if revised else None,
 				"held": held,

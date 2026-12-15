@@ -155,3 +155,39 @@ def order_farm_sql(so_alias="so", opl_alias="opl"):
 
 
 ORDER_FARM_SQL = order_farm_sql()
+
+
+def line_sales_farms(lines):
+	"""{sales_order_item: the sales farm that packs it} for pipeline lines (attach_pipeline run): the team of
+	its pick list, else the team Allocation Planning gave it, else the order's processing sales farm, else the
+	ORDER's farm (Sales Order.farm, custom_farm, else its pick list's) -- Orders & Workflow's rule, so every
+	page puts an order line on the same farm."""
+	from upande_packhouse.allocation_plan import planned_teams
+	from upande_packhouse.api.v2.allocation_teams import team_sales_farms
+
+	if not lines:
+		return {}
+	team_home = team_sales_farms()
+	plan_team = planned_teams([ln.name for ln in lines if not (ln.get("team") or "")])
+	psf = {}
+	if frappe.db.has_column("Sales Order", "custom_processing_sales_farm"):
+		psf = {
+			r.name: r.custom_processing_sales_farm
+			for r in frappe.get_all(
+				"Sales Order",
+				filters={"name": ["in", list({ln.parent for ln in lines})]},
+				fields=["name", "custom_processing_sales_farm"],
+			)
+			if r.custom_processing_sales_farm
+		}
+	out = {}
+	for ln in lines:
+		team = ((ln.get("team") or "").split(",")[0].strip()) or plan_team.get(ln.name) or ""
+		out[ln.name] = (
+			team_home.get(team)
+			or psf.get(ln.parent)
+			or ln.get("so_farm")
+			or ((ln.get("opl_farm") or "").split(",")[0].strip())
+			or ""
+		)
+	return out

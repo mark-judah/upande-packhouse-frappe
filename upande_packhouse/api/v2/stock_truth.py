@@ -1500,32 +1500,6 @@ def _clear_in_transit(g):
 	frappe.db.commit()  # nosemgrep
 
 
-def _cancel_issued(g):
-	"""Take an issued allocation out of Bucket Allocation Status. Its stems have already left the bucket, so the
-	stock ledger and the pick list are left as they are: this only stops the order being shown as holding the bucket."""
-	from upande_packhouse.upande_packhouse.page.sales_allocation.sales_allocation import (
-		recompute_bas_quantities,
-	)
-
-	bas_name = frappe.db.get_value(
-		"Bucket Allocation Status",
-		{"bucket_id": g["bucket_id"], "item_code": g["variety"], "stem_length": g["stem_length"] or ""},
-		"name",
-	)
-	if not bas_name:
-		return
-	bas = frappe.get_doc("Bucket Allocation Status", bas_name, for_update=True)
-	for row in bas.bucket_allocations:
-		if row.sales_order_item == g["sales_order_item"] and not row.cancelled and row.issued:
-			row.cancelled = 1
-			row.db_update()
-	if not recompute_bas_quantities(bas):
-		bas.in_transit = 0
-	bas.flags.ignore_validate = True
-	bas.flags.ignore_mandatory = True
-	bas.save(ignore_permissions=True)
-
-
 def _release_block(al, blocked):
 	if al.reason not in RELEASABLE:
 		return ""
@@ -1568,6 +1542,8 @@ def _release_groups(a, sales_order=None, items=None, skip=None, sales_orders=Non
 	blocked = {} if transfers_ else _blocked_pairs({x.sales_order_item for x in allocs})
 	groups, skipped = {}, defaultdict(lambda: {"stems": 0.0, "orders": set()})
 	for x in allocs:
+		if x.issued:  # its stems have left the bucket: never released
+			continue
 		why = _release_block(x, blocked)
 		if x.reason not in releasable or why:
 			k = why or "Cannot be released"
@@ -1688,9 +1664,9 @@ def release_stale(
 	"""Release stale allocations: cancel them and take the lines off their pick lists.
 
 	Run for allocations that are STILL stale at this moment - re-checked here, never trusted from the browser -
-	and only for cancelled or past-due orders whose stems have not been issued or loaded. Their flowers never go
-	back to the shelf: the stock ledger is left as it is, the stems come off the bucket's shelf row and the bucket
-	is recorded as a Bucket Reuse Anomaly (stale_release). A stale transfer is released the same way.
+	and only for cancelled or past-due orders whose stems have not been issued or loaded. The bucket comes off the
+	order's pick list and stays on its shelf with all its stems, its stock back from the Sold warehouse, free to
+	allocate again (stale_release.release_detached). A stale transfer is released the same way.
 	Works in chunks; call again while `remaining` is more than 0."""
 	_guard()
 	if not _can_release():
@@ -1720,11 +1696,8 @@ def release_stale(
 			res = {"success": True}
 			if not g["sales_order_item"]:  # a bucket marked in transit with no order: just clear the mark
 				_clear_in_transit(g)
-			elif g["issued"]:
-				_cancel_issued(g)  # first: the allocator refuses a line that has an issued row
-				# the allocator opens its own transaction, which refuses to start over unsaved writes
-				frappe.db.commit()  # nosemgrep: frappe-manual-commit
-			if g["sales_order_item"] and g["open"]:
+			else:
+				# issued allocations are never stale (_allocations drops them): only unissued holds come here
 				res = release_detached(
 					g["sales_order_item"],
 					g["bucket_id"],

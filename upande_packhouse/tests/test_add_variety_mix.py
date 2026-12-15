@@ -308,3 +308,24 @@ class TestStraightLineSharesItsBox(UnitTestCase):
 		self.assertEqual(vals["custom_mix_group"], "4")
 		self.assertEqual(vals["custom_mix_name"], "Bellalinda Cerise")
 		self.assertEqual(vals["custom_packrate_mixed_box"], 200)
+
+
+class TestStandardBoxesStayStraight(UnitTestCase):
+	"""Add variety on a straight line: a standard rose's box is never mixed -- the added variety takes the remaining
+	whole boxes. Sprays and fillers may share their box with the added variety."""
+
+	def _standard(self, group, root):
+		with (
+			patch.object(da.frappe, "get_cached_value", return_value=group),
+			patch("upande_packhouse.item_groups.resolve_rose_item_groups", return_value={group: root}),
+		):
+			return da._is_standard_rose("X")
+
+	def test_standard_rose(self):
+		self.assertTrue(self._standard("Standard Roses - Intermediate", "Standard Roses"))
+
+	def test_spray_rose(self):
+		self.assertFalse(self._standard("Spray Roses - The Classics", "Spray Roses"))
+
+	def test_filler(self):
+		self.assertFalse(self._standard("Gypsophila", "Gypsophila"))

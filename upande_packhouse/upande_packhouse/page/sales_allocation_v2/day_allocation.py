@@ -3697,7 +3697,18 @@ def _attach_incoming(lines, location_farms):
 		x["incoming"] = {k: flt(st.get(k)) for k in ("received", "quarantine", "harvested")}
 		x["incoming_places"] = sorted(
 			(
-				{"stage": stage, "farm": farm, "warehouse": wh, "stems": v[0], "buckets": len(v[1])}
+				{
+					"stage": stage,
+					"farm": farm,
+					"warehouse": wh,
+					"stems": v[0],
+					"buckets": len(v[1]),
+					# each bucket: its stems, when it was harvested and received, oldest harvest first
+					"bucket_list": sorted(
+						({"bucket": bk, **d} for bk, d in v[2].items()),
+						key=lambda d: (d.get("harvested_at") or "9", d["bucket"]),
+					),
+				}
 				for (stage, farm, wh), v in (places.get(key) or {}).items()
 			),
 			key=lambda r: -r["stems"],
@@ -3719,6 +3730,9 @@ def _line_boxes(soi, memo):
 					"custom_mixed_bunch",
 					"custom_packrate",
 					"custom_packrate_mixed_box",
+					"parent",
+					"custom_mix_group",
+					"custom_bunch_group",
 				],
 				as_dict=True,
 			)
@@ -3731,8 +3745,50 @@ def _line_boxes(soi, memo):
 			"line_boxes": cint(row.get("custom_number_of_boxes")),
 			# a mixed box or bunch: the line fills only its own share of each box
 			"line_mixed": cint(row.get("custom_mixed_box")) or cint(row.get("custom_mixed_bunch")),
+			"line_mix": _donor_mix(row),
 		}
 	return memo[soi]
+
+
+def _donor_mix(row):
+	"""A mixed line's box: every variety packed in it on its order, with stems held (released plus waiting
+	release), stems ordered and stems per box -- so a move can say whether the mix still fills its boxes."""
+	if cint(row.get("custom_mixed_bunch")) and row.get("custom_bunch_group"):
+		field, group = "custom_bunch_group", row.custom_bunch_group
+	elif cint(row.get("custom_mixed_box")) and row.get("custom_mix_group"):
+		field, group = "custom_mix_group", row.custom_mix_group
+	else:
+		return []
+	members = frappe.get_all(
+		"Sales Order Item",
+		filters={"parent": row.parent, field: group},
+		fields=[
+			"name",
+			"idx",
+			"item_code",
+			"item_name",
+			"custom_length",
+			"stock_qty AS original_stock_qty",
+			"custom_number_of_boxes",
+			"custom_mixed_box",
+			"custom_mixed_bunch",
+			"custom_packrate",
+			"custom_packrate_mixed_box",
+		],
+		order_by="idx asc",
+	)
+	return [
+		{
+			"sales_order_item": m.name,
+			"item_code": m.item_code,
+			"item_name": m.item_name or m.item_code,
+			"length": m.custom_length or "",
+			"held": flt(sa._cumulative_allocated_stems(m.name)) + _pending_stems(m.name),
+			"ordered": flt(m.original_stock_qty),
+			"per_box": _per_box(m),
+		}
+		for m in members
+	]
 
 
 def _donors(item, sales_order, location_farms, location=None):
@@ -4388,6 +4444,36 @@ def get_shortage_substitutes(sales_order_item: str, location: str, on_top: int |
 		for v, a in free_by_variety(same_color).items()
 	]
 	color_options.sort(key=lambda o: (-o["non_moving"], -o["free"]))
+	# the third choice: every variety of the ordered one's own item group (Spray Roses - Premium, Standard Roses -
+	# Garden ...), any colour -- a swap the specification and the colour do not cover is made here, on the line,
+	# never by deleting and re-adding it on the Sales Order (that drops it out of its mix)
+	group = frappe.get_cached_value("Item", ln.item_code, "item_group") or ""
+	if not group:
+		in_group = []
+	else:
+		ginfo = _item_info(groups=[group])
+		if ginfo is not None:
+			in_group = [
+				v for v, x in ginfo.items() if x["group"] == group and not x["disabled"] and v != ln.item_code
+			]
+		else:
+			in_group = frappe.get_all(
+				"Item",
+				filters={"item_group": group, "disabled": 0, "name": ("!=", ln.item_code)},
+				pluck="name",
+			)
+	group_options = [
+		{
+			"variety": v,
+			"primary": False,
+			"color": frappe.get_cached_value("Item", v, "custom_color") or "",
+			"group": group,
+			**a,
+		}
+		for v, a in free_by_variety(in_group).items()
+	]
+	# the ordered colour first, then non-moving stock, then the most stems
+	group_options.sort(key=lambda o: (o["color"] != color, -o["non_moving"], -o["free"]))
 	# Add variety takes no more than the variety has free, in whole boxes of the line: the rest stays on the
 	# line's own variety
 	box = flt(ln.stock_qty) / (cint(ln.custom_number_of_boxes) or 1) or 1
@@ -4413,7 +4499,7 @@ def get_shortage_substitutes(sales_order_item: str, location: str, on_top: int |
 	share_room = (
 		math.floor(max(0, flt(ln.stock_qty) - held) / share_step + 1e-9) * share_step if share_step else 0
 	)
-	for o in options + color_options:
+	for o in options + color_options + group_options:
 		by_boxes = min(add_stems, math.floor(o["free"] / box + 1e-9) * box)
 		by_share = (
 			math.floor(min(o["free"], gap, share_room) / share_step + 1e-9) * share_step if share_step else 0
@@ -4425,19 +4511,20 @@ def get_shortage_substitutes(sales_order_item: str, location: str, on_top: int |
 	if share_step:
 		add_stems = max(add_stems, min(gap, share_room))
 		add_mode, step = "share", share_step
-	# a straight line can share its box too: it keeps what it holds and has free, the added variety fills the rest
-	# of the box in whole bunches beside it (the two lines become one box of two varieties)
+	# a straight line of sprays or fillers can share its box too: it keeps what it holds and has free, the added
+	# variety fills the rest of the box in whole bunches beside it (the two lines become one box of two varieties).
+	# A standard rose's box is never mixed: the added variety takes the line's remaining whole boxes.
 	splittable = not (cint(ln.custom_mixed_box) or cint(ln.custom_mixed_bunch))
 	bunch = flt(ln.conversion_factor) or 1
 	own_gap = max(0.0, flt(ln.stock_qty) - held - own_free)
-	if splittable and own_gap > 1e-9:
+	if splittable and own_gap > 1e-9 and not _is_standard_rose(ln.item_code):
 		want_share = math.ceil(own_gap / bunch - 1e-9) * bunch
-		for o in options + color_options:
+		for o in options + color_options + group_options:
 			by_share = min(want_share, math.floor(o["free"] / bunch + 1e-9) * bunch)
 			# only a share that completes the boxes (they are held once full); taking the whole line is a substitute
 			if own_gap - 1e-9 <= by_share < flt(ln.stock_qty) - held - 1e-9:
 				o["adds"], o["mode"] = by_share, "box_share"
-		if any(o.get("mode") == "box_share" for o in options + color_options):
+		if any(o.get("mode") == "box_share" for o in options + color_options + group_options):
 			add_stems = max(add_stems, want_share)
 	return {
 		"source": source,
@@ -4466,6 +4553,9 @@ def get_shortage_substitutes(sales_order_item: str, location: str, on_top: int |
 		# the same colour in the item group's family, spec or no spec
 		"color_options": color_options,
 		"item_group": group_root,
+		# every colour of the ordered variety's own item group
+		"group_options": group_options,
+		"group": group,
 	}
 
 
@@ -4513,6 +4603,14 @@ def _item_info(groups=None, items=None):
 			}
 		seen.update(groups)
 	return info
+
+
+def _is_standard_rose(item_code):
+	"""A standard rose (its Item Group under Standard Roses): not a spray, not a filler."""
+	from upande_packhouse.item_groups import resolve_rose_item_groups
+
+	group = frappe.get_cached_value("Item", item_code, "item_group")
+	return bool(group) and resolve_rose_item_groups({group}).get(group) == "Standard Roses"
 
 
 def _group_family_read(item_code):
@@ -4627,7 +4725,14 @@ def add_variety(
 	line's remaining boxes as a line of its own. A line in a mix: the variety takes what the line's own variety
 	cannot fill, beside it in the same boxes and bunches, stem for stem; the mix is never split."""
 	sub = get_shortage_substitutes(sales_order_item, location, on_top=on_top)
-	opt = next((o for o in sub["options"] + sub.get("color_options", []) if o["variety"] == variety), None)
+	opt = next(
+		(
+			o
+			for o in sub["options"] + sub.get("color_options", []) + sub.get("group_options", [])
+			if o["variety"] == variety
+		),
+		None,
+	)
 	if not opt:
 		frappe.throw(_("{0} is not a substitute for {1} here.").format(variety, sub["variety"]))
 	# a mix is never split: the variety takes the line's remainder beside it in the same boxes

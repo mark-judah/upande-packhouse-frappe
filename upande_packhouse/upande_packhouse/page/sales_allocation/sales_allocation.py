@@ -2356,7 +2356,7 @@ def _so_item_is_fully_allocated(so_item_name, confirmed_qty=None):
 	return allocated >= required - 0.001
 
 
-def opl_submit_blockers(opl):
+def opl_submit_blockers(opl, lines_follow=False):
 	"""The ONE readiness check for "may this Order Pick List submit?" — every
 	programmatic submit path (allocation-time, shelving-time, and the
 	doctype's own before_submit backstop) calls this and this alone, so there
@@ -2423,11 +2423,33 @@ def opl_submit_blockers(opl):
 	if blockers:
 		return blockers
 
+	# every bucket of it issued: a straight box is complete as it is, the rest of its lines follow on a later
+	# pick list -- a mixed box or bunch still waits for its whole mix
+	if lines_follow and not _opl_is_mixed(opl):
+		return blockers
+
 	short = opl_short_lines(opl)
 	if short:
 		blockers.append("{0} line(s) not yet fully allocated: {1}".format(len(short), "; ".join(short)))
 
 	return blockers
+
+
+def _opl_is_mixed(opl):
+	"""A mixed box or bunch pick list: its group on the pick list, or a mixed line on it."""
+	if opl.get("mix_group") or opl.get("bunch_group"):
+		return True
+	lines = list({r.get("sales_order_item") for r in opl.table_ytkc or [] if r.get("sales_order_item")})
+	return bool(
+		lines
+		and frappe.get_all(
+			"Sales Order Item",
+			filters={"name": ["in", lines]},
+			or_filters={"custom_mixed_box": 1, "custom_mixed_bunch": 1},
+			pluck="name",
+			limit=1,
+		)
+	)
 
 
 def opl_short_lines(opl):

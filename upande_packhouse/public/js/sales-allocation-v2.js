@@ -868,6 +868,9 @@ frappe.pages["sales-allocation-v2"].add_styles = function () {
         .ufd-sa2 .ds-places { flex-basis: 100%; border-collapse: collapse; font-size: 12px; color: var(--ink-3); }
         .ufd-sa2 .ds-places td { padding: 4px 12px 4px 0; white-space: nowrap; }
         .ufd-sa2 .ds-places td.num { text-align: right; }
+        .ufd-sa2 .ds-places tr.ds-bk td { padding-top: 0; font-size: 11px; }
+        .ufd-sa2 .ds-donors tr.ds-mix td { padding-top: 0; font-size: 11px; color: var(--text-muted); }
+        .ufd-sa2 .ds-mix__v.is-this { color: var(--text-color); font-weight: 600; }
         .ufd-sa2 .ds-places strong { color: var(--ink); }
         .ufd-sa2 .ds-stage { font: 600 11px var(--sans); color: var(--ink); }
         .ufd-sa2 .ds-coming { margin: 0; padding: 4px 14px; border-radius: 0; border-bottom: 1px solid rgba(10,10,10,0.08); color: var(--ink-3); font-size: 12px; display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; }
@@ -2741,12 +2744,14 @@ frappe.pages["sales-allocation-v2"]._variety_cards = function (line, on_pick) {
 		callback: (r) => {
 			if (location !== P.selected_location) return d.hide();
 			const s = r.message || {};
-			// two choices: the line's specification's approved varieties, and the ordered variety's colour in its
-			// item group's family (its group, the parent and every group under it), spec or no spec
+			// three choices: the line's specification's approved varieties, the ordered variety's colour in its
+			// item group's family (its group, the parent and every group under it), and every colour of its own
+			// item group -- a swap is made here, on the line, so the line keeps its mix
 			const from_spec = s.source === "spec";
 			const lists = {
 				spec: from_spec ? (s.options || []).filter((o) => o.variety !== s.variety) : [],
 				color: (s.color_options || []).filter((o) => o.variety !== s.variety),
+				group: (s.group_options || []).filter((o) => o.variety !== s.variety),
 			};
 			const meta = (color, free, group) =>
 				[
@@ -2779,9 +2784,16 @@ frappe.pages["sales-allocation-v2"]._variety_cards = function (line, on_pick) {
 			}${s.item_group ? ` · ${esc(s.item_group)}` : ""} <span class="ds-so">${
 				lists.color.length
 			}</span></button>
+				<button type="button" class="location-btn" data-tab="group">${__("Same item group")}${
+				s.group ? ` · ${esc(s.group)}` : ""
+			} <span class="ds-so">${lists.group.length}</span></button>
 			</div>`;
 			const empty = (tab) =>
-				tab === "color"
+				tab === "group"
+					? __("No other variety in {0} has stock here", [
+							esc(s.group || __("this item group")),
+					  ])
+					: tab === "color"
 					? !s.color
 						? __("{0} has no colour set", [esc(s.variety)])
 						: __("No other {0} variety in {1} has stock here", [
@@ -2918,7 +2930,15 @@ frappe.pages["sales-allocation-v2"]._variety_cards = function (line, on_pick) {
 				});
 			};
 			// the specification first when it has a variety with stock, else the same colour
-			render(lists.spec.length || !lists.color.length ? "spec" : "color");
+			render(
+				lists.spec.length
+					? "spec"
+					: lists.color.length
+					? "color"
+					: lists.group.length
+					? "group"
+					: "spec"
+			);
 		},
 		error: () => d.hide(),
 	});
@@ -3420,6 +3440,12 @@ frappe.pages["sales-allocation-v2"]._render_item_block = function (item) {
 	const grand_allocated = total_allocated + allocated_session;
 	const required = item.pending_stock_qty || 0;
 	const remaining = required - grand_allocated;
+	// what the bucket rows offer now: stems this session put on another line of the variety are off every line's
+	// buckets (_take_from_bucket), and the total read with the order did not follow them
+	const available = (item.batches || []).reduce(
+		(t, b) => t + Math.max(0, +b.available_qty || 0),
+		0
+	);
 	// a bucket with less than a bunch free is not listed; FIFO still takes it and the why panel shows it.
 	// Listed oldest first; a tie keeps the server's order (exact before downgrade, own shelves before remote).
 	// Allocate still takes exact length first.
@@ -3549,8 +3575,8 @@ frappe.pages["sales-allocation-v2"]._render_item_block = function (item) {
 				remaining > 0 ? "var(--warn)" : "var(--good)"
 			};">${remaining.toLocaleString()}</div></div>
             <div class="stat"><div class="st-l">Available</div><div class="st-v" style="color:${
-				(item.total_available_qty || 0) >= remaining ? "var(--good)" : "var(--bad)"
-			};">${(item.total_available_qty || 0).toLocaleString()}</div></div>
+				available >= remaining ? "var(--good)" : "var(--bad)"
+			};">${available.toLocaleString()}</div></div>
         </div>
         ${confirmedBanner}${incomingBanner}`;
 	// ── Cut stage filter + bucket table
@@ -4924,9 +4950,10 @@ frappe.pages["sales-allocation-v2"]._render_day_farms = function () {
 	const single = farms.length === 1;
 	if (single) P._day_farms = [farms[0].farm];
 	else if (P._day_farms == null && farms.length) {
-		// on load and on Refresh only the sales farm is on: a remote farm is added by toggling it
+		// on load and on Refresh only the sales farm is on (every farm for a sales farm set to open with all of
+		// them, Production Settings): a farm is added or taken off by toggling it
 		const sales = farms.filter((f) => Number(f.sales_shelf) > 0).map((f) => f.farm);
-		P._day_farms = sales.length ? sales : farms.map((f) => f.farm);
+		P._day_farms = loc.open_all || !sales.length ? farms.map((f) => f.farm) : sales;
 	}
 	const $group = $("#dayFarmsV2").closest(".sa-tb-group");
 	const shown = !single;
@@ -6907,6 +6934,8 @@ frappe.pages["sales-allocation-v2"]._set_shortages = function (shortages) {
 // Where stock not on the shelf yet is: one row per stage, farm and warehouse, most stems first.
 frappe.pages["sales-allocation-v2"]._coming_places = function (places, esc, n) {
 	if (!(places || []).length) return "";
+	// a harvest or receipt time: day and hour, the way the packhouse reads it
+	const when = (v) => frappe.datetime.str_to_user(String(v).slice(0, 16));
 	const STAGE = {
 		received: __("Received"),
 		quarantine: __("Quarantine"),
@@ -6920,7 +6949,28 @@ frappe.pages["sales-allocation-v2"]._coming_places = function (places, esc, n) {
 				<td>${esc(r.warehouse)}</td>
 				<td class="num">${__("{0} buckets", [n(r.buckets)])}</td>
 				<td class="num"><strong>${n(r.stems)}</strong></td>
+			</tr>${(r.bucket_list || [])
+				.map(
+					(b) => `<tr class="ds-bk">
+				<td></td>
+				<td><strong>${esc(b.bucket)}</strong></td>
+				<td>${b.harvested_at ? __("Harvested {0}", [esc(when(b.harvested_at))]) : ""}</td>
+				<td>${b.received_at ? __("Received {0}", [esc(when(b.received_at))]) : ""}</td>
+				<td class="num">${n(b.stems)}</td>
+			</tr>${
+				b.refused
+					? `<tr class="ds-bk ds-bk--refused">
+				<td></td>
+				<td colspan="4"><span class="ds-bad">${__("Shelving refused {0}", [
+					esc(when(b.refused.at)),
+				])}</span>${b.refused.shelf ? ` · ${esc(b.refused.shelf)}` : ""}${
+							b.refused.user ? ` · ${esc(b.refused.user)}` : ""
+					  }${b.refused.reason ? ` · ${esc(b.refused.reason)}` : ""}</td>
 			</tr>`
+					: ""
+			}`
+				)
+				.join("")}`
 		)
 		.join("")}</tbody></table>`;
 };
@@ -7039,7 +7089,7 @@ frappe.pages["sales-allocation-v2"]._render_shortages = function () {
 						<td class="num"><button class="sa-mini-btn primary" data-line="${i}" data-group="${j}">${__(
 						"Move"
 					)}</button></td>
-					</tr>`
+					</tr>${P._donor_mix_row(g, Math.min(g.qty || 0, x.short || 0), esc, n)}`
 				)
 				.join("");
 			const gb = x.group_boxes || { needed: 0, covered: 0, coverable: 0 };
@@ -7335,6 +7385,47 @@ frappe.pages["sales-allocation-v2"]._bunches = function (stems, per_bunch) {
 	return Math.floor((stems || 0) / b + 1e-9) * b;
 };
 // A short line's donors, one entry per order line holding the variety: {sales_order, ..., buckets, qty}.
+// A mixed donor's box: each variety's stems held of ordered, and its whole boxes now and once `moved` stems of
+// the donor's variety go to the short line.
+frappe.pages["sales-allocation-v2"]._donor_mix_row = function (g, moved, esc, n) {
+	const mix = g.line_mix || [];
+	if (!g.line_mixed || mix.length < 2) return "";
+	const cap = g.line_boxes || Infinity;
+	const boxes = (take) =>
+		Math.min(
+			cap,
+			...mix.map((m) =>
+				m.per_box > 0
+					? Math.floor(
+							(Math.max(
+								0,
+								m.held - (m.sales_order_item === g.sales_order_item ? take : 0)
+							) +
+								1e-6) /
+								m.per_box
+					  )
+					: cap
+			)
+		);
+	const before = boxes(0);
+	const after = boxes(moved);
+	return `<tr class="ds-mix"><td colspan="7">${mix
+		.map(
+			(m) =>
+				`<span class="ds-mix__v${
+					m.sales_order_item === g.sales_order_item ? " is-this" : ""
+				}">${esc(m.item_name)} ${esc(m.length)} <strong>${n(m.held)}</strong>/${n(
+					m.ordered
+				)}</span>`
+		)
+		.join('<span class="ds-dot"> · </span>')}<span class="ds-dot"> · </span><span class="${
+		after < before ? "ds-bad" : "ds-ok"
+	}">${__("{0} of {1} boxes complete → {2} after the move", [
+		n(before),
+		n(g.line_boxes || before),
+		n(after),
+	])}</span></td></tr>`;
+};
 frappe.pages["sales-allocation-v2"]._donor_groups = function (line) {
 	const by = {};
 	(line.donors || []).forEach((dn) => {
