@@ -1688,9 +1688,9 @@ def release_stale(
 	"""Release stale allocations: cancel them and take the lines off their pick lists.
 
 	Run for allocations that are STILL stale at this moment - re-checked here, never trusted from the browser -
-	and only for cancelled or past-due orders whose stems have not been issued or loaded. Their flowers never go
-	back to the shelf: the stock ledger is left as it is, the stems come off the bucket's shelf row and the bucket
-	is recorded as a Bucket Reuse Anomaly (stale_release). A stale transfer is released the same way.
+	and only for cancelled or past-due orders whose stems have not been issued or loaded. The bucket comes off the
+	order's pick list and stays on its shelf with all its stems, its stock back from the Sold warehouse, free to
+	allocate again (stale_release.release_detached). A stale transfer is released the same way.
 	Works in chunks; call again while `remaining` is more than 0."""
 	_guard()
 	if not _can_release():

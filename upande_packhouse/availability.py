@@ -42,8 +42,13 @@ def reserved_bucket_ids():
 		  AND COALESCE(drb.bucket_id, '') != ''
 		"""
 	)
-	# reported missing and not shelved again since (an Open Bucket Replacement newer than its shelf row)
-	missing = frappe.db.sql(
+	return {r[0] for r in rows} | missing_bucket_ids()
+
+
+def missing_bucket_ids():
+	"""bucket_ids reported missing and not shelved again since (an Open Bucket Replacement newer than its shelf
+	row): nobody has found their stems."""
+	rows = frappe.db.sql(
 		"""
 		SELECT DISTINCT si.bucket_id
 		FROM `tabShelf Item` si
@@ -51,7 +56,7 @@ def reserved_bucket_ids():
 		WHERE br.status = 'Open' AND br.creation >= si.date_added
 		"""
 	)
-	return {r[0] for r in rows} | {r[0] for r in missing}
+	return {r[0] for r in rows}
 
 
 def length_cm(length):

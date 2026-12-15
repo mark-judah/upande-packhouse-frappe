@@ -295,6 +295,20 @@ class TestAgedStock(UnitTestCase):
 				"upande_quality.upande_quality.doctype.production_settings.production_settings.discard_age_resolver",
 				return_value=lambda item: 6,
 			),
+			patch("upande_packhouse.availability.missing_bucket_ids", return_value=set()),
 		):
 			got = {r.bucket_id: r.qb_free for r in qb.aged_stock(["Kapkolia"], "2026-12-12")}
 		self.assertEqual(got, {"AGED": 150, "DR": 80})
+
+	def test_a_bucket_reported_missing_is_not_sold(self):
+		from upande_packhouse.api.v2.core import stock
+
+		with (
+			patch.object(stock, "bucket_rows", return_value=self._rows()),
+			patch(
+				"upande_quality.upande_quality.doctype.production_settings.production_settings.discard_age_resolver",
+				return_value=lambda item: 6,
+			),
+			patch("upande_packhouse.availability.missing_bucket_ids", return_value={"dr", "AGED"}),
+		):
+			self.assertEqual(qb.aged_stock(["Kapkolia"]), [])

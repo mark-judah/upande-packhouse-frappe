@@ -293,6 +293,10 @@ def _grade_b_free(farms, item_code=None):
 		params,
 		as_dict=True,
 	)
+	from upande_packhouse.availability import missing_bucket_ids
+
+	missing = {str(b).upper() for b in missing_bucket_ids()}
+	rows = [r for r in rows if str(r.bucket_id).upper() not in missing]
 	if not rows:
 		return []
 	held = defaultdict(float)
@@ -318,8 +322,8 @@ def _grade_b_free(farms, item_code=None):
 
 
 def aged_stock(farms=None, delivery_date=None):
-	"""The shelf stock a Quality B order may take, per shelf bucket row (core.stock.bucket_rows) with `qb_free`:
-	a bucket on a discard request (moved to Grade B, or queued for discard) gives its stems no order holds; any
+	"""The shelf stock a Quality B order may take, per shelf bucket row (core.stock.bucket_rows) with `qb_free`.
+	A bucket reported missing gives nothing; a bucket on a discard request (moved to Grade B, or queued for discard) gives its stems no order holds; any
 	other bucket gives its free stems once it has reached its variety's discard age (Production Settings) --
 	today, whatever the delivery date: an order placed a week ahead must not count fresh export stock as aged
 	(`delivery_date` is kept for the callers)."""
@@ -329,9 +333,14 @@ def aged_stock(farms=None, delivery_date=None):
 
 	from upande_packhouse.api.v2.core import stock
 
+	from upande_packhouse.availability import missing_bucket_ids
+
 	age_for = discard_age_resolver()
+	missing = {str(b).upper() for b in missing_bucket_ids()}
 	out = []
 	for r in stock.bucket_rows(farms=farms):
+		if str(r.bucket_id).upper() in missing:
+			continue
 		if r.in_discard_request:
 			stems = flt(r.stems) - flt(r.allocated_in_held)
 		elif cint(r.age_days) >= flt(age_for(r.variety)):

@@ -509,9 +509,15 @@ class TestReleaseDeletesNothing(IntegrationTestCase):
 			   AND bucket = %s AND IFNULL(issued, 0) = 0 AND IFNULL(issued_offline, 0) = 0""",
 			(g["sales_order_item"], g["bucket_id"]),
 		)
+		shelf_stems = lambda: frappe.db.sql(  # noqa: E731
+			"SELECT IFNULL(SUM(stem_qty), 0) FROM `tabShelf Item` WHERE bucket_id = %s", g["bucket_id"]
+		)[0][0]
+		on_shelf = shelf_stems()
 		with patch.object(frappe.db, "commit"):
 			res = sr.release_detached(g["sales_order_item"], g["bucket_id"], g["stem_length"], "test")
 		self.assertTrue(res["success"])
+		# the bucket keeps every stem on its shelf: it is free to allocate again
+		self.assertEqual(shelf_stems(), on_shelf)
 		for dt, n in before.items():
 			self.assertEqual(count(dt), n, dt)
 		for r in rows:
