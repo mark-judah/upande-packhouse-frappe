@@ -693,6 +693,7 @@ def _line(act_where, act_params, today):
 def _issue_start(act_where, act_params, day):
 	"""When issuing started on the work day: per team (first issue, who and on which order, last issue, stems,
 	issuers) and per issuer (team, first and last issue, stems), earliest first."""
+	# nosemgrep: frappe-sql-format-injection -- _TEAM is a constant and act_where the scope's own filter (_scope); every value is bound
 	rows = frappe.db.sql(
 		f"""SELECT {_TEAM} AS team, p.issued_by, IFNULL(u.full_name, p.issued_by) AS who, p.issued_at,
 		           p.stock_qty, o.name AS opl, COALESCE(NULLIF(so.custom_order_name, ''), so.name) AS order_name
