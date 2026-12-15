@@ -4858,9 +4858,10 @@ frappe.pages["sales-allocation-v2"]._render_day_farms = function () {
 	const single = farms.length === 1;
 	if (single) P._day_farms = [farms[0].farm];
 	else if (P._day_farms == null && farms.length) {
-		// on load and on Refresh only the sales farm is on: a remote farm is added by toggling it
+		// on load and on Refresh only the sales farm is on (every farm for a sales farm set to open with all of
+		// them, Production Settings): a farm is added or taken off by toggling it
 		const sales = farms.filter((f) => Number(f.sales_shelf) > 0).map((f) => f.farm);
-		P._day_farms = sales.length ? sales : farms.map((f) => f.farm);
+		P._day_farms = loc.open_all || !sales.length ? farms.map((f) => f.farm) : sales;
 	}
 	const $group = $("#dayFarmsV2").closest(".sa-tb-group");
 	const shown = !single;

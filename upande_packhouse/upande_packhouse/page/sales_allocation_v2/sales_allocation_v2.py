@@ -330,6 +330,12 @@ def default_delivery_date() -> str:
 @frappe.whitelist()
 def get_location_config():
 	farms_by_location = _get_production_config()["farms_by_location"]
+	# Production Settings > Sales Farms That Open With All Their Farms: those open with every farm ticked
+	open_all = {
+		r.farm
+		for r in (frappe.get_cached_doc("Production Settings").get("allocation_open_all_farms") or [])
+		if r.farm
+	}
 
 	locations = []
 	for loc_name, farms in farms_by_location.items():
@@ -348,6 +354,7 @@ def get_location_config():
 				"farms": farms,
 				"sales_farms": sales_farms,
 				"remote_farms": remote_farms,
+				"open_all": 1 if loc_name in open_all or open_all & set(sales_farms) else 0,
 				# farm details for the frontend filter checkboxes
 				"farm_details": [
 					{
