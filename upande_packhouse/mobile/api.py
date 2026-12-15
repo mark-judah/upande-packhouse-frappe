@@ -6249,7 +6249,10 @@ def _issue_bucket_once():
 					# scanned line, driving available_quantity negative and leaving the
 					# sibling's stems gone but unscannable. `opl_name` narrows further
 					# when the caller sends it; rows carry the line on either
-					# custom_sale_order_item or sales_order_item.
+					# custom_sale_order_item or sales_order_item. The line's rows of this bucket on its
+					# other submitted pick lists come too: the bucket leaves the shelf for the order whole,
+					# and a share left on a second pick list of the same line was never scanned, stayed on
+					# the shelf under a used bucket and was cleared off it.
 					# One scan of a bucket at a time: a resent or second scan waits for this one, then reads
 					# its rows as issued (locking read, never an older snapshot) and takes nothing again.
 					stock_movement.lock_bucket(bucket_id)
@@ -6263,7 +6266,9 @@ def _issue_bucket_once():
 						  AND %(soi)s IN (
 								COALESCE(custom_sale_order_item, ''), COALESCE(sales_order_item, '')
 							)
-						  AND (%(opl)s IS NULL OR parent = %(opl)s)
+						  AND (%(opl)s IS NULL OR parent = %(opl)s OR parent IN (
+								SELECT name FROM `tabOrder Pick List` WHERE docstatus = 1
+							))
 						FOR UPDATE
 						""",
 						{"bucket": bucket_id, "soi": sale_order_item, "opl": opl_name or None},

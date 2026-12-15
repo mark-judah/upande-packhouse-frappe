@@ -4463,7 +4463,7 @@ def _split_ready(so_item, allocs):
 	"""(ready, waiting) for one straight line. A bucket on the sales farm's shelves is ready; one still on a
 	remote farm waits for the truck. Ready stems go on a pick list of their own in whole boxes, so the
 	complete boxes on the sales farm are packed now; the part box they would leave waits with the remote
-	stems for the rest of its stems."""
+	stems for the rest of its stems. A bucket goes whole: the last one the whole boxes draw on goes with them."""
 	ready = [a for a in allocs if cint(a.get("_is_sales_shelf", 1))]
 	waiting = [a for a in allocs if not cint(a.get("_is_sales_shelf", 1))]
 	if not waiting:
@@ -4480,14 +4480,16 @@ def _split_ready(so_item, allocs):
 		)[0][0]
 	)
 	keep = int((placed + sum(flt(a["qty"]) for a in ready)) / per_box + 1e-9) * per_box - placed
+	# a bucket is never cut in two: issued for one pick list, the share left on the other was never scanned,
+	# stayed on the shelf under a used bucket and was cleared off it. One the whole boxes draw on goes on
+	# their pick list whole (its extra stems start the part box there); any other waits whole.
 	whole, rest = [], []
 	for a in ready:
-		take = max(0.0, min(flt(a["qty"]), keep))
-		keep -= take
-		if take > 0:
-			whole.append({**a, "qty": take})
-		if flt(a["qty"]) - take > 0.001:
-			rest.append({**a, "qty": flt(a["qty"]) - take})
+		if keep > 0.001:
+			whole.append(a)
+			keep -= flt(a["qty"])
+		else:
+			rest.append(a)
 	return whole, rest + waiting
 
 
