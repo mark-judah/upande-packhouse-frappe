@@ -16,6 +16,12 @@ class TestSummaryStock(UnitTestCase):
 		self.assertEqual(at._stock_from(self.STOCK, "Moonwalk", "42cm"), 650.0)
 		self.assertEqual(at._stock_from(self.STOCK, "Moonwalk", "72cm"), 50.0)
 
+	def test_the_hover_lists_each_length_from_the_lines_up(self):
+		self.assertEqual(
+			at._stock_by_length(self.STOCK, "Moonwalk", "52cm"), [["52cm", 300], ["62cm", 100], ["72cm", 50]]
+		)
+		self.assertEqual(at._stock_by_length(self.STOCK, "Moonwalk", "82cm"), [])
+
 	def test_shorter_stems_and_other_varieties_do_not_count(self):
 		self.assertEqual(at._stock_from(self.STOCK, "Moonwalk", "82cm"), 0)
 		self.assertEqual(at._stock_from(self.STOCK, "Aqua", "62cm"), 0)

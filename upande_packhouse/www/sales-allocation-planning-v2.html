@@ -597,6 +597,8 @@
   .apx #pg-sum .ph-card{padding:8px 0}
   .apx .pg-empty{color:var(--ax-mute)}
   @media (max-width:980px){.apx .pg-checktiles,.apx .pg-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
+  .pg-stock{cursor:default;border-bottom:1px dotted currentColor}
+  .ph-tip{white-space:pre-line}
   /* dialogs opened from this page */
   .ph-overlay .ph-modal{border-radius:20px;font-family:Poppins,sans-serif;max-width:calc(100vw - 24px);max-height:calc(100vh - 24px)}
   .ph-overlay .ph-modal__body{overflow-x:auto}
@@ -1931,7 +1933,7 @@
       '<button type="button" class="pg-tile pg-tile--btn" id="pg-short-tile" disabled><span>Short on real stock</span><b>…</b></button></div>';
     const rev = (x) => '<td class="is-num">' + (x.revised == null ? '<span class="ph-muted">–</span>' : '<b class="' + (x.revised < x.confirmed - 0.5 ? "ph-bad" : x.revised > x.confirmed + 0.5 ? "ph-good" : "") + '">' + n(x.revised) + "</b>") + "</td>";
     // free on the shelves at the line's length and every longer one
-    const stockCell = (x) => "<b>" + n(x.stock || 0) + "</b>" + (x.length ? "<small>" + PH.esc(x.length) + " and longer</small>" : "");
+    const stockCell = (x) => (x.stock_lengths || []).length ? '<b class="pg-stock" tabindex="0" data-tip="' + PH.esc(x.stock_lengths.map((l) => l[0] + "  " + n(l[1])).join("\n")) + '">' + n(x.stock || 0) + "</b>" : "<b>" + n(x.stock || 0) + "</b>";
     S.sumOpen = S.sumOpen || new Set();
     // Sea freight: the stems confirmed in each greenhouse, a line's and its order's
     const sf = S.orderKind === "seafreight";

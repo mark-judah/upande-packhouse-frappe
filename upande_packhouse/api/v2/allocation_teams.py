@@ -947,6 +947,17 @@ def _stock_from(stock, variety, length):
 	return sum(stems for cm, stems in stock.get(variety, []) if cm >= need)
 
 
+def _stock_by_length(stock, variety, length):
+	"""[[length, stems]] of `variety` free at `length` and every longer length, shortest first."""
+	from upande_packhouse.availability import length_cm
+
+	need, by = length_cm(length), defaultdict(float)
+	for cm, stems in stock.get(variety, []):
+		if cm >= need:
+			by[cm] += stems
+	return [[f"{cm}cm" if cm else "--", round(by[cm])] for cm in sorted(by)]
+
+
 def _box_of(ln, boxes):
 	"""The box a summary line is packed in, for grouping the order's lines: a mix (a spec's mixed bunches and its
 	mixed box are one box, box_groups) by its name, a straight line on its own."""
@@ -1181,7 +1192,9 @@ def get_confirmation_summary(
 				"stock": _stock_from(
 					_shelf_stock(farm), c0.ordered_variety or ln.item_code, c0.ordered_length or ln.custom_length
 				),
-				"length": c0.ordered_length or ln.custom_length or "",
+				"stock_lengths": _stock_by_length(
+					_shelf_stock(farm), c0.ordered_variety or ln.item_code, c0.ordered_length or ln.custom_length
+				),
 				"confirmed": before,
 				"revised": confirmed if revised else None,
 				"held": held,
