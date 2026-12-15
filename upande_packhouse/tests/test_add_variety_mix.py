@@ -311,18 +311,21 @@ class TestStraightLineSharesItsBox(UnitTestCase):
 
 
 class TestStandardBoxesStayStraight(UnitTestCase):
-	"""Add variety on a straight line: a spray rose may share its box with the added variety; a standard rose's box
-	is never mixed -- the added variety takes the remaining whole boxes."""
+	"""Add variety on a straight line: a standard rose's box is never mixed -- the added variety takes the remaining
+	whole boxes. Sprays and fillers may share their box with the added variety."""
 
-	def _spray(self, group, root):
+	def _standard(self, group, root):
 		with (
 			patch.object(da.frappe, "get_cached_value", return_value=group),
-			patch("upande_packhouse.item_groups.packing_groups", return_value={group: root}),
+			patch("upande_packhouse.item_groups.resolve_rose_item_groups", return_value={group: root}),
 		):
-			return da._is_spray("X")
-
-	def test_spray_rose(self):
-		self.assertTrue(self._spray("Spray Roses - The Classics", "Spray Roses"))
+			return da._is_standard_rose("X")
 
 	def test_standard_rose(self):
-		self.assertFalse(self._spray("Standard Roses - Intermediate", "Standard Roses"))
+		self.assertTrue(self._standard("Standard Roses - Intermediate", "Standard Roses"))
+
+	def test_spray_rose(self):
+		self.assertFalse(self._standard("Spray Roses - The Classics", "Spray Roses"))
+
+	def test_filler(self):
+		self.assertFalse(self._standard("Gypsophila", "Gypsophila"))

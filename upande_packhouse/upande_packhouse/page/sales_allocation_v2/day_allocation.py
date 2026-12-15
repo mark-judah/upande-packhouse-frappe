@@ -4511,13 +4511,13 @@ def get_shortage_substitutes(sales_order_item: str, location: str, on_top: int |
 	if share_step:
 		add_stems = max(add_stems, min(gap, share_room))
 		add_mode, step = "share", share_step
-	# a straight spray line can share its box too: it keeps what it holds and has free, the added variety fills the
-	# rest of the box in whole bunches beside it (the two lines become one box of two varieties). A standard rose's
-	# box is never mixed: the added variety takes the line's remaining whole boxes.
+	# a straight line of sprays or fillers can share its box too: it keeps what it holds and has free, the added
+	# variety fills the rest of the box in whole bunches beside it (the two lines become one box of two varieties).
+	# A standard rose's box is never mixed: the added variety takes the line's remaining whole boxes.
 	splittable = not (cint(ln.custom_mixed_box) or cint(ln.custom_mixed_bunch))
 	bunch = flt(ln.conversion_factor) or 1
 	own_gap = max(0.0, flt(ln.stock_qty) - held - own_free)
-	if splittable and own_gap > 1e-9 and _is_spray(ln.item_code):
+	if splittable and own_gap > 1e-9 and not _is_standard_rose(ln.item_code):
 		want_share = math.ceil(own_gap / bunch - 1e-9) * bunch
 		for o in options + color_options + group_options:
 			by_share = min(want_share, math.floor(o["free"] / bunch + 1e-9) * bunch)
@@ -4605,12 +4605,12 @@ def _item_info(groups=None, items=None):
 	return info
 
 
-def _is_spray(item_code):
-	"""A spray rose (its Item Group under Spray Roses)."""
-	from upande_packhouse.item_groups import packing_groups
+def _is_standard_rose(item_code):
+	"""A standard rose (its Item Group under Standard Roses): not a spray, not a filler."""
+	from upande_packhouse.item_groups import resolve_rose_item_groups
 
 	group = frappe.get_cached_value("Item", item_code, "item_group")
-	return bool(group) and packing_groups({group}).get(group) == "Spray Roses"
+	return bool(group) and resolve_rose_item_groups({group}).get(group) == "Standard Roses"
 
 
 def _group_family_read(item_code):
