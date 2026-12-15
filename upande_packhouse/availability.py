@@ -27,7 +27,7 @@ def _as_list(v):
 
 
 def reserved_bucket_ids():
-	"""bucket_ids locked by an open (non-Rejected) Discard Request.
+	"""bucket_ids locked by an open (non-Rejected) Discard Request, or reported missing and not shelved since.
 
 	A row already marked `discarded` no longer holds the bucket: the old stems
 	are gone, and a reused bucket's fresh harvest must not inherit the hold
@@ -42,7 +42,16 @@ def reserved_bucket_ids():
 		  AND COALESCE(drb.bucket_id, '') != ''
 		"""
 	)
-	return {r[0] for r in rows}
+	# reported missing and not shelved again since (an Open Bucket Replacement newer than its shelf row)
+	missing = frappe.db.sql(
+		"""
+		SELECT DISTINCT si.bucket_id
+		FROM `tabShelf Item` si
+		INNER JOIN `tabBucket Replacement` br ON br.old_bucket = si.bucket_id
+		WHERE br.status = 'Open' AND br.creation >= si.date_added
+		"""
+	)
+	return {r[0] for r in rows} | {r[0] for r in missing}
 
 
 def length_cm(length):

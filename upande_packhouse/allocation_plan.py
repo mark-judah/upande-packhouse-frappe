@@ -1005,6 +1005,65 @@ def _confirm_line(doc, row, main):
 	return farms
 
 
+def release_not_found(pick_rows, why="Not found"):
+	"""Pick rows just reported not found with nothing replacing them: their line's unissued allocation of the
+	bucket (at any length) is cancelled, the line is no longer fully allocated and its plan's fulfilment is
+	recounted, so the stems show as still to allocate and the next allocation takes another bucket. The rows
+	stay on the pick list, marked not found; a replacement found later repoints them as before. Returns the
+	lines released."""
+	if not pick_rows:
+		return []
+	from upande_packhouse.upande_packhouse.page.sales_allocation.sales_allocation import (
+		recompute_bas_quantities,
+	)
+
+	rows = frappe.get_all(
+		"Pick List Item",
+		filters={"name": ("in", list(pick_rows)), "issued": 0},
+		fields=["name", "parent", "bucket", "item_code", "stem_length", "stock_qty", "sales_order_item"],
+	)
+	lines = {}
+	for r in rows:
+		if not (r.bucket and r.sales_order_item):
+			continue
+		for name in frappe.get_all("Bucket Allocation Status", filters={"bucket_id": r.bucket}, pluck="name"):
+			bas = frappe.get_doc("Bucket Allocation Status", name, for_update=True)
+			changed = False
+			for a in bas.bucket_allocations:
+				if a.sales_order_item == r.sales_order_item and not a.cancelled and not a.issued:
+					a.cancelled = 1
+					changed = True
+			if changed:
+				if not recompute_bas_quantities(bas):
+					bas.in_transit = 0
+				bas.flags.ignore_links = True
+				bas.flags.ignore_validate = True
+				bas.flags.ignore_mandatory = True
+				bas.save(ignore_permissions=True)
+		lines.setdefault(r.sales_order_item, []).append(r)
+	for soi, rs in lines.items():
+		frappe.db.set_value("Sales Order Item", soi, "custom_fully_allocated", 0, update_modified=False)
+		resync_fulfilment(soi)
+		from upande_packhouse.allocation_log import log
+
+		log(
+			"Bucket unallocated",
+			"{0}: {1} stems of {2} released ({3}), to allocate again".format(
+				rs[0].item_code,
+				int(sum(flt(r.stock_qty) for r in rs)),
+				", ".join(sorted({r.bucket for r in rs})),
+				why,
+			),
+			sales_order=frappe.db.get_value("Sales Order Item", soi, "parent"),
+			sales_order_item=soi,
+			item_code=rs[0].item_code,
+			stem_length=rs[0].stem_length,
+			reference_doctype="Order Pick List",
+			reference_name=rs[0].parent,
+		)
+	return list(lines)
+
+
 def release_passed_days():
 	"""Daily job: a plan for a delivery date that has passed no longer holds anything."""
 	for c in frappe.get_all(
