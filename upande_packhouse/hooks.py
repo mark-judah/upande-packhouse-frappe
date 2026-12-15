@@ -404,6 +404,8 @@ scheduler_events = {
 			"upande_packhouse.allocation_plan.convert_virtual_job",
 			# Holds whose stems were already issued stop counting, or allocating refuses the bucket.
 			"upande_packhouse.api.v2.core.issued_holds.settle",
+			# A draft pick list issued in full is submitted: packing takes it, the app drops its waiting banner.
+			"upande_packhouse.mobile.api.submit_issued_drafts",
 		],
 	},
 }

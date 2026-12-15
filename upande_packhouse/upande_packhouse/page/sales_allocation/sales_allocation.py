@@ -2356,7 +2356,7 @@ def _so_item_is_fully_allocated(so_item_name, confirmed_qty=None):
 	return allocated >= required - 0.001
 
 
-def opl_submit_blockers(opl):
+def opl_submit_blockers(opl, lines_follow=False):
 	"""The ONE readiness check for "may this Order Pick List submit?" — every
 	programmatic submit path (allocation-time, shelving-time, and the
 	doctype's own before_submit backstop) calls this and this alone, so there
@@ -2421,6 +2421,10 @@ def opl_submit_blockers(opl):
 
 	blockers += not_found_blockers(opl)
 	if blockers:
+		return blockers
+
+	# every bucket of it issued: it is complete as it is, the rest of its lines follow on a later pick list
+	if lines_follow:
 		return blockers
 
 	short = opl_short_lines(opl)

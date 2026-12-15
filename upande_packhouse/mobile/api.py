@@ -2655,6 +2655,23 @@ def _short_info(opl_names):
 	return out
 
 
+def submit_issued_drafts():
+	"""Scheduled: draft pick lists of the coming days whose every bucket is issued are submitted (an order
+	issued before this rule, or by a path that does not submit)."""
+	names = frappe.db.sql_list(
+		"""SELECT o.name FROM `tabOrder Pick List` o
+		WHERE o.docstatus = 0 AND o.name NOT LIKE %(rel)s AND o.delivery_date >= %(since)s
+		  AND EXISTS (SELECT 1 FROM `tabPick List Item` p WHERE p.parent = o.name AND p.parenttype = 'Order Pick List'
+		              AND IFNULL(p.issued, 0) = 1)
+		  AND NOT EXISTS (SELECT 1 FROM `tabPick List Item` p WHERE p.parent = o.name
+		                  AND p.parenttype = 'Order Pick List' AND COALESCE(p.bucket, '') != ''
+		                  AND IFNULL(p.issued, 0) = 0 AND IFNULL(p.not_found, 0) = 0)""",
+		{"rel": "%~released", "since": frappe.utils.add_days(frappe.utils.today(), -1)},
+	)
+	if names:
+		_submit_for_packing(names)
+
+
 def _submit_for_packing(opl_names):
 	"""After an issue scan: a draft order (it waited on a remote transfer) is submitted once
 	nothing is still coming by truck and it is issued as far as Production Settings' Pack
@@ -2675,12 +2692,15 @@ def _submit_for_packing(opl_names):
 		done = progress.get(name) or {}
 		if not st or st["moving"] or not st["issued"]:
 			continue
-		if st["pct"] < min_pct and not (done.get("total") and done["issued"] >= done["total"]):
+		all_issued = bool(done.get("total") and done["issued"] >= done["total"])
+		if st["pct"] < min_pct and not all_issued:
 			continue
 		try:
 			opl = frappe.get_doc("Order Pick List", name)
-			if opl_submit_blockers(opl):
+			# every bucket issued: nothing more comes on this pick list, its lines' rest follows on a later one
+			if opl_submit_blockers(opl, lines_follow=all_issued):
 				continue
+			opl.flags.ignore_opl_submit_checks = all_issued
 			opl.flags.ignore_permissions = True
 			# The rows are as allocated: a shelf emptied or removed since must not stop it.
 			opl.flags.ignore_links = True

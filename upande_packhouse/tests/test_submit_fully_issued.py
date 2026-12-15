@@ -1,0 +1,61 @@
+from unittest.mock import MagicMock, patch
+
+import frappe
+from frappe.tests import UnitTestCase
+
+from upande_packhouse.mobile import api
+from upande_packhouse.upande_packhouse.page.sales_allocation import sales_allocation as sa1
+
+# OPL-2026-11730: 1,614 of a 2,352-stem Pink Ice line, every bucket issued, the rest of the line not allocated yet.
+# Issued in full, it is submitted: the rest of the line follows on a later pick list. The database is mocked.
+
+
+def _opl(rows, **kw):
+	return frappe._dict(name="OPL-1", sales_order="SO-1", table_ytkc=[frappe._dict(r) for r in rows], **kw)
+
+
+class TestSubmitFullyIssued(UnitTestCase):
+	def _blockers(self, opl, lines_follow):
+		with (
+			patch.object(sa1, "opl_short_lines", return_value=["5r2k3j42qm (2014/2352 stems)"]),
+			patch(
+				"upande_packhouse.upande_packhouse.page.sales_allocation_v2.sales_allocation_v2.not_found_blockers",
+				return_value=[],
+			),
+		):
+			return sa1.opl_submit_blockers(opl, lines_follow=lines_follow)
+
+	def test_a_short_line_waits_while_buckets_are_left(self):
+		opl = _opl([{"bucket": "B1", "issued": 1}])
+		self.assertEqual(len(self._blockers(opl, lines_follow=False)), 1)
+
+	def test_issued_in_full_the_rest_follows(self):
+		opl = _opl([{"bucket": "B1", "issued": 1}])
+		self.assertEqual(self._blockers(opl, lines_follow=True), [])
+
+	def test_a_bucket_on_a_truck_still_waits(self):
+		opl = _opl([{"bucket": "B1", "in_transit": 1}])
+		self.assertTrue(self._blockers(opl, lines_follow=True))
+
+	def _submit(self, progress):
+		doc = MagicMock()
+		doc.flags = frappe._dict()
+		with (
+			patch.object(api.frappe.db, "get_value", return_value=0),
+			patch.object(api, "_pack_waiting_min_pct", return_value=100),
+			patch.object(
+				api, "_issued_stems", return_value={"OPL-1": {"issued": 1614, "total": 1614, "pct": 100, "moving": 0}}
+			),
+			patch.object(api, "_issue_progress", return_value={"OPL-1": progress}),
+			patch.object(api.frappe, "get_doc", return_value=doc),
+			patch.object(sa1, "opl_submit_blockers", return_value=[]) as blk,
+			patch.object(api.frappe.db, "commit"),
+		):
+			api._submit_for_packing(["OPL-1"])
+		return doc, blk
+
+	def test_issued_in_full_is_submitted(self):
+		doc, blk = self._submit({"total": 3, "issued": 3})
+		self.assertTrue(blk.call_args.kwargs["lines_follow"])
+		self.assertTrue(doc.flags.ignore_opl_submit_checks)
+		doc.submit.assert_called_once()
