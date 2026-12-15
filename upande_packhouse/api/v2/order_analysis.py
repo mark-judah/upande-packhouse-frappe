@@ -107,6 +107,7 @@ def get_order_analysis(
 		return cells[key]
 
 	order_lines = []
+	per_line = {}  # soi -> its cell and its confirmed / planned / ordered / allocated stems, summed over its rows
 	opls = {}  # pick list -> its figures (the By OPL view); "" = order lines on no pick list yet
 	ow = orders_workflow.get_orders_workflow(from_date=from_date, to_date=to_date, region=region, farm=farm)
 	for section in ow.get("sections") or []:
@@ -140,6 +141,14 @@ def get_order_analysis(
 			picked = max(0.0, frappe.utils.flt(r.get("picked_stems")) - frappe.utils.flt(r.get("not_found_stems")))
 			c["planned"] += frappe.utils.flt(r.get("plan_stems"))
 			c["allocated"] += picked
+			ln = per_line.setdefault(
+				r["soi"], {"cell": c, "confirmed": 0.0, "planned": 0.0, "ordered": 0.0, "allocated": 0.0}
+			)
+			if r.get("primary") is not False:
+				ln["confirmed"] += frappe.utils.flt(r.get("confirmed_stems"))
+				ln["ordered"] += frappe.utils.flt(r.get("ordered_stems"))
+			ln["planned"] += frappe.utils.flt(r.get("plan_stems"))
+			ln["allocated"] += picked
 			o = opls.setdefault(
 				r.get("opl") or "",
 				{
@@ -212,11 +221,18 @@ def get_order_analysis(
 				n["buckets"] += 1
 				n["oldest_days"] = max(n["oldest_days"], int(r.age_days or 0))
 
+	# what each order line still has to get, line by line: one order's allocation never covers another's
+	for c in cells.values():
+		c["to_allocate"] = c["still_needed"] = 0.0
+	for ln in per_line.values():
+		ln["cell"]["to_allocate"] += max(0.0, (ln["confirmed"] or ln["planned"]) - ln["allocated"])
+		ln["cell"]["still_needed"] += max(0.0, ln["ordered"] - ln["allocated"])
+
 	# non-moving also: an ordered variety's free usable stems past what its orders still need (ordered less
 	# allocated), at each length -- a length nobody ordered is all past it
 	if kind != "qualityb":
 		for c in cells.values():
-			over = c["free"] - max(0.0, c["demand"] - c["allocated"])
+			over = c["free"] - c["still_needed"]
 			if over > 0.5:
 				n = non_moving.setdefault(
 					(c["variety"], c["length"]),
@@ -234,10 +250,10 @@ def get_order_analysis(
 		c["orders"] = len(c["orders"])
 		# to allocate: what was confirmed in Allocation Planning (else planned) and is not on a pick list yet
 		c["to_allocate_base"] = c["confirmed"] or c["planned"]
-		c["short"] = max(0.0, c["to_allocate_base"] - c["allocated"])
+		c["short"] = c["to_allocate"]
 		# short: what the orders still need (ordered less what is already allocated to them) past the free usable
 		# stems on the shelves -- stems allocated or issued are the orders' already, never short
-		c["shelf_short"] = max(0.0, c["demand"] - c["allocated"] - c["free"])
+		c["shelf_short"] = max(0.0, c["still_needed"] - c["free"])
 		rows.append(c)
 	rows.sort(key=lambda c: (c["variety"].lower(), _length_key(c["length"])))
 

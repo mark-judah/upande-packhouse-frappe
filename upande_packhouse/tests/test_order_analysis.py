@@ -179,3 +179,31 @@ class UnitTestVarietyCustomers(UnitTestCase):
 		self.assertIn("ORDER BY so.delivery_date DESC", sql.call_args[0][0])
 		self.assertEqual([o["sales_order"] for o in got], ["SO2", "SO1"])
 		self.assertEqual((got[1]["po_no"], got[1]["lengths"]), ("", ""))
+
+
+class UnitTestToAllocateByLine(UnitTestCase):
+	def test_one_orders_allocation_never_covers_anothers(self):
+		ow = {
+			"sections": [
+				{
+					"rows": [
+						# allocated past its confirmation (300 of 200) ...
+						{"soi": "A", "sales_order": "S1", "variety": "Aqua", "length": "52cm", "primary": True,
+						 "ordered_stems": 300, "confirmed_stems": 200, "plan_stems": 200, "picked_stems": 300},
+						# ... and another line with nothing allocated yet: it still has all 400 to get
+						{"soi": "B", "sales_order": "S2", "variety": "Aqua", "length": "52cm", "primary": True,
+						 "ordered_stems": 400, "confirmed_stems": 400, "plan_stems": 400, "picked_stems": 0},
+					]
+				}
+			]
+		}
+		with (
+			patch.object(oa.orders_workflow, "get_orders_workflow", return_value=ow),
+			patch("upande_packhouse.api.v2.core.stock.bucket_rows", return_value=[]),
+			patch.object(oa.avails_mod, "_colours", return_value={}),
+			patch.object(oa, "_orders_of_kind", return_value={"S1", "S2"}),
+		):
+			r = oa.get_order_analysis(from_date="2026-12-01", to_date="2026-12-16")
+		c = r["rows"][0]
+		self.assertEqual(c["short"], 400)  # not 600 confirmed - 300 allocated = 300
+		self.assertEqual(c["shelf_short"], 400)
