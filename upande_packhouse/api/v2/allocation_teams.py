@@ -948,14 +948,14 @@ def _stock_from(stock, variety, length):
 
 
 def _stock_by_length(stock, variety, length):
-	"""[[length, stems]] of `variety` free at `length` and every longer length, shortest first."""
+	"""[[variety-length, stems]] of `variety` free at `length` and every longer length, shortest first."""
 	from upande_packhouse.availability import length_cm
 
 	need, by = length_cm(length), defaultdict(float)
 	for cm, stems in stock.get(variety, []):
 		if cm >= need:
 			by[cm] += stems
-	return [[f"{cm}cm" if cm else "--", round(by[cm])] for cm in sorted(by)]
+	return [[f"{variety}-{cm}cm" if cm else variety, round(by[cm])] for cm in sorted(by)]
 
 
 def _box_of(ln, boxes):

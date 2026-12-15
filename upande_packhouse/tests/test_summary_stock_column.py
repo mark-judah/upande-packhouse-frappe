@@ -18,7 +18,7 @@ class TestSummaryStock(UnitTestCase):
 
 	def test_the_hover_lists_each_length_from_the_lines_up(self):
 		self.assertEqual(
-			at._stock_by_length(self.STOCK, "Moonwalk", "52cm"), [["52cm", 300], ["62cm", 100], ["72cm", 50]]
+			at._stock_by_length(self.STOCK, "Moonwalk", "52cm"), [["Moonwalk-52cm", 300], ["Moonwalk-62cm", 100], ["Moonwalk-72cm", 50]]
 		)
 		self.assertEqual(at._stock_by_length(self.STOCK, "Moonwalk", "82cm"), [])
 
