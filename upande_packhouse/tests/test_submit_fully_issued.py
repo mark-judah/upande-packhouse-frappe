@@ -15,10 +15,10 @@ def _opl(rows, **kw):
 
 
 class TestSubmitFullyIssued(UnitTestCase):
-	def _blockers(self, opl, lines_follow, mixed=False):
+	def _blockers(self, opl, lines_follow, mixed=False, short=("5r2k3j42qm (2014/2352 stems)",)):
 		with (
 			patch.object(sa1.frappe, "get_all", return_value=["L1"] if mixed else []),
-			patch.object(sa1, "opl_short_lines", return_value=["5r2k3j42qm (2014/2352 stems)"]),
+			patch.object(sa1, "opl_short_lines", return_value=list(short)),
 			patch(
 				"upande_packhouse.upande_packhouse.page.sales_allocation_v2.sales_allocation_v2.not_found_blockers",
 				return_value=[],
@@ -41,6 +41,12 @@ class TestSubmitFullyIssued(UnitTestCase):
 	def test_a_mix_group_on_the_pick_list_waits_too(self):
 		opl = _opl([{"bucket": "B1", "issued": 1}], mix_group="1")
 		self.assertEqual(len(self._blockers(opl, lines_follow=True)), 1)
+
+	def test_a_mix_with_its_not_found_bucket_replaced_goes_on(self):
+		# 2927ac not found on OPL-2026-11925, replaced with KYFU2Q: the row now holds KYFU2Q, not flagged, and
+		# its allocation moved with it -- the mix is full
+		opl = _opl([{"bucket": "KYFU2Q", "issued": 1, "not_found": 0, "sales_order_item": "L1"}], mix_group="1")
+		self.assertEqual(self._blockers(opl, lines_follow=True, short=()), [])
 
 	def test_a_bucket_on_a_truck_still_waits(self):
 		opl = _opl([{"bucket": "B1", "in_transit": 1}])
