@@ -2648,12 +2648,14 @@ frappe.pages["sales-allocation-v2"]._variety_cards = function (line, on_pick) {
 		callback: (r) => {
 			if (location !== P.selected_location) return d.hide();
 			const s = r.message || {};
-			// two choices: the line's specification's approved varieties, and the ordered variety's colour in its
-			// item group's family (its group, the parent and every group under it), spec or no spec
+			// three choices: the line's specification's approved varieties, the ordered variety's colour in its
+			// item group's family (its group, the parent and every group under it), and every colour of its own
+			// item group -- a swap is made here, on the line, so the line keeps its mix
 			const from_spec = s.source === "spec";
 			const lists = {
 				spec: from_spec ? (s.options || []).filter((o) => o.variety !== s.variety) : [],
 				color: (s.color_options || []).filter((o) => o.variety !== s.variety),
+				group: (s.group_options || []).filter((o) => o.variety !== s.variety),
 			};
 			const meta = (color, free, group) =>
 				[
@@ -2686,9 +2688,16 @@ frappe.pages["sales-allocation-v2"]._variety_cards = function (line, on_pick) {
 			}${s.item_group ? ` · ${esc(s.item_group)}` : ""} <span class="ds-so">${
 				lists.color.length
 			}</span></button>
+				<button type="button" class="location-btn" data-tab="group">${__("Same item group")}${
+				s.group ? ` · ${esc(s.group)}` : ""
+			} <span class="ds-so">${lists.group.length}</span></button>
 			</div>`;
 			const empty = (tab) =>
-				tab === "color"
+				tab === "group"
+					? __("No other variety in {0} has stock here", [
+							esc(s.group || __("this item group")),
+					  ])
+					: tab === "color"
 					? !s.color
 						? __("{0} has no colour set", [esc(s.variety)])
 						: __("No other {0} variety in {1} has stock here", [
@@ -2825,7 +2834,15 @@ frappe.pages["sales-allocation-v2"]._variety_cards = function (line, on_pick) {
 				});
 			};
 			// the specification first when it has a variety with stock, else the same colour
-			render(lists.spec.length || !lists.color.length ? "spec" : "color");
+			render(
+				lists.spec.length
+					? "spec"
+					: lists.color.length
+					? "color"
+					: lists.group.length
+					? "group"
+					: "spec"
+			);
 		},
 		error: () => d.hide(),
 	});

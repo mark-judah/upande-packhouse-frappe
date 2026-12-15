@@ -4388,6 +4388,36 @@ def get_shortage_substitutes(sales_order_item: str, location: str, on_top: int |
 		for v, a in free_by_variety(same_color).items()
 	]
 	color_options.sort(key=lambda o: (-o["non_moving"], -o["free"]))
+	# the third choice: every variety of the ordered one's own item group (Spray Roses - Premium, Standard Roses -
+	# Garden ...), any colour -- a swap the specification and the colour do not cover is made here, on the line,
+	# never by deleting and re-adding it on the Sales Order (that drops it out of its mix)
+	group = frappe.get_cached_value("Item", ln.item_code, "item_group") or ""
+	if not group:
+		in_group = []
+	else:
+		ginfo = _item_info(groups=[group])
+		if ginfo is not None:
+			in_group = [
+				v for v, x in ginfo.items() if x["group"] == group and not x["disabled"] and v != ln.item_code
+			]
+		else:
+			in_group = frappe.get_all(
+				"Item",
+				filters={"item_group": group, "disabled": 0, "name": ("!=", ln.item_code)},
+				pluck="name",
+			)
+	group_options = [
+		{
+			"variety": v,
+			"primary": False,
+			"color": frappe.get_cached_value("Item", v, "custom_color") or "",
+			"group": group,
+			**a,
+		}
+		for v, a in free_by_variety(in_group).items()
+	]
+	# the ordered colour first, then non-moving stock, then the most stems
+	group_options.sort(key=lambda o: (o["color"] != color, -o["non_moving"], -o["free"]))
 	# Add variety takes no more than the variety has free, in whole boxes of the line: the rest stays on the
 	# line's own variety
 	box = flt(ln.stock_qty) / (cint(ln.custom_number_of_boxes) or 1) or 1
@@ -4413,7 +4443,7 @@ def get_shortage_substitutes(sales_order_item: str, location: str, on_top: int |
 	share_room = (
 		math.floor(max(0, flt(ln.stock_qty) - held) / share_step + 1e-9) * share_step if share_step else 0
 	)
-	for o in options + color_options:
+	for o in options + color_options + group_options:
 		by_boxes = min(add_stems, math.floor(o["free"] / box + 1e-9) * box)
 		by_share = (
 			math.floor(min(o["free"], gap, share_room) / share_step + 1e-9) * share_step if share_step else 0
@@ -4432,12 +4462,12 @@ def get_shortage_substitutes(sales_order_item: str, location: str, on_top: int |
 	own_gap = max(0.0, flt(ln.stock_qty) - held - own_free)
 	if splittable and own_gap > 1e-9:
 		want_share = math.ceil(own_gap / bunch - 1e-9) * bunch
-		for o in options + color_options:
+		for o in options + color_options + group_options:
 			by_share = min(want_share, math.floor(o["free"] / bunch + 1e-9) * bunch)
 			# only a share that completes the boxes (they are held once full); taking the whole line is a substitute
 			if own_gap - 1e-9 <= by_share < flt(ln.stock_qty) - held - 1e-9:
 				o["adds"], o["mode"] = by_share, "box_share"
-		if any(o.get("mode") == "box_share" for o in options + color_options):
+		if any(o.get("mode") == "box_share" for o in options + color_options + group_options):
 			add_stems = max(add_stems, want_share)
 	return {
 		"source": source,
@@ -4466,6 +4496,9 @@ def get_shortage_substitutes(sales_order_item: str, location: str, on_top: int |
 		# the same colour in the item group's family, spec or no spec
 		"color_options": color_options,
 		"item_group": group_root,
+		# every colour of the ordered variety's own item group
+		"group_options": group_options,
+		"group": group,
 	}
 
 
@@ -4627,7 +4660,14 @@ def add_variety(
 	line's remaining boxes as a line of its own. A line in a mix: the variety takes what the line's own variety
 	cannot fill, beside it in the same boxes and bunches, stem for stem; the mix is never split."""
 	sub = get_shortage_substitutes(sales_order_item, location, on_top=on_top)
-	opt = next((o for o in sub["options"] + sub.get("color_options", []) if o["variety"] == variety), None)
+	opt = next(
+		(
+			o
+			for o in sub["options"] + sub.get("color_options", []) + sub.get("group_options", [])
+			if o["variety"] == variety
+		),
+		None,
+	)
 	if not opt:
 		frappe.throw(_("{0} is not a substitute for {1} here.").format(variety, sub["variety"]))
 	# a mix is never split: the variety takes the line's remainder beside it in the same boxes
