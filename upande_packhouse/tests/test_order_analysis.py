@@ -57,6 +57,8 @@ def _stock(variety, length, farm, stems, too_old=False, held=False):
 		stems=stems,
 		too_old=too_old,
 		in_discard_request=held,
+		free=stems,
+		age_days=0,
 	)
 
 
@@ -80,6 +82,7 @@ class UnitTestOrderAnalysis(UnitTestCase):
 			patch.object(oa.orders_workflow, "get_orders_workflow", return_value=OW),
 			patch("upande_packhouse.api.v2.core.stock.bucket_rows", return_value=STOCK),
 			patch.object(oa.avails_mod, "_colours", return_value={}),
+			patch.object(oa, "_orders_of_kind", return_value={"SO1", "SO2"}),
 		):
 			self.r = oa.get_order_analysis(from_date="2026-12-10")
 		self.by = {(c["variety"], c["length"]): c for c in self.r["rows"]}
@@ -99,8 +102,8 @@ class UnitTestOrderAnalysis(UnitTestCase):
 
 	def test_short_of_the_shelves(self):
 		self.assertEqual(self.by[("Athena", "52cm")]["short"], 100)
-		# short of the shelves: demand the usable stock cannot cover (400 ordered, 80 usable)
-		self.assertEqual(self.by[("Athena", "52cm")]["shelf_short"], 320)
+		# short: what the order still needs past the free usable stock (400 ordered, 300 allocated, 80 free)
+		self.assertEqual(self.by[("Athena", "52cm")]["shelf_short"], 20)
 		self.assertEqual(self.by[("Athena", "62cm")]["shelf_short"], 0)
 
 	def test_stock_nobody_ordered_is_left_out(self):
@@ -110,11 +113,32 @@ class UnitTestOrderAnalysis(UnitTestCase):
 		nm = {(n["variety"], n["length"]): n for n in self.r["non_moving"]}
 		self.assertEqual((nm[("Wham", "52cm")]["stems"], nm[("Wham", "52cm")]["buckets"]), (100, 2))
 		self.assertNotIn(("Wham", "62cm"), nm)  # past its discard age
-		self.assertNotIn(("Athena", "72cm"), nm)  # its variety is ordered
+		# an ordered variety's stock past what its orders need: a length nobody ordered, and 62cm's 500 for 300
+		self.assertEqual(nm[("Athena", "72cm")]["stems"], 900)
+		self.assertEqual(nm[("Athena", "62cm")]["stems"], 200)
+		self.assertNotIn(("Athena", "52cm"), nm)  # all of it is needed
+
+	def test_another_kind_of_order_is_left_out(self):
+		with (
+			patch.object(oa.orders_workflow, "get_orders_workflow", return_value=OW),
+			patch("upande_packhouse.api.v2.core.stock.bucket_rows", return_value=STOCK),
+			patch.object(oa.avails_mod, "_colours", return_value={}),
+			patch.object(oa, "_orders_of_kind", return_value={"SO2"}),
+		):
+			r = oa.get_order_analysis(from_date="2026-12-10", order_kind="qualityb")
+		self.assertEqual(r["totals"]["demand"], 300)
 
 	def test_totals(self):
 		self.assertEqual(self.r["totals"]["demand"], 700)
 		self.assertEqual(self.r["totals"]["lines"], 2)
+
+
+class UnitTestOrderKind(UnitTestCase):
+	def test_export_is_every_other_order(self):
+		self.assertEqual(oa._kind(None), "export")
+		self.assertEqual(oa._kind("qualityb"), "qualityb")
+		self.assertEqual(oa._kind("seafreight"), "seafreight")
+		self.assertEqual(oa._kind("anything"), "export")
 
 
 class UnitTestOrderAnalysisDays(UnitTestCase):

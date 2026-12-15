@@ -20,6 +20,11 @@
     <button data-value="Ravine">Ravine</button>
     <button data-value="Karen">Karen</button>
   </div>
+  <div class="ph-pills" id="f-kind" aria-label="Orders">
+    <button data-value="">Export</button>
+    <button data-value="seafreight">Sea freight</button>
+    <button data-value="qualityb">Quality B</button>
+  </div>
   <select class="ph-select" id="f-farm" aria-label="Farm"><option value="">All farms</option></select>
   <label class="ph-search" for="f-q"><input id="f-q" type="search" placeholder="Variety" autocomplete="off" aria-label="Variety"></label>
   <div class="ph-filters__spacer"></div>
@@ -82,13 +87,14 @@
   const API = "upande_packhouse.api.v2.order_analysis.get_order_analysis";
   const SUPPLY_API = "upande_packhouse.api.v2.order_analysis.get_order_supply";
   const tomorrow = PH.date.preset("tomorrow");
-  const st = PH.state({ from: tomorrow[0], to: tomorrow[1], region: "", farm: "", q: "", view: "variety" });
+  const st = PH.state({ from: tomorrow[0], to: tomorrow[1], region: "", farm: "", kind: "", q: "", view: "variety" });
   const KPI = ["Demand", "Planned", "Allocated", "On shelf", "To allocate", "Short", "Mixes short", "Non-moving"];
   let data = null, supply = null, seq = 0, allFarms = [].concat(...Object.values(PH.REGIONS)).sort();
   const n = (v) => PH.fmt.num(Math.round(v || 0));
 
   // Ravine (every site but Karen) and Karen: the server reads "Ravine" the same way (core/region.py)
   PH.pills("#f-region", st, "region");
+  PH.pills("#f-kind", st, "kind");
   const regionFarms = (region) => {
     if (region === "Ravine") return [].concat(...Object.entries(PH.REGIONS).filter(([site]) => site !== "Karen").map(([, farms]) => farms));
     return PH.regionFarms(region);
@@ -274,7 +280,7 @@
     const lengths = [...new Set(src.map((r) => r.length))].sort((a, b) => lenKey(a) - lenKey(b));
     const add = (list) => {
       const t = list.reduce((a, r) => ({ demand: a.demand + (r.demand || 0), stock: a.stock + (r.on_shelf || 0) }), { demand: 0, stock: 0 });
-      return { ...t, short: list.reduce((a, r) => a + Math.max(0, (r.demand || 0) - (r.on_shelf || 0)), 0) };
+      return { ...t, short: list.reduce((a, r) => a + (r.shelf_short || 0), 0) };
     };
     const by = new Map();
     src.forEach((r) => by.set(r.variety, (by.get(r.variety) || []).concat([r])));
@@ -419,7 +425,7 @@
       { label: "Allocated", value: n(t.allocated), unit: "stems", onClick: t.allocated ? () => openTile("Allocated", [["demand", "Demand"], ["allocated", "Allocated"]], "allocated") : null },
       { label: "On shelf", value: n(t.on_shelf), unit: "stems", onClick: t.on_shelf ? () => openTile("On shelf", [["demand", "Demand"], ["on_shelf", "On shelf"]], "on_shelf") : null },
       { label: "To allocate", value: n(t.short), unit: "stems", onClick: t.short ? () => openTile("To allocate", [["to_allocate_base", "Confirmed / planned"], ["allocated", "Allocated"], ["short", "To allocate"]], "short") : null },
-      { label: "Short", value: n(t.shelf_short), unit: "stems", onClick: t.shelf_short ? () => openTile("Short", [["demand", "Demand"], ["on_shelf", "On shelf"], ["shelf_short", "Short"]], "shelf_short") : null },
+      { label: "Short", value: n(t.shelf_short), unit: "stems", onClick: t.shelf_short ? () => openTile("Short", [["demand", "Demand"], ["allocated", "Allocated"], ["free", "Free on shelf"], ["shelf_short", "Short"]], "shelf_short") : null },
       { label: "Mixes short", value: n(mx.length), unit: PH.fmt.plural(mx.length, "mix", "mixes") + " missing 1–2 varieties", onClick: mx.length ? openMixes : null },
       { label: "Non-moving", value: n(nm.reduce((a, x) => a + x.stems, 0)), unit: "stems · " + PH.fmt.plural(new Set(nm.map((x) => x.variety)).size, "variety", "varieties"), onClick: nm.length ? openNonMoving : null },
     ]);
@@ -432,7 +438,7 @@
     PH.kpiSkeleton("#kpis", KPI);
     PH.skeleton("#t-view", "rows", 8);
     document.getElementById("export").disabled = true;
-    return PH.call(API, { from_date: s.from, to_date: s.to, region: s.region, farm: s.farm })
+    return PH.call(API, { from_date: s.from, to_date: s.to, region: s.region, farm: s.farm, order_kind: s.kind })
       .then((m) => {
         if (my !== seq) return;
         data = m; supply = null;
@@ -440,7 +446,7 @@
         paintFarms(); render(); PH.markUpdated();
         // production, opening stock and forecast: a second, slower read, filled in when it lands
         const pairs = JSON.stringify(m.rows.map((r) => [r.variety, r.length]));
-        PH.call(SUPPLY_API, { from_date: s.from, to_date: s.to, region: s.region, farm: s.farm, pairs }, { silent: true })
+        PH.call(SUPPLY_API, { from_date: s.from, to_date: s.to, region: s.region, farm: s.farm, order_kind: s.kind, pairs }, { silent: true })
           .then((x) => { if (my !== seq) return; supply = { map: new Map(x.rows.map((r) => [r.variety + "|" + r.length, r])), days: x.harvest_days }; if (st.get("view") === "variety") renderVariety(); })
           .catch(() => { if (my !== seq) return; supply = { map: new Map(), days: [] }; if (st.get("view") === "variety") renderVariety(); });
       })
@@ -458,12 +464,12 @@
 
   document.getElementById("export").addEventListener("click", () => {
     const s = st.get();
-    const name = "order_analysis_" + s.view + "_" + s.from + "_" + s.to + ".csv";
+    const name = "order_analysis_" + (s.kind || "export") + "_" + s.view + "_" + s.from + "_" + s.to + ".csv";
     if (s.view === "opl") {
       return PH.csv(name, (data.opls || []).map((o) => ({ ...o, opl: o.opl || "Not on a pick list", processing: PH.date.add(o.delivery_date, -1), ordered: o.demand })),
         ["opl", "team", "order", "customer", "delivery_date", "processing", "stage", "varieties", "ordered", "allocated", "issued", "packed"].map((key) => ({ key, label: key })));
     }
-    const out = rows().map((r) => ({ ...r, ...supplyOf(r), stock: r.on_shelf, shortage: Math.max(0, (r.demand || 0) - (r.on_shelf || 0)) }));
+    const out = rows().map((r) => ({ ...r, ...supplyOf(r), stock: r.on_shelf, shortage: r.shelf_short || 0 }));
     PH.csv(name, out, (s.view === "length" ? ["variety", "length", "demand", "stock", "shortage"]
       : ["variety", "length", "demand", "confirmed", "prod_yesterday", "prod_today", "opening", "day_in", "day_out", "closing", "forecast"]).map((key) => ({ key, label: key })));
   });
