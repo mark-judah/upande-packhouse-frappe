@@ -6873,9 +6873,6 @@ def _write_shelved_log(shelf_item_row, shelf_id, farm):
 	).insert(ignore_permissions=True)
 
 
-# the apps send a JSON body: POST only
-@frappe.whitelist(methods=["POST"])
-
 def _grade_b_warehouse(bucket_id, item_code):
 	"""The Grade B warehouse holding the bucket's current stems of `item_code` (upande_quality), else None."""
 	try:
@@ -6884,6 +6881,9 @@ def _grade_b_warehouse(bucket_id, item_code):
 		return None
 	return grade_b.current_warehouse(bucket_id, item_code)
 
+
+# the apps send a JSON body: POST only
+@frappe.whitelist(methods=["POST"])
 def shelveBucket():
 	"""Shelve a received bucket onto a Shelf (adapted from the v15 shelving server
 	script to the v16 schema). A bucket may now carry SEVERAL varieties (multi-item
