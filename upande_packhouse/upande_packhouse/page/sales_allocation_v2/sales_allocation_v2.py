@@ -5036,12 +5036,13 @@ def opl_submit_blockers(opl):
 	else:
 		required_so_items = {loc.sales_order_item for loc in opl.table_ytkc if loc.sales_order_item}
 
-	# Production Settings > Allow Partial Packing: packing starts on the complete boxes allocated so
-	# far; what is allocated later is added to the same pick list and packed as it completes boxes.
-	if (
-		partial_packing_on()
-		and complete_boxes(required_so_items, grouped=bool(opl_mix_group or opl_bunch_group))[0]
-	):
+	# Production Settings > Allow Partial Packing: packing starts once Start Packing From (Boxes) complete boxes
+	# are allocated (1 box for an order with fewer boxes than that); what is allocated later is added to the same
+	# pick list and packed as it completes boxes.
+	grouped = bool(opl_mix_group or opl_bunch_group)
+	if partial_packing_on() and complete_boxes(required_so_items, grouped=grouped)[
+		0
+	] >= partial_packing_start(required_so_items, grouped=grouped):
 		return blockers
 
 	short = []
@@ -5129,6 +5130,27 @@ def _box_lines_of(opl):
 
 def partial_packing_on():
 	return bool(cint(frappe.get_cached_doc("Production Settings").get("allow_partial_packing")))
+
+
+def partial_packing_start(so_items, grouped=False):
+	"""Complete boxes a partly allocated pick list needs before it goes to packing: Production Settings > Start
+	Packing From (Boxes), or 1 box when the order's lines have fewer boxes than that."""
+	need = max(1, cint(frappe.get_cached_doc("Production Settings").get("partial_packing_min_boxes")))
+	return 1 if total_boxes(so_items, grouped=grouped) < need else need
+
+
+def total_boxes(so_items, grouped=False):
+	"""The boxes these order lines fill: a mixed box or bunch's boxes (every line shares them), else each straight
+	line's own."""
+	counts = [
+		cint(n) or 1
+		for n in frappe.get_all(
+			"Sales Order Item", filters={"name": ("in", list(so_items or []))}, pluck="custom_number_of_boxes"
+		)
+	]
+	if not counts:
+		return 0
+	return max(counts) if grouped else sum(counts)
 
 
 def complete_boxes(so_items, grouped=False, stems=None):
