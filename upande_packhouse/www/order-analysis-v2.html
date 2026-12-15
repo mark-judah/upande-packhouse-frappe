@@ -76,7 +76,8 @@
   .oa-len{color:var(--ink-3);font-weight:500;margin-left:2px}
   .oa-sub{display:inline-block;padding-left:22px}
   .oa-pivot tr.oa-var td{font-weight:700;background:var(--surface-2)}
-  .oa-pivot tr.oa-fold{cursor:pointer}
+  .oa-pivot tr.oa-fold,.oa-pivot tr.oa-buyer{cursor:pointer}
+  .oa-pivot tr.oa-buyer:hover td{background:var(--surface-2)}
   .oa-caret{display:inline-block;width:14px;margin-right:4px;color:var(--muted,#6b6b6b)}
   .ph-kpi__unit{white-space:normal;overflow:visible;text-overflow:clip}
   @media (min-width: 900px) { #kpis.ph-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
@@ -325,6 +326,7 @@
   const CUST_API = "upande_packhouse.api.v2.order_analysis.get_variety_customers";
   const custCache = {};
   const custOpen = new Set();
+  const HIST_API = "upande_packhouse.api.v2.order_analysis.get_customer_variety_history";
   function customersByVariety() {
     const q = (st.get("q") || "").toLowerCase();
     return (custCache[st.get("kind") || ""] || []).filter((v) => !q || (v.variety || "").toLowerCase().includes(q));
@@ -347,7 +349,7 @@
     PH.set(el, `<div class="ph-table-wrap"><table class="ph-table ph-table--compact oa-pivot oa-cust">
       <thead><tr><th>Variety</th><th>Customer</th><th>Orders</th><th>Stems</th><th>Share</th></tr></thead>
       <tbody>${vars.map((v, i) => `<tr class="oa-var oa-fold" data-i="${i}" tabindex="0" aria-expanded="${custOpen.has(v.variety)}"><td><span class="oa-caret" aria-hidden="true">${custOpen.has(v.variety) ? "▾" : "▸"}</span><span class="oa-v">${dot(v.variety)}${PH.esc(v.variety || "—")}</span></td><td>${PH.esc(PH.fmt.plural(v.customers.length, "customer"))}</td><td>${n(v.orders)}</td><td><b>${n(v.stems)}</b></td><td></td></tr>`
-        + v.customers.map((c) => `<tr data-of="${i}"${custOpen.has(v.variety) ? "" : " hidden"}><td></td><td>${PH.esc(c.customer)}</td><td>${n(c.orders)}</td><td>${n(c.stems)}</td><td>${pct(c.stems, v.stems)}</td></tr>`).join("")).join("")}</tbody>
+        + v.customers.map((c, j) => `<tr class="oa-buyer" data-of="${i}" data-c="${j}" tabindex="0"${custOpen.has(v.variety) ? "" : " hidden"}><td></td><td>${PH.esc(c.customer)}</td><td>${n(c.orders)}</td><td>${n(c.stems)}</td><td>${pct(c.stems, v.stems)}</td></tr>`).join("")).join("")}</tbody>
       <tfoot><tr><td colspan="3">Total · ${PH.fmt.plural(vars.length, "variety", "varieties")}</td><td>${n(total)}</td><td></td></tr></tfoot>
     </table></div>`);
     const toggle = (tr) => {
@@ -357,10 +359,33 @@
       tr.querySelector(".oa-caret").textContent = open ? "▾" : "▸";
       el.querySelectorAll(`tr[data-of="${tr.dataset.i}"]`).forEach((r) => (r.hidden = !open));
     };
+    el.querySelectorAll("tr.oa-buyer").forEach((tr) => {
+      const open = () => openBuyer(vars[+tr.dataset.of].variety, vars[+tr.dataset.of].customers[+tr.dataset.c]);
+      tr.addEventListener("click", open);
+      tr.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); open(); } });
+    });
     el.querySelectorAll("tr.oa-fold").forEach((tr) => {
       tr.addEventListener("click", () => toggle(tr));
       tr.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(tr); } });
     });
+  }
+
+  // one customer's orders of one variety, the latest delivery first
+  function openBuyer(variety, c) {
+    const body = document.createElement("div");
+    PH.skeleton(body, "rows", 6);
+    PH.modal({ title: c.customer, sub: variety + " · " + n(c.stems) + " stems · " + PH.fmt.plural(c.orders, "order"), size: "lg", drawer: true, body });
+    PH.call(HIST_API, { customer: c.customer_id || c.customer, variety, order_kind: st.get("kind") || "" })
+      .then((m) => {
+        const list = m.orders || [];
+        if (!list.length) return PH.empty(body, "No orders", "");
+        PH.set(body, `<div class="ph-table-wrap"><table class="ph-table ph-table--compact oa-pivot">
+          <thead><tr><th>Delivery</th><th>Order</th><th>Reference</th><th>Length</th><th>Stems</th><th>Status</th></tr></thead>
+          <tbody>${list.map((o) => `<tr><td>${PH.esc(PH.fmt.date(o.delivery_date, true))}</td><td>${PH.esc(o.sales_order)}</td><td>${PH.esc(o.po_no)}</td><td>${PH.esc(o.lengths)}</td><td><b>${n(o.stems)}</b></td><td>${PH.esc(o.status)}</td></tr>`).join("")}</tbody>
+          <tfoot><tr><td colspan="4">Total · ${PH.fmt.plural(list.length, "order")}</td><td>${n(list.reduce((a, o) => a + o.stems, 0))}</td><td></td></tr></tfoot>
+        </table></div>`);
+      })
+      .catch((e) => PH.error(body, e.message, () => openBuyer(variety, c)));
   }
 
   function renderView() {

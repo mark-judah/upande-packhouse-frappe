@@ -168,3 +168,14 @@ class UnitTestVarietyCustomers(UnitTestCase):
 		m = got[0]
 		self.assertEqual((m["stems"], m["orders"]), (8000, 3))
 		self.assertEqual([c["customer"] for c in m["customers"]], ["B", "A"])
+
+	def test_a_buyers_history_is_its_orders_latest_first(self):
+		rows = [
+			frappe._dict(delivery_date="2026-12-09", sales_order="SO2", po_no="P2", status="To Deliver and Bill", lengths="52cm", stems=5000),
+			frappe._dict(delivery_date="2026-11-02", sales_order="SO1", po_no=None, status="Completed", lengths=None, stems=200),
+		]
+		with patch.object(oa.frappe.db, "sql", return_value=rows) as sql:
+			got = oa.get_customer_variety_history(customer="C2", variety="Moonwalk")["orders"]
+		self.assertIn("ORDER BY so.delivery_date DESC", sql.call_args[0][0])
+		self.assertEqual([o["sales_order"] for o in got], ["SO2", "SO1"])
+		self.assertEqual((got[1]["po_no"], got[1]["lengths"]), ("", ""))

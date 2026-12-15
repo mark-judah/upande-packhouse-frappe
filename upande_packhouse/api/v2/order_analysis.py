@@ -531,6 +531,7 @@ def get_variety_customers(order_kind: Any = None):
 		v["customers"].append(
 			{
 				"customer": r.customer_name or r.customer,
+				"customer_id": r.customer,
 				"stems": stems,
 				"orders": int(r.orders or 0),
 			}
@@ -539,4 +540,47 @@ def get_variety_customers(order_kind: Any = None):
 	for v in out:
 		v["customers"].sort(key=lambda c: -c["stems"])
 	return {"success": True, "varieties": out}
+
+
+@frappe.whitelist()
+def get_customer_variety_history(customer: str, variety: str, order_kind: Any = None):
+	"""One customer's submitted orders of one variety (of `order_kind`), the latest delivery first: delivery date,
+	order, their reference and stems."""
+	sea = (
+		"IFNULL(so.custom_mode_of_transport, '') = 'Sea Freight'"
+		if frappe.db.has_column("Sales Order", "custom_mode_of_transport")
+		else "0"
+	)
+	cond = {
+		"qualityb": "IFNULL(so.order_type, '') = 'Shopping Cart'",
+		"seafreight": f"IFNULL(so.order_type, '') != 'Shopping Cart' AND {sea}",
+		"export": f"IFNULL(so.order_type, '') != 'Shopping Cart' AND NOT ({sea})",
+	}[_kind(order_kind)]
+	# the f-string hole is a fixed SQL fragment; values are bound
+	rows = frappe.db.sql(  # nosemgrep
+		f"""SELECT so.delivery_date, so.name AS sales_order, so.po_no, so.status,
+		           GROUP_CONCAT(DISTINCT NULLIF(soi.custom_length, '') ORDER BY soi.custom_length SEPARATOR ', ') AS lengths,
+		           SUM(soi.stock_qty) AS stems
+		    FROM `tabSales Order Item` soi
+		    INNER JOIN `tabSales Order` so ON so.name = soi.parent
+		    WHERE so.docstatus = 1 AND so.customer = %(c)s AND soi.item_code = %(v)s AND {cond}
+		    GROUP BY so.name
+		    ORDER BY so.delivery_date DESC, so.name DESC""",
+		{"c": customer, "v": variety},
+		as_dict=True,
+	)
+	return {
+		"success": True,
+		"orders": [
+			{
+				"delivery_date": str(r.delivery_date or ""),
+				"sales_order": r.sales_order,
+				"po_no": r.po_no or "",
+				"status": r.status or "",
+				"lengths": r.lengths or "",
+				"stems": frappe.utils.flt(r.stems),
+			}
+			for r in rows
+		],
+	}
 
