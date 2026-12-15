@@ -352,12 +352,18 @@
         + v.customers.map((c, j) => `<tr class="oa-buyer" data-of="${i}" data-c="${j}" tabindex="0"${custOpen.has(v.variety) ? "" : " hidden"}><td></td><td>${PH.esc(c.customer)}</td><td>${n(c.orders)}</td><td>${n(c.stems)}</td><td>${pct(c.stems, v.stems)}</td></tr>`).join("")).join("")}</tbody>
       <tfoot><tr><td colspan="3">Total · ${PH.fmt.plural(vars.length, "variety", "varieties")}</td><td>${n(total)}</td><td></td></tr></tfoot>
     </table></div>`);
-    const toggle = (tr) => {
-      const v = vars[+tr.dataset.i].variety, open = !custOpen.has(v);
-      if (open) custOpen.add(v); else custOpen.delete(v);
+    // one variety open at a time: opening one closes the other
+    const show = (tr, open) => {
       tr.setAttribute("aria-expanded", open);
       tr.querySelector(".oa-caret").textContent = open ? "▾" : "▸";
       el.querySelectorAll(`tr[data-of="${tr.dataset.i}"]`).forEach((r) => (r.hidden = !open));
+    };
+    const toggle = (tr) => {
+      const v = vars[+tr.dataset.i].variety, open = !custOpen.has(v);
+      custOpen.clear();
+      el.querySelectorAll('tr.oa-fold[aria-expanded="true"]').forEach((o) => o !== tr && show(o, false));
+      if (open) custOpen.add(v);
+      show(tr, open);
     };
     el.querySelectorAll("tr.oa-buyer").forEach((tr) => {
       const open = () => openBuyer(vars[+tr.dataset.of].variety, vars[+tr.dataset.of].customers[+tr.dataset.c]);
