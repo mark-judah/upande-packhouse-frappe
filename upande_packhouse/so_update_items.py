@@ -44,6 +44,40 @@ SYSTEM = {
 	# an old field labelled like the real one (warehouse, "Source Warehouse")
 	"custom_source_warehouse",
 }
+# what makes a line part of a mix: a new line that replaces a removed mix line takes these from it
+MIX_FIELDS = (
+	"custom_mixed_box",
+	"custom_mixed_bunch",
+	"custom_mix_group",
+	"custom_mix_name",
+	"custom_bunch_group",
+	"custom_box_mix",
+	"custom_packrate_mixed_box",
+	"custom_number_of_boxes",
+	"custom_box_type",
+)
+
+
+def _in_mix(row):
+	return bool(row.get("custom_mixed_box") or row.get("custom_mixed_bunch") or row.get("custom_mix_name"))
+
+
+def mix_takeovers(removed, added):
+	"""[(added row, removed row)]: each added line with no mix of its own takes the place of a mix line removed in
+	the same update -- one of the same stem length first, else the next one -- so a variety swapped into a mix
+	stays in it instead of becoming a straight line of its own."""
+	free = [r for r in removed if _in_mix(r)]
+	out = []
+	for row in added:
+		if _in_mix(row) or not free:
+			continue
+		match = next(
+			(r for r in free if (r.get("custom_length") or "") == (row.get("custom_length") or "")), None
+		)
+		match = match or free[0]
+		free.remove(match)
+		out.append((row, match))
+	return out
 
 
 def _editable_fields():
@@ -100,6 +134,8 @@ def _update_items(sales_order, trans_items):
 	if so.docstatus != 1:
 		frappe.throw(_("{0} is not submitted: edit its lines on the form.").format(sales_order))
 	before = {r.name for r in so.items}
+	kept_names = {t.get("docname") for t in items if t.get("docname")}
+	removed = [r.as_dict() for r in so.items if r.name not in kept_names]
 
 	# 1. ERPNext's own update: what it allows on a submitted order, on its own fields
 	update_child_qty_rate(
@@ -126,6 +162,10 @@ def _update_items(sales_order, trans_items):
 				changed = True
 		if changed or row.name not in before:
 			touched.add(row.name)
+	for row, gone in mix_takeovers(removed, added):
+		for field in MIX_FIELDS:
+			row.set(field, gone.get(field))
+		touched.add(row.name)
 	if not touched:
 		return {"updated": 0}
 
