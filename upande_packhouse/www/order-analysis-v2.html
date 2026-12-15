@@ -319,39 +319,35 @@
     </table></div>`);
   }
 
-  // each variety's buyers for these dates: its customers, the biggest first, with their orders and stems
+  // each variety's buyers over all time (all submitted orders of the Orders filter's kind), the biggest first
+  const CUST_API = "upande_packhouse.api.v2.order_analysis.get_variety_customers";
+  const custCache = {};
   function customersByVariety() {
     const q = (st.get("q") || "").toLowerCase();
-    const by = new Map();
-    ((data && data.order_lines) || []).filter((l) => !q || (l.variety || "").toLowerCase().includes(q)).forEach((l) => {
-      const v = by.get(l.variety) || { variety: l.variety, stems: 0, orders: new Set(), customers: new Map() };
-      const name = l.customer || "—";
-      const c = v.customers.get(name) || { customer: name, stems: 0, orders: new Set() };
-      c.stems += l.stems || 0;
-      c.orders.add(l.sales_order || l.order);
-      v.customers.set(name, c);
-      v.stems += l.stems || 0;
-      v.orders.add(l.sales_order || l.order);
-      by.set(l.variety, v);
-    });
-    return [...by.values()]
-      .map((v) => ({ ...v, orders: v.orders.size, customers: [...v.customers.values()].map((c) => ({ ...c, orders: c.orders.size })).sort((a, b) => b.stems - a.stems) }))
-      .sort((a, b) => b.stems - a.stems);
+    return (custCache[st.get("kind") || ""] || []).filter((v) => !q || (v.variety || "").toLowerCase().includes(q));
   }
 
   function renderCustomers() {
     const el = PH.$("#t-view");
+    const kind = st.get("kind") || "";
+    if (!custCache[kind]) {
+      PH.skeleton("#t-view", "rows", 8);
+      PH.call(CUST_API, { order_kind: kind })
+        .then((m) => { custCache[kind] = m.varieties || []; if (st.get("view") === "customers") renderCustomers(); })
+        .catch((e) => PH.error("#t-view", e.message, () => renderCustomers()));
+      return;
+    }
     const vars = customersByVariety();
-    if (!vars.length) return PH.empty(el, "No orders", "Nothing ordered for these dates.");
+    if (!vars.length) return PH.empty(el, "No orders", "Nothing ordered yet.");
     const pct = (a, b) => (b ? Math.round((a / b) * 100) : 0) + "%";
+    const day = (d) => (d ? PH.fmt.date(d, true) : "");
     const total = vars.reduce((a, v) => a + v.stems, 0);
     PH.set(el, `<div class="ph-table-wrap"><table class="ph-table ph-table--compact oa-pivot oa-cust">
-      <thead><tr><th>Variety</th><th>Customer</th><th>Orders</th><th>Stems</th><th>Share</th></tr></thead>
-      <tbody>${vars.map((v) => `<tr class="oa-var" data-v="${PH.esc(v.variety)}"><td><span class="oa-v">${dot(v.variety)}${PH.esc(v.variety || "—")}</span></td><td>${PH.esc(PH.fmt.plural(v.customers.length, "customer"))}</td><td>${n(v.orders)}</td><td><b>${n(v.stems)}</b></td><td></td></tr>`
-        + v.customers.map((c) => `<tr><td></td><td>${PH.esc(c.customer)}</td><td>${n(c.orders)}</td><td>${n(c.stems)}</td><td>${pct(c.stems, v.stems)}</td></tr>`).join("")).join("")}</tbody>
-      <tfoot><tr><td colspan="3">Total · ${PH.fmt.plural(vars.length, "variety", "varieties")}</td><td>${n(total)}</td><td></td></tr></tfoot>
+      <thead><tr><th>Variety</th><th>Customer</th><th>Orders</th><th>Stems</th><th>Share</th><th>Last delivery</th></tr></thead>
+      <tbody>${vars.map((v) => `<tr class="oa-var" data-v="${PH.esc(v.variety)}"><td><span class="oa-v">${dot(v.variety)}${PH.esc(v.variety || "—")}</span></td><td>${PH.esc(PH.fmt.plural(v.customers.length, "customer"))}</td><td>${n(v.orders)}</td><td><b>${n(v.stems)}</b></td><td></td><td>${PH.esc(day(v.last_date))}</td></tr>`
+        + v.customers.map((c) => `<tr><td></td><td>${PH.esc(c.customer)}</td><td>${n(c.orders)}</td><td>${n(c.stems)}</td><td>${pct(c.stems, v.stems)}</td><td>${PH.esc(day(c.last_date))}</td></tr>`).join("")).join("")}</tbody>
+      <tfoot><tr><td colspan="3">Total · ${PH.fmt.plural(vars.length, "variety", "varieties")}</td><td>${n(total)}</td><td colspan="2"></td></tr></tfoot>
     </table></div>`);
-    el.querySelectorAll("tr[data-v]").forEach((tr) => tr.addEventListener("click", () => openVariety(tr.dataset.v)));
   }
 
   function renderView() {
@@ -467,7 +463,7 @@
       { label: "Non-moving", value: n(nm.reduce((a, x) => a + x.stems, 0)), unit: "stems · " + PH.fmt.plural(new Set(nm.map((x) => x.variety)).size, "variety", "varieties"), onClick: nm.length ? openNonMoving : null },
     ]);
     PH.text("#meta", "Delivery " + PH.date.label(st.get("from"), st.get("to")));
-    document.getElementById("export").disabled = !rs.length;
+    document.getElementById("export").disabled = !rs.length && st.get("view") !== "customers";
   }
 
   function load() {
@@ -504,8 +500,8 @@
     const name = "order_analysis_" + (s.kind || "export") + "_" + s.view + "_" + s.from + "_" + s.to + ".csv";
     if (s.view === "customers") {
       const out = [];
-      customersByVariety().forEach((v) => v.customers.forEach((c) => out.push({ variety: v.variety, customer: c.customer, orders: c.orders, stems: c.stems, variety_stems: v.stems })));
-      return PH.csv(name, out, ["variety", "customer", "orders", "stems", "variety_stems"].map((key) => ({ key, label: key })));
+      customersByVariety().forEach((v) => v.customers.forEach((c) => out.push({ variety: v.variety, customer: c.customer, orders: c.orders, stems: c.stems, variety_stems: v.stems, last_delivery: c.last_date })));
+      return PH.csv("order_analysis_" + (s.kind || "export") + "_customers_all_time.csv", out, ["variety", "customer", "orders", "stems", "variety_stems", "last_delivery"].map((key) => ({ key, label: key })));
     }
     if (s.view === "opl") {
       return PH.csv(name, (data.opls || []).map((o) => ({ ...o, opl: o.opl || "Not on a pick list", processing: PH.date.add(o.delivery_date, -1), ordered: o.demand })),

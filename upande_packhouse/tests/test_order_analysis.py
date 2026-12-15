@@ -153,3 +153,18 @@ class UnitTestOrderAnalysisDays(UnitTestCase):
 
 	def test_a_long_range_is_capped(self):
 		self.assertEqual(len(oa._harvest_days("2026-12-01", "2026-12-31")), oa.SUPPLY_DAYS)
+
+
+class UnitTestVarietyCustomers(UnitTestCase):
+	def test_each_variety_lists_its_buyers_biggest_first(self):
+		rows = [
+			frappe._dict(variety="Moonwalk", customer="C1", customer_name="A", stems=3000, orders=2, last_date="2026-12-01"),
+			frappe._dict(variety="Moonwalk", customer="C2", customer_name="B", stems=5000, orders=1, last_date="2026-12-09"),
+			frappe._dict(variety="Athena", customer="C2", customer_name="B", stems=200, orders=1, last_date="2026-11-02"),
+		]
+		with patch.object(oa.frappe.db, "sql", return_value=rows):
+			got = oa.get_variety_customers()["varieties"]
+		self.assertEqual([v["variety"] for v in got], ["Moonwalk", "Athena"])
+		m = got[0]
+		self.assertEqual((m["stems"], m["orders"], m["last_date"]), (8000, 3, "2026-12-09"))
+		self.assertEqual([c["customer"] for c in m["customers"]], ["B", "A"])

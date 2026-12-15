@@ -492,3 +492,54 @@ def _opening_closing(cell, varieties, farms, day):
 		c["day_out"] += day_out
 		c["opening_aged" if aged(f, b, v, start) else "opening"] += opening
 		c["closing_aged" if aged(f, b, v, end) else "closing"] += closing
+
+
+@frappe.whitelist()
+def get_variety_customers(order_kind: Any = None):
+	"""Every customer that has bought each variety, over all submitted orders of `order_kind` (export, sea freight
+	or Quality B): their stems, orders and last order date. Services are left out."""
+	sea = (
+		"IFNULL(so.custom_mode_of_transport, '') = 'Sea Freight'"
+		if frappe.db.has_column("Sales Order", "custom_mode_of_transport")
+		else "0"
+	)
+	cond = {
+		"qualityb": "IFNULL(so.order_type, '') = 'Shopping Cart'",
+		"seafreight": f"IFNULL(so.order_type, '') != 'Shopping Cart' AND {sea}",
+		"export": f"IFNULL(so.order_type, '') != 'Shopping Cart' AND NOT ({sea})",
+	}[_kind(order_kind)]
+	# the f-string hole is a fixed SQL fragment; nothing is user input
+	rows = frappe.db.sql(  # nosemgrep
+		f"""SELECT soi.item_code AS variety, so.customer,
+		           MAX(COALESCE(NULLIF(so.customer_name, ''), so.customer)) AS customer_name,
+		           SUM(soi.stock_qty) AS stems, COUNT(DISTINCT so.name) AS orders,
+		           MAX(so.delivery_date) AS last_date
+		    FROM `tabSales Order Item` soi
+		    INNER JOIN `tabSales Order` so ON so.name = soi.parent
+		    LEFT JOIN `tabItem` i ON i.name = soi.item_code
+		    WHERE so.docstatus = 1 AND IFNULL(i.item_group, '') != 'Services' AND {cond}
+		    GROUP BY soi.item_code, so.customer""",
+		as_dict=True,
+	)
+	by = {}
+	for r in rows:
+		v = by.setdefault(
+			r.variety, {"variety": r.variety, "stems": 0.0, "orders": 0, "last_date": "", "customers": []}
+		)
+		stems = frappe.utils.flt(r.stems)
+		v["stems"] += stems
+		v["orders"] += int(r.orders or 0)
+		v["last_date"] = max(v["last_date"], str(r.last_date or ""))
+		v["customers"].append(
+			{
+				"customer": r.customer_name or r.customer,
+				"stems": stems,
+				"orders": int(r.orders or 0),
+				"last_date": str(r.last_date or ""),
+			}
+		)
+	out = sorted(by.values(), key=lambda v: -v["stems"])
+	for v in out:
+		v["customers"].sort(key=lambda c: -c["stems"])
+	return {"success": True, "varieties": out}
+
