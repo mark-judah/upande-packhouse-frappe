@@ -1516,8 +1516,14 @@
 				const r = await o.source(q);
 				if (my !== seq || document.activeElement !== input) return;
 				items = r || [];
-				active = items.length ? 0 : -1;
+				// o.startAt(items): the item an empty box opens on (the list scrolled to it), else the first
+				const at = !q && o.startAt ? o.startAt(items) : 0;
+				active = items.length ? Math.max(0, at) : -1;
 				paint();
+				if (active > 0) {
+					const el = menu && menu.querySelector(".ph-ac__item.is-active");
+					if (el) menu.scrollTop = el.offsetTop - (menu.clientHeight - el.offsetHeight) / 2;
+				}
 			} catch (e) {
 				close();
 			}
@@ -1613,6 +1619,11 @@
 				);
 			},
 			display: (it) => it.label,
+			// opens on the current option, or on o.startAt() (a value) while nothing is picked
+			startAt: (items) => {
+				const v = desc.get.call(el) || (o.startAt && o.startAt()) || "";
+				return v ? items.findIndex((it) => it.value === v) : 0;
+			},
 			onSelect: (it) => {
 				if (desc.get.call(el) === it.value) return;
 				desc.set.call(el, it.value);
