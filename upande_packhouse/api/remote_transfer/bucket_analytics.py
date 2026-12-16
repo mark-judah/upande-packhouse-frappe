@@ -54,7 +54,9 @@ def get_bucket_analytics(delivery_date=None, farm=None, kind=None):
 	varieties = frappe.db.sql(
 		"SELECT pli.item_code AS variety, COUNT(DISTINCT " + BKT + ") AS buckets,"
 		" IFNULL(SUM(pli.stock_qty), 0) AS stems, COUNT(DISTINCT opl.name) AS orders,"
-		" GROUP_CONCAT(DISTINCT " + FARM_EXPR + " ORDER BY 1 SEPARATOR ', ') AS farms"
+		" GROUP_CONCAT(DISTINCT "
+		+ FARM_EXPR
+		+ " ORDER BY 1 SEPARATOR ', ') AS farms"
 		+ _FROM
 		+ " WHERE "
 		+ where
