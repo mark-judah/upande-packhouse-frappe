@@ -132,7 +132,11 @@ def _get_production_config():
 
 
 def _read_production_config():
-	ps = frappe.get_cached_doc("Production Settings")
+	# Production Settings belongs to upande_quality: without it, allocation runs on defaults
+	if frappe.db.exists("DocType", "Production Settings"):
+		ps = frappe.get_cached_doc("Production Settings")
+	else:
+		ps = frappe._dict(shelf_locations=[])
 
 	discard_age = flt(ps.discard_age)
 	# exactly as set in Production Settings: 0 means every longer bucket may be downgraded without approval

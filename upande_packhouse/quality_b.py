@@ -725,10 +725,13 @@ def _read_shelf_stock():
 	farms = quality_b_stock_farms()
 	if not farms:
 		return {}
-	from upande_quality.grade_b import grade_b_days
-	from upande_quality.upande_quality.doctype.production_settings.production_settings import (
-		discard_age_resolver,
-	)
+	try:
+		from upande_quality.grade_b import grade_b_days
+		from upande_quality.upande_quality.doctype.production_settings.production_settings import (
+			discard_age_resolver,
+		)
+	except ImportError:
+		return {}
 
 	from upande_packhouse.api.v2.core import stock as core_stock
 

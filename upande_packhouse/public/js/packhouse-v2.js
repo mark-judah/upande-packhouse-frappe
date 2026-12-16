@@ -405,7 +405,17 @@
 		/** Which preset (if any) a from/to pair matches. */
 		presetOf(from, to, keys) {
 			return (
-				keys || ["today", "yesterday", "tomorrow", "7d", "14d", "30d", "next7", "mtd", "ytd"]
+				keys || [
+					"today",
+					"yesterday",
+					"tomorrow",
+					"7d",
+					"14d",
+					"30d",
+					"next7",
+					"mtd",
+					"ytd",
+				]
 			).find((k) => {
 				const p = PH.date.preset(k);
 				return p && p[0] === from && p[1] === to;
@@ -1848,7 +1858,14 @@
 				stacked: !!o.stacked,
 				grid: { display: false },
 				border: { display: false },
-				ticks: o.labelAngle ? { padding: 6, autoSkip: false, maxRotation: o.labelAngle, minRotation: o.labelAngle } : { padding: 6, autoSkip: true, maxRotation: 0 },
+				ticks: o.labelAngle
+					? {
+							padding: 6,
+							autoSkip: false,
+							maxRotation: o.labelAngle,
+							minRotation: o.labelAngle,
+					  }
+					: { padding: 6, autoSkip: true, maxRotation: 0 },
 			};
 			const cfg = {
 				type: isDough ? "doughnut" : isLine ? "line" : "bar",

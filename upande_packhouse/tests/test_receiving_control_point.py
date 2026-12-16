@@ -26,6 +26,11 @@ class UnitTestReceivingControlPoint(UnitTestCase):
 	"""Kapkolia's tunnel is QC'd at Kapkolia and kept in Chepsito's cold room: its receipts count at Chepsito, once
 	even when the bucket also arrived there by a transfer the same day; other greenhouses stay where they are."""
 
+	def setUp(self):
+		if "upande_quality" not in frappe.get_installed_apps():
+			self.skipTest("needs upande_quality (Production Settings, Grade B, receiving points)")
+		super().setUp()
+
 	def _receipts(self, rows, farms=None):
 		points = [frappe._dict(greenhouse=TUNNEL, item_group=None, receiving_farm="Chepsito")]
 		a = {"from_date": "2026-12-16", "to_date": "2026-12-16", "greenhouses": []}

@@ -241,6 +241,11 @@ class TestWebstoreShelfStock(UnitTestCase):
 	"""The webstore sells Quality B from the shelves -- Grade B buckets and aged ones at the Quality B farms, less
 	what Pending Allocations hold -- never from the Grade B warehouses' balance."""
 
+	def setUp(self):
+		if "upande_quality" not in frappe.get_installed_apps():
+			self.skipTest("needs upande_quality (Production Settings, Grade B, receiving points)")
+		super().setUp()
+
 	def test_only_free_shelf_stems_are_sold(self):
 		from upande_packhouse.upande_packhouse.page.sales_allocation_v2 import sales_allocation_v2 as sa
 

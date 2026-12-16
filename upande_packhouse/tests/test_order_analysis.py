@@ -314,4 +314,6 @@ class IntegrationTestDiscardedToday(UnitTestCase):
 		self.assertEqual(oa._discarded_today([]), [])
 
 	def test_the_query_runs(self):
+		if not frappe.db.has_column("Stock Entry Detail", "custom_stem_length"):
+			self.skipTest("Stock Entry Detail has no custom_stem_length on this site")
 		self.assertIsInstance(oa._discarded_today(None), list)

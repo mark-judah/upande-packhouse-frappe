@@ -150,7 +150,10 @@ def _control_points():
 
 
 def _received_into(greenhouse, variety, points):
-	from upande_quality.receiving_points import receiving_farm
+	try:
+		from upande_quality.receiving_points import receiving_farm
+	except ImportError:
+		return None
 
 	return receiving_farm(greenhouse, variety, points)
 

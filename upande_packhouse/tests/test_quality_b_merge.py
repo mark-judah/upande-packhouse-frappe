@@ -19,6 +19,8 @@ class UnitTestQualityBMerge(UnitTestCase):
 	booked to Roses at its sales farm with a cost center on each line."""
 
 	def setUp(self):
+		if "upande_quality" not in frappe.get_installed_apps():
+			self.skipTest("needs upande_quality (Production Settings, Grade B, receiving points)")
 		ps = frappe._dict(quality_b_sales_farm="Kapkolia")
 		self.ps = patch.object(qb.frappe, "get_cached_doc", return_value=ps)
 		self.ps.start()
