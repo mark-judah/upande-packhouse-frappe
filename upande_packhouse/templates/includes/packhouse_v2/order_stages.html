@@ -21,6 +21,8 @@
 .ow-an-stat small{display:block;margin-top:2px;font:500 11px var(--sans);color:var(--ink-mute);white-space:nowrap}
 .ow-an-stat span{display:block;font:500 10px var(--sans);letter-spacing:.06em;text-transform:uppercase;color:var(--ink-mute)}
 .ow-an-stat b{display:block;margin-top:2px;font:600 22px var(--sans);color:var(--ink);white-space:nowrap}
+.ow-an-split{margin:8px 0 14px}
+.ow-an-stat b .ow-an-of{display:inline;margin-left:4px;font:600 13px var(--sans);color:var(--ink-mute)}
 .ow-an-total .ow-an-sub{margin-top:auto;padding-top:10px}
 @media (max-width:760px){.ow-an{grid-template-columns:repeat(2,minmax(0,1fr))}}
 </style>
@@ -90,6 +92,19 @@ window.PHStages = (function () {
       // opts.per "previous": each stage against the one before it (its conversion), else against the plan
       const prevK = i ? (k === "planned" ? "demand" : opts && opts.per === "previous" ? STEPS[i - 1][0] : "planned") : null;
       const p = i ? (f[prevK].boxes ? share(f[k].boxes, f[prevK].boxes) : share(f[k].stems, f[prevK].stems)) : null;
+      // opts.split: Allocated with what is still to allocate beside it, both out of the same base, so they add
+      // up to it and their shares to 100%
+      if (k === "allocated" && opts && opts.split) {
+        const base = f[prevK];
+        const tb = Math.max(0, base.boxes - f[k].boxes), ts = Math.max(0, base.stems - f[k].stems);
+        const pa = p, pt = p == null ? null : 100 - p;
+        const half = (label, boxes, stems, pct) => `<div class="ow-an-stat"><span>${label}</span><b>${n(boxes)}<small class="ow-an-of"> ${pct == null ? "—" : pct + "%"}</small></b><small>boxes · ${n(stems)} stems</small></div>`;
+        return `<div class="ph-kpi ow-an-card" data-stage="${k}">
+        <div class="ow-an-top"><span class="ph-kpi__label">Allocated</span><span class="ow-an-pct">${n(base.boxes)}<small>${STEPS.find(([x]) => x === prevK)[1].toLowerCase()} boxes</small></span></div>
+        <div class="ow-an-grid2 ow-an-split">${half("Allocated", f[k].boxes, f[k].stems, pa)}${half("To allocate", tb, ts, pt)}</div>
+        <div class="ow-an-bar"><div style="width:${Math.min(100, pa || 0)}%"></div></div>
+      </div>`;
+      }
       const totalBoxes = k === "demand" ? "" : `<small> / ${n(f[prevK].boxes)}</small>`;
       const stems = k === "demand" ? n(f[k].stems) : n(f[k].stems) + " / " + n(f[prevK].stems);
       return `<div class="ph-kpi ow-an-card" data-stage="${k}">

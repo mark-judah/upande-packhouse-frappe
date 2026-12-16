@@ -150,7 +150,7 @@
   let stageClicks = {};
   let stageRows = [], stageDelivered = { boxes: 0, stems: 0, points: [] };
   function paintStages() {
-    PH.set(PH.$("#oa-stages"), PHStages.html(PHStages.figures(stageRows), { compact: true, per: st.get("per"), delivered: stageDelivered }));
+    PH.set(PH.$("#oa-stages"), PHStages.html(PHStages.figures(stageRows), { compact: true, split: true, per: st.get("per"), delivered: stageDelivered }));
     paintStageClicks();
   } // the order lines behind the stage tiles (get_orders_workflow rows, kept to the orders picked)
   function paintStageClicks() {
@@ -163,7 +163,7 @@
   });
   const tomorrow = PH.date.preset("tomorrow");
   const st = PH.state({ from: tomorrow[0], to: tomorrow[1], region: "", farm: "", kind: "export", per: "planned", q: "", len: "", cust: "", view: "variety" });
-  const KPI = ["To allocate", "Short", "Mixes short", "Non-moving", "On shelf", "Sellable", "Past discard age"];
+  const KPI = ["Short", "Mixes short", "Non-moving", "On shelf", "Sellable", "Past discard age"];
   let data = null, supply = null, seq = 0, allFarms = [].concat(...Object.values(PH.REGIONS)).sort();
   const n = (v) => PH.fmt.num(Math.round(v || 0));
 
@@ -875,7 +875,6 @@
     };
     const mx = shortMixes();
     PH.kpis("#kpis", [
-      { label: "To allocate", value: n(t.short), unit: "stems" + (t.off_plan >= 1 ? " · " + n(t.off_plan) + " allocated off plan" : ""), onClick: () => openTile("To allocate", [["planned", "Planned"], ["allocated", "Allocated"], ["off_plan", "Off plan"], ["short", "To allocate"]], "short") },
       { label: "Short", value: n(t.shelf_short), unit: "stems", onClick: () => openTile("Short", [["demand", "Demand"], ["allocated", "Allocated"], ["free", "Free on shelf"], ["shelf_short", "Short"]], "shelf_short") },
       { label: "Mixes short", value: n(mx.length), unit: PH.fmt.plural(mx.length, "mix", "mixes") + " missing 1–2 varieties", onClick: openMixes },
       { label: "Non-moving", value: n(nm.reduce((a, x) => a + x.stems, 0)), unit: "stems · " + PH.fmt.plural(new Set(nm.map((x) => x.variety)).size, "variety", "varieties"), onClick: openNonMoving },
