@@ -95,9 +95,19 @@
   const API = "upande_packhouse.api.v2.order_analysis.get_order_analysis";
   const SUPPLY_API = "upande_packhouse.api.v2.order_analysis.get_order_supply";
   const STAGES_API = "upande_packhouse.api.v2.orders_workflow.get_orders_workflow";
+  // the stage tiles that open a list (set once this page's own figures are in)
+  let stageClicks = {};
+  function paintStageClicks() {
+    PH.$$("#oa-stages [data-stage]").forEach((el) => el.classList.toggle("is-link", !!stageClicks[el.dataset.stage]));
+  }
+  PH.$("#oa-stages").addEventListener("click", (e) => {
+    const el = e.target.closest("[data-stage]");
+    const fn = el && stageClicks[el.dataset.stage];
+    if (fn) fn();
+  });
   const tomorrow = PH.date.preset("tomorrow");
   const st = PH.state({ from: tomorrow[0], to: tomorrow[1], region: "", farm: "", kind: "", q: "", view: "variety" });
-  const KPI = ["Demand", "Planned", "Allocated", "To allocate", "Short", "Mixes short", "Non-moving", "Discarded today", "On shelf", "Sellable", "Past discard age", "On discard request"];
+  const KPI = ["To allocate", "Short", "Mixes short", "Non-moving", "Discarded today", "On shelf", "Sellable", "Past discard age", "On discard request"];
   let data = null, supply = null, seq = 0, allFarms = [].concat(...Object.values(PH.REGIONS)).sort();
   const n = (v) => PH.fmt.num(Math.round(v || 0));
 
@@ -537,9 +547,6 @@
     };
     const mx = shortMixes();
     PH.kpis("#kpis", [
-      { label: "Demand", value: n(t.demand), unit: "stems · " + PH.fmt.plural(varieties, "variety", "varieties"), onClick: rs.length ? openDemand : null },
-      { label: "Planned", value: n(t.planned), unit: "stems", onClick: t.planned ? () => openTile("Planned", [["planned", "Planned"]], "planned") : null },
-      { label: "Allocated", value: n(t.allocated), unit: "stems", onClick: t.allocated ? () => openTile("Allocated", [["demand", "Demand"], ["allocated", "Allocated"]], "allocated") : null },
       { label: "To allocate", value: n(t.short), unit: "stems" + (t.off_plan >= 1 ? " · " + n(t.off_plan) + " allocated off plan" : ""), onClick: t.short ? () => openTile("To allocate", [["planned", "Planned"], ["allocated", "Allocated"], ["off_plan", "Off plan"], ["short", "To allocate"]], "short") : null },
       { label: "Short", value: n(t.shelf_short), unit: "stems", onClick: t.shelf_short ? () => openTile("Short", [["demand", "Demand"], ["allocated", "Allocated"], ["free", "Free on shelf"], ["shelf_short", "Short"]], "shelf_short") : null },
       { label: "Mixes short", value: n(mx.length), unit: PH.fmt.plural(mx.length, "mix", "mixes") + " missing 1–2 varieties", onClick: mx.length ? openMixes : null },
@@ -550,6 +557,13 @@
       part("Past discard age", "past_discard"),
       part("On discard request", "discard_request"),
     ]);
+    // Demand, Planned and Allocated open from the stage tiles on top
+    stageClicks = {
+      demand: rs.length ? openDemand : null,
+      planned: t.planned ? () => openTile("Planned", [["planned", "Planned"]], "planned") : null,
+      allocated: t.allocated ? () => openTile("Allocated", [["demand", "Demand"], ["allocated", "Allocated"]], "allocated") : null,
+    };
+    paintStageClicks();
     PH.text("#meta", "Delivery " + PH.date.label(st.get("from"), st.get("to")));
     document.getElementById("export").disabled = !rs.length && st.get("view") !== "customers";
   }
@@ -566,6 +580,7 @@
         if (my !== seq) return;
         const rows = ((w && w.sections) || []).reduce((a, sec) => a.concat(sec.rows || []), []);
         PH.set(PH.$("#oa-stages"), PHStages.html(PHStages.figures(rows), { compact: true }));
+        paintStageClicks();
       })
       .catch((e) => { if (my === seq) PH.error("#oa-stages", e.message, () => load()); });
     return PH.call(API, { from_date: s.from, to_date: s.to, region: s.region, farm: s.farm, order_kind: s.kind })

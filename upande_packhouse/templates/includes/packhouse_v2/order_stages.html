@@ -5,6 +5,7 @@
 .ow-an{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px}
 .ow-an-card{display:flex;flex-direction:column;min-height:168px;padding:18px 20px;background:#fff;border:1.5px solid var(--ink,#111);box-shadow:none;transition:background-color .18s ease}
 .ow-an-card:hover{background:#fbf7ee}
+.ow-an-card.is-link{cursor:pointer}
 .ow-an-top{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;min-height:34px}
 .ow-an-top .ph-kpi__label{color:var(--ink);font-weight:700}
 .ow-an-pct{font:700 20px var(--sans);color:var(--ink);text-align:right;line-height:1}
@@ -90,7 +91,7 @@ window.PHStages = (function () {
       const p = i ? (f[prevK].boxes ? share(f[k].boxes, f[prevK].boxes) : share(f[k].stems, f[prevK].stems)) : null;
       const totalBoxes = k === "demand" ? "" : `<small> / ${n(f[prevK].boxes)}</small>`;
       const stems = k === "demand" ? n(f[k].stems) : n(f[k].stems) + " / " + n(f[prevK].stems);
-      return `<div class="ph-kpi ow-an-card">
+      return `<div class="ph-kpi ow-an-card" data-stage="${k}">
         <div class="ow-an-top"><span class="ph-kpi__label">${label}</span>${i ? `<span class="ow-an-pct">${p == null ? "—" : p + "%"}<small>of ${k === "planned" ? "ordered" : "planned"}</small></span>` : ""}</div>
         <div class="ow-an-big">${n(f[k].boxes)}${totalBoxes}</div>
         <div class="ow-an-sub">boxes · ${stems} stems</div>
