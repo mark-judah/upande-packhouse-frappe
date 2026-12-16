@@ -18,6 +18,7 @@
   <div id="f-region" aria-label="Location"></div>
   <select class="ph-select" id="f-farm" aria-label="Farm"><option value="">All farms</option></select>
   <div id="f-kind" aria-label="Orders"></div>
+  <div id="f-crop" aria-label="Crop"></div>
   <select class="ph-select" id="f-per" aria-label="Per"><option value="planned">Planned</option><option value="previous">Previous stage</option></select>
   <div class="ph-filters__spacer"></div>
   <div class="ph-pills" id="f-preset">
@@ -212,7 +213,7 @@
     if (fn) fn();
   });
   const tomorrow = PH.date.preset("tomorrow");
-  const st = PH.state({ from: tomorrow[0], to: tomorrow[1], region: "", farm: "", kind: "export", per: "planned", q: "", len: "", cust: "", view: "variety" });
+  const st = PH.state({ from: tomorrow[0], to: tomorrow[1], region: "", farm: "", kind: "export", crop: "", per: "planned", q: "", len: "", cust: "", view: "variety" });
   const KPI = ["Short", "Mixes short", "Non-moving", "On shelf", "Sellable", "Past discard age"];
   let data = null, supply = null, seq = 0, allFarms = [].concat(...Object.values(PH.REGIONS)).sort();
   const n = (v) => PH.fmt.num(Math.round(v || 0));
@@ -221,6 +222,10 @@
   PH.multiSelect("#f-region", st, "region", { all: "All locations", plural: "locations" }).setItems(["Ravine", "Karen"]);
   const KINDS = { export: "Export", seafreight: "Sea freight", qualityb: "Quality B" };
   PH.multiSelect("#f-kind", st, "kind", { all: "All orders", plural: "order types", labels: KINDS }).setItems(Object.keys(KINDS));
+  const CROPS = { standard: "Standard", spray: "Spray", fillers: "Fillers" };
+  PH.multiSelect("#f-crop", st, "crop", { all: "All crops", plural: "crops", labels: CROPS }).setItems(Object.keys(CROPS));
+  // a line's crop as the server names it: a rose type, every other crop a filler
+  const cropOf = (r) => r.rose_type || "fillers";
   // what the server reads: one location (both or none is every site); the order kinds picked ("all" for none)
   const regionOf = (v) => { const p = String(v || "").split(",").filter(Boolean); return p.length === 1 ? p[0] : ""; };
   const kindOf = (v) => v || "all";
@@ -998,12 +1003,12 @@
     stagesEl.classList.add("is-loading");
     // kept to the orders of the kinds picked, which the analysis below names
     const stagesP = PH.call(STAGES_API, { from_date: s.from, to_date: s.to, region: regionOf(s.region), farm: s.farm }, { silent: true });
-    const analysisP = PH.call(API, { from_date: s.from, to_date: s.to, region: regionOf(s.region), farm: s.farm, order_kind: kindOf(s.kind) });
+    const analysisP = PH.call(API, { from_date: s.from, to_date: s.to, region: regionOf(s.region), farm: s.farm, order_kind: kindOf(s.kind), crop: s.crop });
     Promise.all([stagesP, analysisP])
       .then(([w, m]) => {
         if (my !== seq) return;
-        const keep = new Set(m.orders || []);
-        const rows = ((w && w.sections) || []).reduce((a, sec) => a.concat(sec.rows || []), []).filter((r) => keep.has(r.sales_order));
+        const keep = new Set(m.orders || []), crops = new Set(String(s.crop || "").split(",").filter(Boolean));
+        const rows = ((w && w.sections) || []).reduce((a, sec) => a.concat(sec.rows || []), []).filter((r) => keep.has(r.sales_order) && (!crops.size || crops.has(cropOf(r))));
         stageRows = rows;
         stageDelivered = m.delivered || { boxes: 0, stems: 0, points: [] };
         paintStages();

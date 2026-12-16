@@ -31,6 +31,7 @@ from upande_packhouse.api.v2 import avails as avails_mod
 from upande_packhouse.api.v2 import orders_workflow
 from upande_packhouse.api.v2.core import received
 from upande_packhouse.api.v2.core import region as region_core
+from upande_packhouse.api.v2.core import rose as rose_mod
 
 #: at most this many delivery days get production and forecast figures (a longer range still gets demand and stock)
 SUPPLY_DAYS = 7
@@ -367,6 +368,21 @@ def get_order_analysis(
 					non_moving_at(c["variety"], c["length"], farm, age, take)
 					left -= take
 
+	# crop (comma-separated standard, spray, fillers; none is every crop): each variety keeps to its Item Group
+	crops = _crops(crop)
+	if crops:
+		crop_of = rose_mod.item_crops(
+			{k[0] for k in cells} | {k[0] for k in non_moving} | {k[0] for k in shelf}
+		)
+		in_crop = lambda v: crop_of.get(v, "fillers") in crops  # noqa: E731
+		cells = {k: c for k, c in cells.items() if in_crop(k[0])}
+		non_moving = {k: c for k, c in non_moving.items() if in_crop(k[0])}
+		shelf = {k: c for k, c in shelf.items() if in_crop(k[0])}
+		shelf_farms = {k: c for k, c in shelf_farms.items() if in_crop(c["variety"])}
+		non_moving_farms = {k: c for k, c in non_moving_farms.items() if in_crop(c["variety"])}
+		order_lines = [line for line in order_lines if in_crop(line.get("variety"))]
+		ordered_set = {v for v in ordered_set if in_crop(v)}
+
 	rows = []
 	for c in cells.values():
 		if not (c["demand"] or c["planned"] or c["allocated"]):
@@ -437,6 +453,12 @@ def get_order_analysis(
 		if (ordered_set or non_moving)
 		else {},
 	}
+
+
+def _crops(crop):
+	"""{'standard', 'spray', 'fillers'} picked, or None for every crop."""
+	picked = {rose_mod.normalize_crop(v) for v in str(crop or "").split(",") if v.strip()} - {"all"}
+	return picked or None
 
 
 def _length_key(length):
