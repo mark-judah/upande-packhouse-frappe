@@ -247,7 +247,7 @@
 
     const byHar = rows.slice().sort((a, b) => b.harvested - a.harvested).slice(0, 15);
     PH.chart("#c-volume", {
-      type: "bar", labels: byHar.map((r) => r.variety),
+      type: "bar", labels: byHar.map((r) => r.variety), labelAngle: 45,
       series: [
         { label: "Harvested", data: byHar.map((r) => r.harvested), color: PH.statusColor.mute },
         { label: "Received", data: byHar.map((r) => r.received), color: PH.statusColor.signal },

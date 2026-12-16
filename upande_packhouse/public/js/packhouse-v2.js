@@ -1848,7 +1848,7 @@
 				stacked: !!o.stacked,
 				grid: { display: false },
 				border: { display: false },
-				ticks: { padding: 6, autoSkip: true, maxRotation: 0 },
+				ticks: o.labelAngle ? { padding: 6, autoSkip: false, maxRotation: o.labelAngle, minRotation: o.labelAngle } : { padding: 6, autoSkip: true, maxRotation: 0 },
 			};
 			const cfg = {
 				type: isDough ? "doughnut" : isLine ? "line" : "bar",
