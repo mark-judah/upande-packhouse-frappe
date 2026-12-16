@@ -67,8 +67,8 @@
 (function () {
   "use strict";
   const API = "upande_packhouse.api.v2.production_vs_sales.get_production_vs_sales";
-  const ytd = PH.date.preset("ytd");
-  const st = PH.state({ from: ytd[0], to: ytd[1], cls: "", q: "" });
+  const mtd = PH.date.preset("mtd");
+  const st = PH.state({ from: mtd[0], to: mtd[1], cls: "", q: "" });
   let data = null, seq = 0;
   // every class seen stays a pill, and the chosen one always shows: changing the dates never drops a filter
   const seenClasses = new Set();

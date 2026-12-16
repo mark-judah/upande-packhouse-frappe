@@ -38,7 +38,7 @@ RECENT_TTL = 2 * 3600
 @frappe.whitelist()
 def get_production_vs_sales(date_from=None, date_to=None):
 	date_to = getdate(date_to or nowdate())
-	date_from = getdate(date_from or date(date_to.year, 1, 1))
+	date_from = getdate(date_from or get_first_day(date_to))
 	if date_from > date_to:
 		return {"success": False, "error": "The start date is after the end date."}
 	days = date_diff(date_to, date_from) + 1
