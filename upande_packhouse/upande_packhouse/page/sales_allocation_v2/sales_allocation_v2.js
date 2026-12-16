@@ -645,6 +645,10 @@ frappe.pages["sales-allocation-v2"].add_styles = function () {
         }
         .ufd-sa2 .sub-variety-card:hover { border-color: var(--ink-faint); }
         .ufd-sa2.vc-dialog .sub-variety-card { cursor: default; }
+        .ufd-sa2.vc-dialog .vc-tabs { display: flex; max-width: 100%; min-width: 0; }
+        .ufd-sa2.vc-dialog .vc-tabs .location-btn { display: inline-flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 0; }
+        .ufd-sa2.vc-dialog .vc-tabs .vc-tab-txt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        .ufd-sa2.vc-dialog .vc-tabs .ds-so { flex: none; }
         .ufd-sa2.vc-dialog .vc-list { height: min(56vh, 520px); overflow-y: auto; padding-right: 4px; }
         .ufd-sa2.vc-dialog .vc-swatch { display: inline-block; width: 12px; height: 12px; border-radius: 50%; margin-right: 8px; vertical-align: -1px; box-shadow: inset 0 0 0 1px rgba(10,10,10,.15); }
         .ufd-sa2.vc-dialog .modal-dialog { margin-top: 6vh; }
@@ -2682,18 +2686,21 @@ frappe.pages["sales-allocation-v2"]._variety_cards = function (line, on_pick) {
 						"Current"
 					)}</span></div>
 				</div>`;
-			const tabs = `<div class="location-buttons vc-tabs" style="display:inline-flex;margin:4px 0 12px;">
-				<button type="button" class="location-btn" data-tab="spec">${__("Specification")}${
-				s.spec ? ` · ${esc(s.spec)}` : ""
-			} <span class="ds-so">${lists.spec.length}</span></button>
-				<button type="button" class="location-btn" data-tab="color">${__("Same colour")}${
-				s.color ? ` · ${esc(s.color)}` : ""
-			}${s.item_group ? ` · ${esc(s.item_group)}` : ""} <span class="ds-so">${
-				lists.color.length
-			}</span></button>
-				<button type="button" class="location-btn" data-tab="group">${__("Same item group")}${
-				s.group ? ` · ${esc(s.group)}` : ""
-			} <span class="ds-so">${lists.group.length}</span></button>
+			const tab_btn = (key, label, detail, count) => {
+				const full = detail ? `${label} · ${detail}` : label;
+				return `<button type="button" class="location-btn" data-tab="${key}" title="${esc(full)}"><span class="vc-tab-txt">${esc(
+					full
+				)}</span> <span class="ds-so">${count}</span></button>`;
+			};
+			const tabs = `<div class="location-buttons vc-tabs" style="margin:4px 0 12px;">
+				${tab_btn("spec", __("Specification"), s.spec || "", lists.spec.length)}
+				${tab_btn(
+					"color",
+					__("Same colour"),
+					[s.color, s.item_group].filter(Boolean).join(" · "),
+					lists.color.length
+				)}
+				${tab_btn("group", __("Same item group"), s.group || "", lists.group.length)}
 			</div>`;
 			const empty = (tab) =>
 				tab === "group"
