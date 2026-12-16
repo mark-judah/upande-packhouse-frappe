@@ -70,14 +70,14 @@
   const COLS = [
     { key: "class", label: "Class" },
     { key: "variety", label: "Variety", cls: "is-strong" },
+    { key: "area_sqm", label: "Area m²", num: true, format: (v) => (v ? n(v) : "—") },
     { key: "received", label: "Stems Received", num: true, format: n },
+    { key: "production_per_sqm", label: "Production / m²", num: true, format: (v) => dec(v, 1), sortValue: (r) => r.production_per_sqm ?? -1 },
     { key: "sold", label: "Stems Sold", num: true, format: n },
     { key: "sold_ratio", label: "Sold / Received", num: true, format: pct, sortValue: (r) => r.sold_ratio ?? -1 },
     { key: "price_per_stem", label: "Avg Price / Stem", num: true, format: (v) => usd(v, 3), sortValue: (r) => r.price_per_stem ?? -1 },
     { key: "revenue", label: "Revenue", num: true, format: (v) => usd(v, 0) },
-    { key: "production_per_sqm", label: "Production / m²", num: true, format: (v) => dec(v, 1), sortValue: (r) => r.production_per_sqm ?? -1 },
     { key: "revenue_per_sqm", label: "Revenue / m²", num: true, format: (v) => usd(v, 2), sortValue: (r) => r.revenue_per_sqm ?? -1 },
-    { key: "area_sqm", label: "Area m²", num: true, format: (v) => (v ? n(v) : "—") },
   ];
   const table = PH.table("#t-rows", { columns: COLS, rows: [], sort: { key: "revenue", dir: "desc" }, pageSize: 50, empty: "No varieties received or sold in this range" });
   PH.kpiSkeleton("#kpis", ["Stems received", "Stems sold", "Sold / received", "Revenue", "Avg price / stem", "Revenue / m²"]);
@@ -140,11 +140,16 @@
     const rows = visible(), s = st.get();
     if (!rows.length) return;
     PH.csv("production_vs_sales_" + s.from + "_" + s.to + ".csv", rows, [
-      { key: "class", label: "Class" }, { key: "variety", label: "Variety" }, { key: "received", label: "Stems Received" },
-      { key: "sold", label: "Stems Sold" }, { key: "sold_ratio", label: "Stems Sold/Stems Received" },
-      { key: "price_per_stem", label: "Average Price/Stem (USD)" }, { key: "revenue", label: "Revenue (USD)" },
-      { key: "production_per_sqm", label: "Production per sqm" }, { key: "revenue_per_sqm", label: "Revenue per sqm" },
+      { key: "class", label: "Class" },
+      { key: "variety", label: "Variety" },
       { key: "area_sqm", label: "Area (m2)" },
+      { key: "received", label: "Stems Received" },
+      { key: "production_per_sqm", label: "Production per sqm" },
+      { key: "sold", label: "Stems Sold" },
+      { key: "sold_ratio", label: "Stems Sold/Stems Received" },
+      { key: "price_per_stem", label: "Average Price/Stem (USD)" },
+      { key: "revenue", label: "Revenue (USD)" },
+      { key: "revenue_per_sqm", label: "Revenue per sqm" },
     ]);
   });
 
