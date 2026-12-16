@@ -1,6 +1,18 @@
 {% extends "templates/web.html" %}
 {% block title %}Production vs Sales · Packhouse{% endblock %}
 {% block page_content %}
+<style>
+  .pvs-var{border-bottom:1px solid var(--hairline)}
+  .pvs-var summary{display:flex;align-items:center;gap:12px;padding:12px 4px;cursor:pointer;list-style:none;font:500 14px var(--sans)}
+  .pvs-var summary::-webkit-details-marker{display:none}
+  .pvs-var summary::before{content:"›";display:inline-block;width:12px;color:var(--ink-mute);transition:transform .15s}
+  .pvs-var[open] summary::before{transform:rotate(90deg)}
+  .pvs-var__name{flex:1;font-weight:600}
+  .pvs-var__cls{color:var(--ink-mute);font-size:12px}
+  .pvs-var__stems{font-variant-numeric:tabular-nums;min-width:110px;text-align:right}
+  .pvs-var__body{padding:0 4px 14px 28px}
+  .pvs-var__more{color:var(--ink-mute);font-size:12px;padding-top:8px}
+</style>
 {% include "upande_packhouse/templates/includes/packhouse_v2/shell_start.html" %}
 
 <header class="ph-head">
@@ -16,7 +28,7 @@
 
 <div class="ph-filters">
   <div class="ph-pills" id="f-class" aria-label="Class"></div>
-  <input class="ph-input" id="f-q" type="search" placeholder="Search varieties" aria-label="Search varieties">
+  <select class="ph-select" id="f-q" aria-label="Variety"><option value="">All varieties</option></select>
   <div class="ph-filters__spacer"></div>
   <select class="ph-select" id="f-month" aria-label="Month"><option value="">Month</option></select>
   <div class="ph-pills" id="f-preset">
@@ -85,7 +97,21 @@
     st.set({ from: f, to: t > PH.date.today() ? PH.date.today() : t });
   });
   paintMonth();
-  PH.bindSearch("#f-q", st, "q");
+  const varSel = PH.$("#f-q");
+  const seenVarieties = new Map();
+  function paintVarieties() {
+    const s = st.get();
+    (data ? data.rows : []).forEach((r) => seenVarieties.set(r.item_code, r.variety));
+    if (s.q && !seenVarieties.has(s.q)) seenVarieties.set(s.q, s.q);
+    const list = [...seenVarieties].sort((a, b) => a[1].localeCompare(b[1]));
+    if (varSel.options.length !== list.length + 1) {
+      varSel.innerHTML = '<option value="">All varieties</option>' + list.map(([c, v]) => `<option value="${PH.esc(c)}">${PH.esc(v)}</option>`).join("");
+    }
+    varSel.value = s.q || "";
+    varSel.dispatchEvent(new Event("change"));
+  }
+  varSel.addEventListener("change", () => { if ((varSel.value || "") !== (st.get().q || "")) st.set({ q: varSel.value }); });
+  PH.searchSelect(varSel, { placeholder: "Search varieties" });
   PH.$("#f-class").addEventListener("click", (e) => {
     const b = e.target.closest("button[data-value]");
     if (b) st.set({ cls: b.dataset.value });
@@ -114,8 +140,55 @@
   PH.kpiSkeleton("#kpis", ["Harvested", "Received", "Quarantine", "Shelved", "Sold", "Revenue"]);
 
   function visible() {
-    const s = st.get(), q = (s.q || "").trim().toLowerCase();
-    return (data ? data.rows : []).filter((r) => (!s.cls || r.class === s.cls) && (!q || r.variety.toLowerCase().includes(q) || r.item_code.toLowerCase().includes(q)));
+    const s = st.get();
+    return (data ? data.rows : []).filter((r) => (!s.cls || r.class === s.cls) && (!s.q || r.item_code === s.q));
+  }
+
+  // a tile opens its stage: the varieties in it, each folding open to the buckets behind its stems
+  const BUCKETS = "upande_packhouse.api.v2.production_vs_sales.get_stage_buckets";
+  const BUCKET_COLS = {
+    harvested: [["bucket", "Bucket"], ["date", "Harvested"], ["farm", "Farm"], ["stems", "Stems"], ["entry", "Entry"]],
+    received: [["bucket", "Bucket"], ["date", "Received"], ["farm", "Farm"], ["entry_type", "Type"], ["stems", "Stems"], ["entry", "Entry"]],
+    quarantine: [["bucket", "Bucket"], ["date", "Received"], ["farm", "Farm"], ["stems", "Stems"], ["entry", "Entry"]],
+    shelved: [["bucket", "Bucket"], ["date", "Shelved"], ["farm", "Farm"], ["shelf", "Shelf"], ["harvest_date", "Harvested"], ["stems", "Stems"]],
+    sold: [["bucket", "Bucket"], ["date", "Delivery"], ["farm", "Farm"], ["sales_order", "Order"], ["customer", "Customer"], ["stems", "Stems"], ["issued", "Issued"]],
+  };
+  function bucketCell(stage, k, r) {
+    const v = r[k];
+    if (v == null || v === "") return "—";
+    if (k === "stems") return n(v);
+    if (k === "date" || k === "harvest_date") return PH.esc(PH.fmt.date(v, true));
+    if (k === "issued") return v ? "Yes" : "No";
+    if (k === "entry") return `<a href="/app/stock-entry/${encodeURIComponent(v)}" target="_blank">${PH.esc(v)}</a>`;
+    if (k === "sales_order") return `<a href="/app/sales-order/${encodeURIComponent(v)}" target="_blank">${PH.esc(v)}</a>`;
+    if (k === "bucket") return `<a href="/packhouse-dashboard-v2/bucket-journey-v2?bucket=${encodeURIComponent(v)}" target="_blank">${PH.esc(v)}</a>`;
+    return PH.esc(v);
+  }
+  function openStage(stage, label, rows) {
+    const s = st.get();
+    const list = rows.filter((r) => r[stage] > 0).sort((a, b) => b[stage] - a[stage]);
+    const body = document.createElement("div");
+    body.className = "pvs-stage";
+    body.innerHTML = list.length
+      ? list.map((r, i) => `<details class="pvs-var" data-i="${i}"><summary><span class="pvs-var__name">${PH.esc(r.variety)}</span><span class="pvs-var__cls">${PH.esc(r.class)}</span><span class="pvs-var__stems">${n(r[stage])} stems</span></summary><div class="pvs-var__body"></div></details>`).join("")
+      : '<div class="ph-empty">Nothing at this stage</div>';
+    body.addEventListener("toggle", (e) => {
+      const d = e.target;
+      if (!d.open || d.dataset.loaded) return;
+      d.dataset.loaded = "1";
+      const r = list[+d.dataset.i], box = d.querySelector(".pvs-var__body");
+      PH.set(box, '<div class="ph-skel" style="height:80px"></div>');
+      PH.call(BUCKETS, { stage, item_code: r.item_code, date_from: s.from, date_to: s.to })
+        .then((m) => {
+          if (!m.rows.length) return PH.set(box, '<div class="ph-empty">No buckets</div>');
+          const cols = BUCKET_COLS[stage];
+          PH.set(box, `<div class="ph-table-wrap"><table class="ph-table"><thead><tr>${cols.map(([k, l]) => `<th${k === "stems" ? ' class="num"' : ""}>${l}</th>`).join("")}</tr></thead><tbody>${m.rows
+            .map((b) => `<tr>${cols.map(([k]) => `<td${k === "stems" ? ' class="num"' : ""}>${bucketCell(stage, k, b)}</td>`).join("")}</tr>`)
+            .join("")}</tbody></table></div>${m.truncated ? `<div class="pvs-var__more">First ${m.rows.length} of ${n(m.total)}</div>` : ""}`);
+        })
+        .catch((err) => { delete d.dataset.loaded; PH.error(box, err.message); });
+    }, true);
+    PH.modal({ title: label, sub: PH.date.label(s.from, s.to) + " · " + PH.fmt.plural(list.length, "variety", "varieties"), body, size: "lg", drawer: true });
   }
 
   function load() {
@@ -131,6 +204,7 @@
   function render() {
     if (!data) return;
     const s = st.get(), rows = visible();
+    paintVarieties();
     data.rows.forEach((r) => r.class && seenClasses.add(r.class));
     if (s.cls) seenClasses.add(s.cls);
     const classes = [...seenClasses].sort();
@@ -141,11 +215,11 @@
     const har = sum("harvested"), rec = sum("received"), qua = sum("quarantine"), shl = sum("shelved"), sold = sum("sold"), rev = sum("revenue");
     const of = (v, base) => (base ? Math.round((100 * v) / base) + "% of " : "");
     PH.kpis("#kpis", [
-      { label: "Harvested", value: PH.fmt.compact(har), unit: PH.fmt.plural(rows.length, "variety", "varieties"), title: n(har) + " stems", dark: true },
-      { label: "Received", value: PH.fmt.compact(rec), unit: of(rec, har) + "harvested", title: n(rec) + " stems" },
-      { label: "Quarantine", value: PH.fmt.compact(qua), unit: of(qua, rec) + "received", title: n(qua) + " stems" },
-      { label: "Shelved", value: PH.fmt.compact(shl), unit: of(shl, rec) + "received", title: n(shl) + " stems" },
-      { label: "Sold", value: PH.fmt.compact(sold), unit: of(sold, rec) + "received", title: n(sold) + " stems" },
+      { onClick: () => openStage("harvested", "Harvested", rows), label: "Harvested", value: PH.fmt.compact(har), unit: PH.fmt.plural(rows.length, "variety", "varieties"), title: n(har) + " stems", dark: true },
+      { onClick: () => openStage("received", "Received", rows), label: "Received", value: PH.fmt.compact(rec), unit: of(rec, har) + "harvested", title: n(rec) + " stems" },
+      { onClick: () => openStage("quarantine", "Quarantine", rows), label: "Quarantine", value: PH.fmt.compact(qua), unit: of(qua, rec) + "received", title: n(qua) + " stems" },
+      { onClick: () => openStage("shelved", "Shelved", rows), label: "Shelved", value: PH.fmt.compact(shl), unit: of(shl, rec) + "received", title: n(shl) + " stems" },
+      { onClick: () => openStage("sold", "Sold", rows), label: "Sold", value: PH.fmt.compact(sold), unit: of(sold, rec) + "received", title: n(sold) + " stems" },
       { label: "Revenue", value: "$" + PH.fmt.compact(rev), unit: sold ? usd(rev / sold, 3) + " a stem" : "USD", title: usd(rev, 0) },
     ]);
     PH.text("#sub", PH.date.label(s.from, s.to) + " · " + PH.fmt.plural(rows.length, "variety", "varieties"));

@@ -272,3 +272,88 @@ def _class_of(item_group):
 			return group
 		group = parent
 	return item_group or ""
+
+
+# ----------------------------------------------------------------------------------------------- buckets
+
+BUCKET_LIMIT = 500
+
+
+@frappe.whitelist()
+def get_stage_buckets(stage, item_code, date_from, date_to):
+	"""One variety's buckets at one stage over the range, as the tiles count them: [{bucket, date, farm, stems, ...}],
+	newest first, at most BUCKET_LIMIT (with the full count)."""
+	date_from, date_to = getdate(date_from), getdate(date_to)
+	reader = {
+		"harvested": lambda: _entry_buckets(("Harvesting",), item_code, date_from, date_to),
+		"received": lambda: _entry_buckets(RECEIVED_TYPES, item_code, date_from, date_to),
+		"quarantine": lambda: _entry_buckets((QUARANTINE_TYPE,), item_code, date_from, date_to),
+		"shelved": lambda: _shelved_buckets(item_code, date_from, date_to),
+		"sold": lambda: _sold_buckets(item_code, date_from, date_to),
+	}.get(stage)
+	if not reader:
+		return {"success": False, "error": "Unknown stage."}
+	frappe.db.sql("SET SESSION SQL_BIG_SELECTS = 1")
+	rows = reader()
+	return {
+		"success": True,
+		"rows": rows[:BUCKET_LIMIT],
+		"total": len(rows),
+		"truncated": len(rows) > BUCKET_LIMIT,
+	}
+
+
+def _entry_buckets(types, item_code, date_from, date_to):
+	return frappe.db.sql(
+		"""SELECT STRAIGHT_JOIN COALESCE(NULLIF(sed.custom_bucket_id, ''), se.custom_bucket_id) AS bucket,
+			se.posting_date AS date, se.farm, se.stock_entry_type AS entry_type, se.name AS entry,
+			SUM(sed.transfer_qty) AS stems
+		FROM `tabStock Entry` se FORCE INDEX (stock_entry_type_docstatus_posting_date_index)
+		INNER JOIN `tabStock Entry Detail` sed ON sed.parent = se.name
+		WHERE se.stock_entry_type IN %(types)s AND se.docstatus = 1 AND se.posting_date BETWEEN %(f)s AND %(t)s
+			AND sed.item_code = %(item)s
+		GROUP BY se.name, bucket
+		ORDER BY se.posting_date DESC, se.posting_time DESC""",
+		{"types": tuple(types), "f": date_from, "t": date_to, "item": item_code},
+		as_dict=True,
+	)
+
+
+def _shelved_buckets(item_code, date_from, date_to):
+	if not frappe.db.exists("DocType", "Shelving Log"):
+		return []
+	return frappe.db.sql(
+		"""SELECT bucket_id AS bucket, DATE(shelved_on) AS date, farm, shelf, harvest_date, stem_qty AS stems,
+			shelved_by
+		FROM (
+			SELECT sl.*, ROW_NUMBER() OVER (PARTITION BY sl.bucket_id, sl.harvest_date ORDER BY sl.shelved_on) AS n
+			FROM `tabShelving Log` sl
+			WHERE sl.shelved_on BETWEEN %(back)s AND %(t)s AND IFNULL(sl.bucket_id, '') != ''
+				AND sl.variety = %(item)s
+		) cycles WHERE n = 1 AND shelved_on >= %(f)s
+		ORDER BY shelved_on DESC""",
+		{
+			"back": f"{add_days(date_from, -SHELF_LOOKBACK_DAYS)} 00:00:00",
+			"f": f"{date_from} 00:00:00",
+			"t": f"{date_to} 23:59:59",
+			"item": item_code,
+		},
+		as_dict=True,
+	)
+
+
+def _sold_buckets(item_code, date_from, date_to):
+	"""The buckets picked for the variety's lines on orders delivered in the range (their pick lists)."""
+	return frappe.db.sql(
+		"""SELECT pli.bucket, so.delivery_date AS date, o.farm, so.name AS sales_order, so.customer_name AS customer,
+			SUM(pli.stock_qty) AS stems, MAX(IF(pli.issued = 1 OR pli.issued_offline = 1, 1, 0)) AS issued
+		FROM `tabSales Order` so
+		INNER JOIN `tabSales Order Item` soi ON soi.parent = so.name AND soi.item_code = %(item)s
+		INNER JOIN `tabPick List Item` pli ON pli.sales_order_item = soi.name
+		INNER JOIN `tabOrder Pick List` o ON o.name = pli.parent AND o.docstatus < 2
+		WHERE so.docstatus = 1 AND so.delivery_date BETWEEN %(f)s AND %(t)s AND IFNULL(pli.bucket, '') != ''
+		GROUP BY pli.bucket, so.name, o.farm
+		ORDER BY so.delivery_date DESC, so.name""",
+		{"f": date_from, "t": date_to, "item": item_code},
+		as_dict=True,
+	)
