@@ -391,6 +391,7 @@ scheduler_events = {
 	],
 	# Safety net for not-found marks written by a path with no hook (Bucket Watchlist).
 	"hourly": [
+		"upande_packhouse.api.v2.production_vs_sales.warm_current_month",
 		"upande_packhouse.api.v2.rt_watchlist.hourly_sync",
 		# every variety with Quality B stock is listed on the webstore
 		"upande_packhouse.quality_b.ensure_webstore_products",

@@ -1,15 +1,18 @@
 # Copyright (c) 2026, Upande and contributors
 # For license information, please see license.txt
-"""Production vs Sales (www/production-vs-sales-v2.html): per flower variety, stems received at the packhouse
-against stems sold, the revenue they made, and both per square metre of the variety's greenhouses.
+"""Production vs Sales (www/production-vs-sales-v2.html): per flower variety, its stems along the way -- harvested,
+received, quarantined, shelved, sold -- the revenue they made, and production and revenue per square metre.
 
-- received: submitted Receiving and Late Receipt Stock Entries, by posting date
+- harvested: submitted Harvesting Stock Entries, by posting date (core/harvest's definition)
+- received: submitted Receiving, Late Receipt and Receiving Quarantined Stock Entries, by posting date
+- quarantine: submitted Receiving Quarantined Stock Entries, by posting date
+- shelved: Shelving Log, each bucket's first shelving for a harvest, by shelving date
 - sold / revenue: submitted Sales Orders, by delivery date; revenue in USD, from company currency at the USD rate
   of the range's last day
 - area: the variety's planted m2 across greenhouses (upande_production's Greenhouse Variety)
 
-A year of receiving is a big read, so it is summed a month at a time: a past month is kept a day (warmed each
-night), the current month and part months ten minutes.
+A year of these is a big read, so they are summed a month at a time: a past month is kept a day (warmed each
+night), the current month two hours (re-read every hour), part months of a custom range two hours.
 """
 
 from collections import defaultdict
@@ -20,12 +23,16 @@ from frappe.utils import add_days, add_months, date_diff, flt, get_first_day, ge
 
 from upande_packhouse.api.v2.core import rose as rose_core
 
-RECEIVED_TYPES = ("Receiving", "Late Receipt")
+QUARANTINE_TYPE = "Receiving Quarantined"
+RECEIVED_TYPES = ("Receiving", "Late Receipt", QUARANTINE_TYPE)
+STAGES = ("harvested", "received", "quarantine", "shelved")
+#: a harvest's first shelving is looked for this far before the month (a bucket's cycle is far shorter)
+SHELF_LOOKBACK_DAYS = 30
 REVENUE_CURRENCY = "USD"
 FLOWERS_ROOT = "Cut Flowers"
-CACHE_KEY = "upande_packhouse:pvs_received"
+CACHE_KEY = "upande_packhouse:pvs_stages"
 PAST_MONTH_TTL = 24 * 3600
-RECENT_TTL = 600
+RECENT_TTL = 2 * 3600
 
 
 @frappe.whitelist()
@@ -37,11 +44,12 @@ def get_production_vs_sales(date_from=None, date_to=None):
 	days = date_diff(date_to, date_from) + 1
 
 	flowers = set(_flower_items())
-	received = _received(date_from, date_to)
+	stages = _stages(date_from, date_to)
+	received = stages["received"]
 	sold, revenue = _sales(date_from, date_to)
 	area = _area()
 
-	codes = {c for c in flowers if received.get(c) or sold.get(c)}
+	codes = {c for c in flowers if sold.get(c) or any(stages[k].get(c) for k in STAGES)}
 	items = {
 		i.name: i
 		for i in frappe.get_all(
@@ -62,7 +70,10 @@ def get_production_vs_sales(date_from=None, date_to=None):
 				"class": _class_of(item.item_group),
 				"item_code": code,
 				"variety": item.item_name or code,
+				"harvested": round(stages["harvested"].get(code, 0.0)),
 				"received": round(stems_in),
+				"quarantine": round(stages["quarantine"].get(code, 0.0)),
+				"shelved": round(stages["shelved"].get(code, 0.0)),
 				"sold": round(stems_out),
 				"sold_ratio": (stems_out / stems_in) if stems_in else None,
 				"price_per_stem": (money / stems_out) if stems_out else None,
@@ -91,15 +102,16 @@ def _flower_items():
 	return frappe.get_all("Item", filters={"item_group": ["in", groups]}, pluck="name")
 
 
-# ----------------------------------------------------------------------------------------------- received
+# ----------------------------------------------------------------------------------------------- stages
 
 
-def _received(date_from, date_to):
-	"""{item: stems received} over the range, summed from month pieces."""
-	total = defaultdict(float)
+def _stages(date_from, date_to):
+	"""{stage: {item: stems}} over the range, summed from month pieces."""
+	total = {stage: defaultdict(float) for stage in STAGES}
 	for start, end in _pieces(date_from, date_to):
-		for item, stems in _received_piece(start, end).items():
-			total[item] += stems
+		for stage, by_item in _stage_piece(start, end).items():
+			for item, stems in by_item.items():
+				total[stage][item] += stems
 	return total
 
 
@@ -113,32 +125,69 @@ def _pieces(date_from, date_to):
 	return out
 
 
-def _received_piece(start, end):
+def _stage_piece(start, end):
 	whole_month = start == getdate(get_first_day(start)) and end == getdate(get_last_day(start))
 	past = end < getdate(get_first_day(nowdate()))
 	key = f"{CACHE_KEY}:{start}:{end}"
 	cached = frappe.cache.get_value(key)
 	if cached is not None:
 		return cached
-	stems = _read_received(start, end)
+	frappe.db.sql("SET SESSION SQL_BIG_SELECTS = 1")
+	stems = {
+		"harvested": _read_harvested(start, end),
+		**_read_received(start, end),
+		"shelved": _read_shelved(start, end),
+	}
 	frappe.cache.set_value(
 		key, stems, expires_in_sec=PAST_MONTH_TTL if (whole_month and past) else RECENT_TTL
 	)
 	return stems
 
 
+def _read_harvested(start, end):
+	from upande_packhouse.api.v2.core import harvest
+
+	return {r["item_code"]: flt(r["stems"]) for r in harvest.harvest(date_from=start, date_to=end)}
+
+
 def _read_received(start, end):
-	frappe.db.sql("SET SESSION SQL_BIG_SELECTS = 1")
-	out = defaultdict(float)
-	for item, stems in frappe.db.sql(
-		"""SELECT STRAIGHT_JOIN sed.item_code, SUM(sed.transfer_qty)
+	"""{"received": {item: stems}, "quarantine": {item: stems}}: a quarantined receipt is received too."""
+	received, quarantine = defaultdict(float), defaultdict(float)
+	for item, entry_type, stems in frappe.db.sql(
+		"""SELECT STRAIGHT_JOIN sed.item_code, se.stock_entry_type, SUM(sed.transfer_qty)
 		FROM `tabStock Entry` se FORCE INDEX (stock_entry_type_docstatus_posting_date_index)
 		INNER JOIN `tabStock Entry Detail` sed ON sed.parent = se.name
 		WHERE se.stock_entry_type IN %(types)s AND se.docstatus = 1 AND se.posting_date BETWEEN %(f)s AND %(t)s
-		GROUP BY sed.item_code""",
+		GROUP BY sed.item_code, se.stock_entry_type""",
 		{"types": RECEIVED_TYPES, "f": start, "t": end},
 	):
-		out[item] += flt(stems)
+		received[item] += flt(stems)
+		if entry_type == QUARANTINE_TYPE:
+			quarantine[item] += flt(stems)
+	return {"received": dict(received), "quarantine": dict(quarantine)}
+
+
+def _read_shelved(start, end):
+	"""Stems shelved: each bucket's first shelving for a harvest (Shelving Log's bucket + harvest date), so a move
+	between shelves or a remote transfer is not counted again, nor a cycle that began the month before."""
+	if not frappe.db.exists("DocType", "Shelving Log"):
+		return {}
+	out = defaultdict(float)
+	for variety, stems in frappe.db.sql(
+		"""SELECT variety, SUM(stem_qty) FROM (
+			SELECT sl.variety, sl.stem_qty, sl.shelved_on,
+				ROW_NUMBER() OVER (PARTITION BY sl.bucket_id, sl.harvest_date ORDER BY sl.shelved_on) AS n
+			FROM `tabShelving Log` sl
+			WHERE sl.shelved_on BETWEEN %(back)s AND %(t)s AND IFNULL(sl.bucket_id, '') != ''
+		) cycles WHERE n = 1 AND shelved_on >= %(f)s GROUP BY variety""",
+		{
+			"back": f"{add_days(start, -SHELF_LOOKBACK_DAYS)} 00:00:00",
+			"f": f"{start} 00:00:00",
+			"t": f"{end} 23:59:59",
+		},
+	):
+		if variety:
+			out[variety] += flt(stems)
 	return dict(out)
 
 
@@ -147,8 +196,18 @@ def warm_received():
 	today = getdate(nowdate())
 	month = date(today.year, 1, 1)
 	while month < getdate(get_first_day(today)):
-		_received_piece(month, getdate(get_last_day(month)))
+		_stage_piece(month, getdate(get_last_day(month)))
 		month = getdate(add_months(month, 1))
+	warm_current_month()
+
+
+def warm_current_month():
+	"""Hourly: this month so far read again, so the page shows the last hour's harvest and receiving at once."""
+	today = getdate(nowdate())
+	start = getdate(get_first_day(today))
+	for end in {today, getdate(get_last_day(today))}:
+		frappe.cache.delete_value(f"{CACHE_KEY}:{start}:{end}")
+		_stage_piece(start, end)
 
 
 # ----------------------------------------------------------------------------------------------- sales
