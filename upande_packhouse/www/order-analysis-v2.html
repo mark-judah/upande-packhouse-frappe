@@ -87,6 +87,14 @@
   @media (max-width:1300px){ #kpis.ph-kpis{grid-template-columns:repeat(3,minmax(0,1fr))} }
   .oa-pick{margin-left:auto}
   .oa-pick .ph-ss{max-width:300px;min-width:200px}
+  /* tables scroll inside their own box so the column titles stay in view (the length pivot's two title rows
+     stacked); the first column stays put across */
+  #t-view .ph-table-wrap{max-height:calc(100vh - 140px);overflow:auto}
+  .ph-overlay .ph-table-wrap{max-height:calc(100vh - 220px);overflow:auto}
+  .oa-pivot thead th{position:sticky;top:0;z-index:2;background:var(--surface-2)}
+  .oa-pivot thead tr:first-child th{height:36px;box-sizing:border-box}
+  .oa-pivot thead tr:nth-child(2) th{top:36px}
+  .oa-pivot thead th:first-child{left:0;z-index:3}
   .oa-week{position:relative;display:inline-flex}
   .oa-week .ph-ac__menu{min-width:290px;left:auto;right:0}
   #oa-stages.is-loading .ow-an-card{pointer-events:none}
