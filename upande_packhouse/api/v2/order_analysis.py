@@ -20,6 +20,7 @@ Sources (the same numbers the other pages show, merged by variety and length)
 A range of delivery days adds each day's figures up; opening stock is the first harvest day's.
 """
 
+from collections import defaultdict
 from datetime import timedelta
 from typing import Any
 
@@ -201,6 +202,29 @@ def get_order_analysis(
 	ordered = sorted({k[0] for k, c in cells.items() if c["demand"] or c["planned"] or c["allocated"]})
 	# non-moving: usable stock of the varieties nobody ordered for these dates, per variety and length
 	non_moving = {}
+	# the same per shelf farm and age, for the Non-moving drill-down's own filters; an ordered variety's free
+	# buckets wait there until its surplus is known
+	non_moving_farms = {}
+	cell_free = defaultdict(list)
+
+	def non_moving_at(variety, length, farm, age, stems):
+		key = (variety, length, farm or "", int(age or 0))
+		n = non_moving_farms.setdefault(
+			key,
+			{
+				"variety": variety,
+				"length": length,
+				"farm": farm or "",
+				"age": int(age or 0),
+				"stems": 0.0,
+				"buckets": 0,
+				"oldest_days": 0,
+			},
+		)
+		n["stems"] += stems
+		n["buckets"] += 1
+		n["oldest_days"] = max(n["oldest_days"], int(age or 0))
+
 	# on the shelves: every stem in scope, ordered or not, per variety and length, by what it can be: sellable
 	# (non-moving is part of it), past its discard age, held on a discard request, or past the farm's allocation age
 	shelf = {}
@@ -293,6 +317,9 @@ def get_order_analysis(
 					if frappe.utils.flt(r.free) > 0:
 						c["buckets"] += 1
 						c["oldest_days"] = max(c["oldest_days"], int(r.age_days or 0))
+						cell_free[(r.variety, length)].append(
+							(int(r.age_days or 0), r.shelf_farm, frappe.utils.flt(r.free))
+						)
 			elif usable and frappe.utils.flt(r.free) > 0:
 				# its free stems only: stems allocated to another day's orders are moving
 				n = non_moving.setdefault(
@@ -302,6 +329,7 @@ def get_order_analysis(
 				n["stems"] += frappe.utils.flt(r.free)
 				n["buckets"] += 1
 				n["oldest_days"] = max(n["oldest_days"], int(r.age_days or 0))
+				non_moving_at(r.variety, length, r.shelf_farm, r.age_days, frappe.utils.flt(r.free))
 
 	# what each order line still has to get, line by line: one order's allocation never covers another's
 	for c in cells.values():
@@ -330,6 +358,14 @@ def get_order_analysis(
 				n["stems"] += over
 				n["buckets"] += c["buckets"]
 				n["oldest_days"] = max(n["oldest_days"], c["oldest_days"])
+				# where the surplus sits: the orders take the oldest stems first (FIFO), so it is the freshest
+				left = over
+				for age, farm, free in sorted(cell_free[(c["variety"], c["length"])], key=lambda x: x[0]):
+					if left <= 0.5:
+						break
+					take = min(free, left)
+					non_moving_at(c["variety"], c["length"], farm, age, take)
+					left -= take
 
 	rows = []
 	for c in cells.values():
@@ -377,6 +413,7 @@ def get_order_analysis(
 		),
 		"shelf": sorted(shelf.values(), key=lambda n: (-n["stems"], n["variety"], _length_key(n["length"]))),
 		"shelf_farms": list(shelf_farms.values()),
+		"non_moving_farms": list(non_moving_farms.values()),
 		"discarded": _discarded_today(scope),
 		"opls": [
 			{**o, "varieties": len(o["varieties"]), "orders": len(o["orders"])}
@@ -442,7 +479,6 @@ def _supply(cell, cells, from_date, to_date, region, farm):
 
 	# the Production forecast for each harvest day: the week's forecast for the farms in scope, shared over its seven
 	# days and split by each length's share of the variety's lengths (allocation_playground.expected_detail's rule)
-	from collections import defaultdict
 
 	from upande_packhouse.api.v2.allocation_playground import (
 		_forecast_rows_for,
