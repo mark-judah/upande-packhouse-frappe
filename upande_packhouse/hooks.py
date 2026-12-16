@@ -209,6 +209,8 @@ webstore_packing_board = "upande_packhouse.api.webstore_portal.packing_board"
 webstore_last_delivery_date = "upande_packhouse.quality_b.webstore_last_delivery_date"
 # orders placed on the webstore are submitted (Production Settings): no quotations from the basket
 webstore_submits_orders = "upande_packhouse.quality_b.webstore_submits_orders"
+# ... in the checkout request, so the buyer sees why when one cannot be submitted
+webstore_submit_order = "upande_packhouse.quality_b.webstore_submit_order"
 
 before_install = "upande_packhouse.install.before_install"
 before_migrate = "upande_packhouse.install.before_migrate"

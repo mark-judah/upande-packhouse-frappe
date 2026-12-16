@@ -285,6 +285,9 @@ def after_insert(doc, method=None):
 		return
 	if not cint(frappe.get_cached_doc("Production Settings").get("quality_b_auto_submit")):
 		return
+	if frappe.flags.webstore_submits_inline:
+		# webstore checkout submits it itself (webstore_submit_order) and shows the buyer why if it cannot
+		return
 	try:
 		frappe.enqueue(
 			"upande_packhouse.quality_b.submit_placed_order",
@@ -430,11 +433,44 @@ def _merge_submitted(doc, rows):
 		stems = frappe.db.get_value("Sales Order Item", name, "stock_qty")
 		frappe.db.set_value("Sales Order Item", name, "custom_ordered_quantity", stems)
 	doc = frappe.get_doc("Sales Order", doc.name)
+	_store_stem_totals(doc)
 	try:
 		make_pick_lists(doc, top_up=True)
 	except Exception:
 		# the stems are on the order: the sales team allocates what Grade B could not cover
 		frappe.log_error(f"Quality B order {doc.name}: added stems not allocated", frappe.get_traceback())
+
+
+def webstore_submit_order(sales_order):
+	"""upande_webstore's `webstore_submit_order` hook: submit a just-placed Quality B order in the checkout request.
+	Returns None once submitted, else why not: the order stays a draft for the sales team and the buyer is told."""
+	doc = frappe.get_doc("Sales Order", sales_order)
+	if doc.docstatus != 0 or not is_quality_b(doc):
+		return None
+	frappe.db.savepoint("webstore_submit")
+	try:
+		doc.flags.ignore_permissions = True
+		doc.submit()
+		return None
+	except Exception as e:
+		frappe.db.rollback(save_point="webstore_submit")
+		frappe.log_error(f"Quality B order {sales_order} not submitted", frappe.get_traceback())
+		frappe.clear_messages()
+		return frappe.utils.strip_html(str(e)) or _("The order could not be submitted.")
+
+
+def _store_stem_totals(doc):
+	"""Update Items saves the order without our before_validate: its stem totals are written here."""
+	from upande_packhouse.sales_order_engine import _set_order_summary
+
+	doc.custom_ordered_stems = 0 if doc.meta.has_field("custom_ordered_stems") else None
+	_set_order_summary(doc)
+	for line in doc.items:
+		if line.meta.has_field("custom_total_stems"):
+			line.db_set("custom_total_stems", line.custom_total_stems, update_modified=False)
+	for f in ("custom_total_stems", "custom_total_boxes", "custom_ordered_stems"):
+		if doc.meta.has_field(f):
+			doc.db_set(f, doc.get(f), update_modified=False)
 
 
 def submit_placed_order(sales_order):
