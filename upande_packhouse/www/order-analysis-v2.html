@@ -104,6 +104,14 @@
   .oa-pivot thead tr:nth-child(2) th:first-child{left:auto}
   .oa-pivot tbody td:first-child{z-index:1}
   .oa-pivot tfoot td:first-child{left:0;z-index:3;background:var(--surface)}
+  /* in a pop-up the first column scrolls with the rest (a pinned one covered the next column), every cell of a
+     row on one background, an opened order's or mix's lines on one light tint across */
+  .ph-overlay .oa-pivot thead th,.ph-overlay .oa-pivot thead th:first-child{left:auto;background:var(--surface-2);color:var(--ink-mute)}
+  .ph-overlay .oa-pivot tbody td:first-child{position:static;background:transparent}
+  .ph-overlay .oa-pivot tfoot td,.ph-overlay .oa-pivot tfoot td:first-child{left:auto;background:var(--surface-2);color:var(--ink)}
+  .ph-overlay .oa-pivot tr.oa-var td{background:var(--surface-2);color:var(--ink)}
+  .ph-overlay .oa-pivot tr.oa-child td{background:var(--surface);color:var(--ink-3)}
+  .oa-caret{color:var(--ink-3)}
   .oa-mix-why{white-space:normal;min-width:200px}
   .oa-mix-why .oa-short{display:inline-block;margin-right:8px}
   /* Mixes short fits the pop-up: its text wraps instead of pushing columns off the side */
@@ -112,6 +120,10 @@
   .oa-mixtbl th,.oa-mixtbl > * > tr > :is(:nth-child(4),:nth-child(5),:nth-child(7)),.oa-mixtbl > tfoot td{white-space:nowrap}
   .oa-mixtbl > tbody > tr > td:first-child{min-width:150px}
   .oa-mix-why{min-width:0}
+  /* the per order / per mix tables wrap their names to fit the pop-up; figures and titles stay on one line */
+  .oa-wrap{width:100%}
+  .oa-wrap td{white-space:normal;overflow-wrap:normal}
+  .oa-wrap th,.oa-wrap td:nth-last-child(-n+4){white-space:nowrap}
   .oa-mixparts{margin:4px 0 10px 22px;width:calc(100% - 22px)}
   .oa-mixparts thead th{position:static;background:transparent}
   .oa-mixparts td:first-child,.oa-mixparts th:first-child{position:static;background:transparent}
@@ -776,11 +788,11 @@
       const cell = (x) => num.map(([f]) => `<td>${x[f] ? n(x[f]) : ""}</td>`).join("");
       const tot = Object.fromEntries(num.map(([f]) => [f, list.reduce((t, g) => t + (g[f] || 0), 0)]));
       const head = (g) => cols.map((c) => `<td>${PH.esc(c.format ? c.format(g[c.key]) : c.num ? n(g[c.key]) : g[c.key] || "")}</td>`).join("");
-      return list.length ? `<div class="ph-table-wrap"><table class="ph-table ph-table--compact oa-pivot">
+      return list.length ? `<div class="ph-table-wrap"><table class="ph-table ph-table--compact oa-pivot oa-wrap">
         <thead><tr>${cols.map((c) => `<th>${PH.esc(c.label)}</th>`).join("")}${num.map(([, l]) => `<th>${l}</th>`).join("")}</tr></thead>
         <tbody>${list.map((g) => { const on = open === g.key;
           return `<tr class="oa-var oa-fold" data-key="${PH.esc(g.key)}">${head(g).replace("<td>", `<td><span class="oa-caret">${on ? "▾" : "▸"}</span>`)}${cell(g)}</tr>`
-            + (on ? g.items.slice().sort((a, b) => b[k] - a[k]).map((l) => `<tr><td colspan="${cols.length}"><span class="oa-sub"><span class="oa-v">${dot(l.variety)}${PH.esc(l.variety)}</span> <span class="oa-len">${PH.esc(l.length || "No length")}</span></span></td>${cell(l)}</tr>`).join("") : "");
+            + (on ? g.items.slice().sort((a, b) => b[k] - a[k]).map((l) => `<tr class="oa-child"><td colspan="${cols.length}"><span class="oa-sub"><span class="oa-v">${dot(l.variety)}${PH.esc(l.variety)}</span> <span class="oa-len">${PH.esc(l.length || "No length")}</span></span></td>${cell(l)}</tr>`).join("") : "");
         }).join("")}</tbody>
         <tfoot><tr><td colspan="${cols.length}">Total · ${PH.fmt.plural(list.length, view === "mix" ? "mix" : "order", view === "mix" ? "mixes" : "orders")}</td>${cell(tot)}</tr></tfoot>
       </table></div>` : `<div class="ph-empty"><div class="ph-empty__text">${view === "mix" ? "No mixes" : "Nothing here"}</div></div>`;
