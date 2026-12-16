@@ -2141,6 +2141,8 @@
 				for (const s of Array.from(n.querySelectorAll("script"))) await runScript(s);
 		}
 	}
+	/** Open another page of the dashboard in place, as a sidebar click does (a page's own tabs). */
+	PH.go = (url, push) => goTo(url, push !== false);
 	document.addEventListener("click", (e) => {
 		const a = e.target.closest && e.target.closest("a.ph-side__item, a.ph-side__brand");
 		if (
