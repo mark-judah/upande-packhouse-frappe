@@ -134,7 +134,7 @@
       // a 53rd week only when the year has one (its Thursday still in this year)
       if (w === 53 && PH.date.parse(PH.date.add(from, 3)).getFullYear() !== y) break;
       const now = from <= today && today <= to;
-      out.push({ value: from + "|" + to, label: "Week " + w + " · " + PH.fmt.date(from, true) + " – " + PH.fmt.date(to, true) + (now ? " · this week" : "") });
+      out.push({ value: from + "|" + to, label: (now ? "Current · " : "") + "Week " + w + " · " + PH.fmt.date(from, true) + " – " + PH.fmt.date(to, true) });
     }
     return out;
   })();
