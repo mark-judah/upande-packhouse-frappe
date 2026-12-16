@@ -453,7 +453,8 @@ def _supply(cell, cells, from_date, to_date, region, farm):
 
 
 def _delivered(orders):
-	"""The boxes of `orders` confirmed delivered (Box Label ticked Delivered), by delivery point -- the box's own,
+	"""The boxes of `orders` confirmed delivered (Box Label ticked Delivered) -- their stems as packed (the box's
+	Farm Pack List rows, else its own items) -- by delivery point -- the box's own,
 	else its order's -- and customer: {boxes, stems, points: [{delivery_point, boxes, stems, orders, customers:
 	[{customer, boxes, stems, orders}]}]}."""
 	out = {"boxes": 0, "stems": 0.0, "points": [], "first_date": "", "last_date": ""}
@@ -465,8 +466,13 @@ def _delivered(orders):
 		          bl.customer_purchase_order AS sales_order, COUNT(*) AS boxes,
 		          MIN(COALESCE(bl.delivery_date, so.delivery_date)) AS first_date,
 		          MAX(COALESCE(bl.delivery_date, so.delivery_date)) AS last_date,
-		          SUM((SELECT IFNULL(SUM(bi.qty), 0) FROM `tabBox Label Item` bi
-		               WHERE bi.parent = bl.name AND bi.parenttype = 'Box Label')) AS stems
+		          SUM(COALESCE(
+		              (SELECT SUM(fpi.stock_qty) FROM `tabFarm Packlist Item` fpi
+		               WHERE fpi.parent = bl.farm_pack_lis
+		                 AND CAST(NULLIF(REGEXP_REPLACE(IFNULL(fpi.box_id, ''), '[^0-9]', ''), '') AS UNSIGNED)
+		                     = bl.box_number),
+		              (SELECT SUM(bi.qty) FROM `tabBox Label Item` bi
+		               WHERE bi.parent = bl.name AND bi.parenttype = 'Box Label'), 0)) AS stems
 		   FROM `tabBox Label` bl
 		   LEFT JOIN `tabSales Order` so ON so.name = bl.customer_purchase_order
 		   WHERE bl.delivered = 1 AND bl.customer_purchase_order IN %(o)s
