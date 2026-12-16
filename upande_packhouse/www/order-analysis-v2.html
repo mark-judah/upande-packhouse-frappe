@@ -42,7 +42,7 @@
       <button data-value="opl">By OPL</button>
       <button data-value="customers">By customer</button>
     </div>
-    <select class="ph-select" id="t-pick" aria-label="Show"></select>
+    <span class="oa-pick"><select class="ph-select" id="t-pick" aria-label="Show"></select></span>
     <span class="ph-card__meta" id="meta"></span>
   </div>
   <div id="t-view"></div>
@@ -84,7 +84,8 @@
   #kpis .ph-kpi__unit{margin-top:6px;font-size:12px;color:var(--ink-mute)}
   @media (max-width:1300px){ #kpis.ph-kpis{grid-template-columns:repeat(3,minmax(0,1fr))} }
   .oa-stages{margin-bottom:var(--sp-5)}
-  #t-pick{margin-left:auto;max-width:280px}
+  .oa-pick{margin-left:auto}
+  .oa-pick .ph-ss{max-width:300px;min-width:200px}
   .oa-week{position:relative;display:inline-flex}
   #oa-stages.is-loading .ow-an-card{pointer-events:none}
   #kpis.is-loading .ph-kpi{pointer-events:none}
@@ -199,6 +200,7 @@
     PH.set(pickEl, [`<option value="">${PH.esc(all)}</option>`].concat(items.concat(cur && !items.includes(cur) ? [cur] : []).map((v) => `<option value="${PH.esc(v)}">${PH.esc(v)}</option>`)).join(""));
     pickEl.value = cur;
   }
+  PH.searchSelect(pickEl, { placeholder: "Search" });
   pickEl.addEventListener("change", () => st.set({ [(PICK[st.get("view")] || PICK.variety)[0]]: pickEl.value }));
   PH.$("#f-view").addEventListener("click", (e) => {
     const b = e.target.closest("[data-value]");
