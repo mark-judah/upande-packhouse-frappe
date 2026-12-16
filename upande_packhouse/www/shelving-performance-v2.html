@@ -65,6 +65,7 @@
   <button class="ph-tab" data-view="waiting" role="tab">Not Shelved <span class="ph-tab__count" id="tc-waiting">—</span></button>
   <button class="ph-tab" data-view="moved" role="tab">Moved On <span class="ph-tab__count" id="tc-moved">—</span></button>
   <button class="ph-tab" data-view="missing" role="tab">Missing Buckets <span class="ph-tab__count" id="tc-missing">—</span></button>
+  <button class="ph-tab" data-view="requested" role="tab">Requested Buckets <span class="ph-tab__count" id="tc-requested">—</span></button>
 </nav>
 
 <div id="view-rooms" hidden>
@@ -119,6 +120,19 @@
   </section>
 </div>
 
+<div id="view-requested" hidden>
+  <section class="ph-kpis sp-dkpis" id="rq-kpis"></section>
+  <section class="ph-card ph-card--flush">
+    <div class="ph-card__head"><h2 class="ph-card__title">By Sales Farm</h2><span class="ph-card__meta" id="rq-meta"></span></div>
+    <div id="t-rq-farms"></div>
+  </section>
+  <section class="ph-card ph-card--flush">
+    <div class="ph-card__head"><h2 class="ph-card__title">Requested buckets <span class="ph-badge" id="n-requested">0</span></h2></div>
+    <div class="ph-pills" id="rq-status" role="group" aria-label="Status" style="margin:0 20px 12px"></div>
+    <div id="t-requested"></div>
+  </section>
+</div>
+
 {% include "upande_packhouse/templates/includes/packhouse_v2/shell_end.html" %}
 {% raw %}
 <script>
@@ -126,8 +140,8 @@
   "use strict";
   const API = "upande_packhouse.api.v2.shelving_performance.get_shelving_performance";
   const today = PH.date.preset("today");
-  const VIEWS = ["rooms", "greenhouses", "shelvers", "waiting", "moved", "missing"];
-  const st = PH.state({ view: "rooms", from: today[0], to: today[1], region: "", farm: "", gh: "", target: "120" });
+  const VIEWS = ["rooms", "greenhouses", "shelvers", "waiting", "moved", "missing", "requested"];
+  const st = PH.state({ view: "rooms", from: today[0], to: today[1], region: "", farm: "", gh: "", target: "120", rqs: "" });
   let data = null, seq = 0, allFarms = [].concat(...Object.values(PH.REGIONS)).sort();
 
   PH.regionPills("#f-region", st, "region");
@@ -139,7 +153,7 @@
     if (b) st.set({ view: b.dataset.view });
   });
 
-  const PANES = { rooms: ["#t-rooms", "#c-trend", "#c-missing"], greenhouses: ["#t-greenhouses"], shelvers: ["#t-shelvers"], waiting: ["#t-waiting"], moved: ["#t-moved"], missing: ["#t-missing"] };
+  const PANES = { rooms: ["#t-rooms", "#c-trend", "#c-missing"], greenhouses: ["#t-greenhouses"], shelvers: ["#t-shelvers"], waiting: ["#t-waiting"], moved: ["#t-moved"], missing: ["#t-missing"], requested: ["#t-rq-farms", "#t-requested"] };
   let tick = 0;
   function skeleton(v) {
     PANES[v].forEach((sel) => (sel.startsWith("#c-") ? PH.skeleton(sel, "block", 7) : PH.skeleton(sel, "rows", 8)));
@@ -171,6 +185,7 @@
     paintFarms();
     paintView();
     if (changed.length === 1 && changed[0] === "view") return switchView();
+    if (changed.length === 1 && changed[0] === "rqs") return data && renderView("requested");
     load();
   });
 
@@ -259,12 +274,64 @@
     { key: "status", label: "Status", html: (v, r) => badge(v, r.issued ? "signal" : v === "Found" ? "good" : v === "Open" ? "bad" : "warn") },
   ] });
 
+  const RQ_STATUS = { "Shelved": "good", "Arrived, not shelved": "bad", "On the way": "signal", "At the farm": "warn", "Not found": "bad" };
+  const tRqFarms = PH.table("#t-rq-farms", { pageSize: 0, empty: "No buckets requested for these delivery dates", rows: [], sort: { key: "requested", dir: "desc" },
+    onRowClick: (r) => st.set({ farm: r.farm === "No farm" ? "" : r.farm }), columns: [
+    { key: "farm", label: "Sales farm", cls: "is-strong" },
+    { key: "requested", label: "Requested", num: true, total: true },
+    { key: "arrived", label: "Arrived", num: true, total: true },
+    { key: "shelved_pct", label: "Shelved", html: (v, r) => score(v, level(v, 95, 80, true), r.shelved) },
+    { key: "scanned_pct", label: "Scanned on arrival", html: (v, r) => score(v, level(v, 90, 60, true), r.scanned) },
+    { key: "on_time_pct", label: "On time", html: (v, r) => score(v, level(v, 90, 70, true), r.on_time) },
+    { key: "median_minutes", label: "Time to shelve", format: mins },
+    { key: "p90_minutes", label: "Slowest 10% over", format: mins },
+    { key: "not_shelved", label: "Arrived, not shelved", num: true, total: true },
+    { key: "to_arrive", label: "Still to arrive", num: true, total: true },
+    { key: "not_found", label: "Not found", num: true, total: true },
+  ] });
+  const tRequested = PH.table("#t-requested", { pageSize: 50, empty: "No requested buckets here", rows: [], onRowClick: (r) => openBucket(r.bucket), columns: [
+    { key: "bucket", label: "Bucket", cls: "ph-mono is-strong" },
+    { key: "from_farm", label: "From" },
+    { key: "farm", label: "Sales farm" },
+    { key: "variety", label: "Variety" },
+    { key: "stems", label: "Stems", num: true, total: true },
+    { key: "orders", label: "Order" },
+    { key: "delivery_date", label: "Delivery", format: (v) => PH.fmt.date(v, true) },
+    { key: "arrived_at", label: "Arrived", format: (v) => (v ? PH.fmt.datetime(v) : "") },
+    { key: "shelved_at", label: "Shelved", format: (v) => (v ? PH.fmt.datetime(v) : "") },
+    { key: "minutes", label: "Time to shelve", format: (v, r) => (v == null ? (r && r.status === "Shelved" ? "No scan" : "—") : mins(v)) },
+    { key: "shelved_by", label: "Shelved by" },
+    { key: "status", label: "Status", html: (v) => badge(v, RQ_STATUS[v] || "signal") },
+  ] });
+  PH.$("#rq-status").addEventListener("click", (e) => { const b = e.target.closest("button[data-value]"); if (b) st.set({ rqs: b.dataset.value }); });
+  function renderRequested() {
+    const rq = data.requested || { totals: {}, farms: [], rows: [] }, t = rq.totals || {}, s = st.get();
+    PH.kpis("#rq-kpis", [
+      { label: "Requested", value: t.requested || 0, unit: "buckets from the remote farms" },
+      { label: "Arrived", value: t.arrived || 0, unit: "at the sales farm" },
+      { label: "Shelved", value: t.shelved_pct == null ? "—" : PH.fmt.pct(t.shelved_pct, 1), unit: PH.fmt.plural(t.shelved || 0, "bucket") + " of " + PH.fmt.num(t.arrived || 0) + " arrived", bar: t.shelved_pct, barClass: level(t.shelved_pct, 95, 80, true) },
+      { label: "Scanned on arrival", value: t.scanned_pct == null ? "—" : PH.fmt.pct(t.scanned_pct, 1), unit: PH.fmt.num(t.scanned || 0) + " of " + PH.fmt.num(t.shelved || 0) + " shelved", bar: t.scanned_pct, barClass: level(t.scanned_pct, 90, 60, true) },
+      { label: "Time to shelve", value: mins(t.median_minutes), unit: "median from the arrival scan · slowest 10% over " + mins(t.p90_minutes) },
+      { label: "Arrived, not shelved", value: t.not_shelved || 0, unit: "buckets", onClick: () => st.set({ rqs: "Arrived, not shelved" }) },
+      { label: "Still to arrive", value: t.to_arrive || 0, unit: PH.fmt.num(t.not_found || 0) + " not found", onClick: () => st.set({ rqs: "On the way" }) },
+    ]);
+    PH.text("#rq-meta", "orders delivering " + PH.date.label(s.from, s.to));
+    const counts = {};
+    (rq.rows || []).forEach((r) => { counts[r.status] = (counts[r.status] || 0) + 1; });
+    const cur = s.rqs || "";
+    PH.$("#rq-status").innerHTML = [["", "All", (rq.rows || []).length]].concat(Object.keys(RQ_STATUS).filter((k) => counts[k]).map((k) => [k, k, counts[k]]))
+      .map(([v, l, n]) => `<button type="button" data-value="${PH.esc(v)}" class="${v === cur ? "is-on" : ""}">${PH.esc(l)} <span class="ph-tab__count">${PH.fmt.num(n)}</span></button>`).join("");
+    tRqFarms.update(rq.farms || []);
+    tRequested.update((rq.rows || []).filter((r) => !cur || r.status === cur));
+    PH.text("#n-requested", PH.fmt.num((rq.rows || []).length));
+  }
+
   function load() {
     const s = st.get(), my = ++seq;
     tick++;
     PH.kpiSkeleton("#kpis", ["Received", "Shelved", "On time", "Time to shelve", "Not shelved", "Moved on", "Missing"]);
     VIEWS.forEach(skeleton);
-    ["#tc-greenhouses", "#tc-shelvers", "#tc-waiting", "#tc-moved", "#tc-missing"].forEach((x) => PH.text(x, "—"));
+    ["#tc-greenhouses", "#tc-shelvers", "#tc-waiting", "#tc-moved", "#tc-missing", "#tc-requested"].forEach((x) => PH.text(x, "—"));
     document.getElementById("export").disabled = true;
     const args = { from_date: s.from, to_date: s.to, region: s.region, farm: s.farm, greenhouses: s.gh, target_minutes: s.target };
     return PH.call(API, args)
@@ -272,7 +339,7 @@
       .catch((e) => {
         if (my !== seq) return;
         PH.loadingKpis("#kpis", false);
-        ["#t-rooms", "#c-trend", "#c-missing", "#t-greenhouses", "#t-shelvers", "#t-waiting", "#t-moved", "#t-missing"].forEach((x) => PH.error(x, e.message, () => load()));
+        ["#t-rooms", "#c-trend", "#c-missing", "#t-greenhouses", "#t-shelvers", "#t-waiting", "#t-moved", "#t-missing", "#t-rq-farms", "#t-requested"].forEach((x) => PH.error(x, e.message, () => load()));
         paintView();
       });
   }
@@ -307,6 +374,7 @@
     PH.text("#tc-missing", PH.fmt.num((d.missing || []).length));
     PH.text("#n-waiting", PH.fmt.num(t.waiting));
     PH.text("#n-missing", PH.fmt.num((d.missing || []).length));
+    PH.text("#tc-requested", PH.fmt.num(((d.requested || {}).totals || {}).requested || 0));
     VIEWS.forEach(renderView);
     paintView();
   }
@@ -318,6 +386,7 @@
     if (v === "waiting") return tWaiting.update(d.waiting || []);
     if (v === "moved") return tMoved.update(d.moved || []);
     if (v === "missing") return tMissing.update(d.missing || []);
+    if (v === "requested") return renderRequested();
     tRooms.update(d.rooms || []);
     const rooms = (d.rooms || []).filter((r) => r.received).map((r) => r.farm);
     PH.chart("#c-trend", {
@@ -470,11 +539,13 @@
     shelvers: ["name", "user", "farms", "buckets", "stems", "on_time_pct"],
     waiting: ["bucket", "farm", "variety", "stems", "source", "received_at", "received_by", "hours"],
     missing: ["bucket", "farm", "shelf", "variety", "stems", "orders", "reported_by", "reported_at", "status", "issued"],
+    requested: ["bucket", "from_farm", "farm", "variety", "stems", "orders", "delivery_date", "requested_at", "arrived_at", "shelved_at", "minutes", "scanned", "shelved_by", "status"],
   };
   document.getElementById("export").addEventListener("click", () => {
     if (!data) return;
     const s = st.get(), v = VIEWS.includes(s.view) ? s.view : "rooms";
-    PH.csv("shelving_" + v + "_" + s.from + "_" + s.to + ".csv", data[v] || [], CSV[v].map((key) => ({ key, label: key })));
+    const rows = v === "requested" ? ((data.requested || {}).rows || []).filter((r) => !s.rqs || r.status === s.rqs) : data[v] || [];
+    PH.csv("shelving_" + v + "_" + s.from + "_" + s.to + ".csv", rows, CSV[v].map((key) => ({ key, label: key })));
   });
 
   PH.onRefresh(() => load());
