@@ -27,6 +27,23 @@
 .aph .ba-empty{padding:28px 16px;text-align:center;color:#8a8a80;font:500 13px var(--sans,'Poppins',system-ui,sans-serif)}
 .aph .ba-err{padding:10px 14px;border-radius:10px;background:#fdecea;color:#8a1f11;font:500 13px var(--sans,'Poppins',system-ui,sans-serif)}
 .aph .ba.is-busy{opacity:.6;transition:opacity .15s}
+.aph .ba-t tbody tr[data-k]{cursor:pointer}
+.aph .ba-t tbody tr[data-k]:hover td{background:rgba(10,10,10,.03)}
+.ba-scrim{position:fixed;inset:0;background:rgba(10,10,10,.28);z-index:1040;opacity:0;pointer-events:none;transition:opacity .2s}
+.ba-scrim.on{opacity:1;pointer-events:auto}
+.ba-dr{position:fixed;top:0;right:0;bottom:0;width:min(560px,100vw);background:#fff;z-index:1041;box-shadow:-12px 0 32px rgba(10,10,10,.14);transform:translateX(100%);transition:transform .22s ease;display:flex;flex-direction:column;font-family:var(--sans,'Poppins',system-ui,sans-serif)}
+.ba-dr.on{transform:none}
+.ba-dr__head{padding:18px 20px 12px;border-bottom:1px solid rgba(10,10,10,.08);display:flex;align-items:flex-start;gap:12px}
+.ba-dr__head h3{margin:0;font:600 17px var(--sans,'Poppins',system-ui,sans-serif);color:#0a0a0a}
+.ba-dr__head p{margin:4px 0 0;font:500 12px var(--sans,'Poppins',system-ui,sans-serif);color:#8a8a80}
+.ba-dr__x{margin-left:auto;border:1px solid rgba(10,10,10,.1);background:#fff;border-radius:8px;width:32px;height:32px;cursor:pointer;font-size:18px;line-height:1;color:#5a5a52}
+.ba-dr__body{flex:1;overflow:auto}
+.ba-dr .ba-t td,.ba-dr .ba-t th{padding:8px 14px}
+.ba-dr .ba-t td.o{white-space:normal;color:#5a5a52;font-size:12px}
+.ba-dr code{font:600 12px 'JetBrains Mono',ui-monospace,monospace;color:#0a0a0a}
+.ba-st{display:inline-block;padding:2px 8px;border-radius:999px;font:600 11px var(--sans,'Poppins',system-ui,sans-serif);background:rgba(10,10,10,.06);color:#5a5a52}
+.ba-st.s-ready{background:#e7f6ee;color:#0b7a46}.ba-st.s-shelved{background:#e8f1fb;color:#1d5fa8}
+.ba-st.s-transit,.ba-st.s-trolley{background:#fff4e0;color:#9a5a00}.ba-st.s-notfound{background:#fdecea;color:#8a1f11}
 .aph .ba-asof{font:500 12px var(--sans,'Poppins',system-ui,sans-serif);color:#8a8a80;white-space:nowrap}
 </style>
 {% endraw %}
@@ -48,6 +65,13 @@
     </section>
   </div>
 </div>
+{% endraw %}
+{% elif rt_part == 'after' %}{% raw %}
+<div class="ba-scrim" id="ba-scrim"></div>
+<aside class="ba-dr" id="ba-dr" aria-hidden="true" role="dialog" aria-labelledby="ba-dr-t">
+  <div class="ba-dr__head"><div><h3 id="ba-dr-t"></h3><p id="ba-dr-m"></p></div><button type="button" class="ba-dr__x" id="ba-dr-x" aria-label="Close">&times;</button></div>
+  <div class="ba-dr__body" id="ba-dr-b"></div>
+</aside>
 {% endraw %}
 {% elif rt_part == 'tail' %}{% raw %}
 <script>
@@ -73,7 +97,7 @@
     var max = Math.max.apply(null, rows.map(function (r) { return r.buckets; }).concat([1]));
     var head = '<tr>' + cols.map(function (c) { return '<th class="' + (c.n ? 'n' : '') + '">' + c.h + '</th>'; }).join('') + '<th></th></tr>';
     var body = rows.map(function (r) {
-      return '<tr>' + cols.map(function (c) {
+      return '<tr data-k="' + esc(r[cols[0].k] || '') + '">' + cols.map(function (c) {
         var v = r[c.k];
         return '<td class="' + (c.n ? 'n' : '') + (c.f ? ' f' : '') + '">' + (c.n ? num(v) : esc(v || '')) + '</td>';
       }).join('') + '<td style="width:22%"><div class="ba-bar"><i style="width:' + Math.round(100 * r.buckets / max) + '%"></i></div></td></tr>';
@@ -83,6 +107,41 @@
     }).join('') + '<td></td></tr>';
     return '<table class="ba-t"><thead>' + head + '</thead><tbody>' + body + '</tbody><tfoot>' + foot + '</tfoot></table>';
   }
+
+  var BUCKETS = 'upande_packhouse.api.remote_transfer.bucket_analytics.get_bucket_analytics_buckets';
+  var dseq = 0;
+  function closeDrawer() { $('ba-dr').classList.remove('on'); $('ba-scrim').classList.remove('on'); $('ba-dr').setAttribute('aria-hidden', 'true'); }
+  function openDrawer(by, key) {
+    var my = ++dseq;
+    $('ba-dr-t').textContent = key;
+    $('ba-dr-m').textContent = (by === 'farm' ? 'Farm' : 'Variety') + ' · delivery ' + day();
+    $('ba-dr-b').innerHTML = '<div class="ba-empty">Loading…</div>';
+    $('ba-dr').classList.add('on'); $('ba-scrim').classList.add('on'); $('ba-dr').setAttribute('aria-hidden', 'false');
+    var args = { delivery_date: day(), kind: kind() };
+    args[by] = key;
+    frappe.call({
+      method: BUCKETS, args: args, freeze: false,
+      callback: function (r) {
+        if (my !== dseq) return;
+        var d = (r && r.message) || {}, rows = d.buckets || [];
+        $('ba-dr-m').textContent = (by === 'farm' ? 'Farm' : 'Variety') + ' · delivery ' + day() + ' · ' + num(rows.length) + ' buckets · ' + num(d.stems) + ' stems';
+        if (!rows.length) { $('ba-dr-b').innerHTML = '<div class="ba-empty">No buckets</div>'; return; }
+        var other = by === 'farm' ? { h: 'Variety', k: 'variety' } : { h: 'Farm', k: 'farm' };
+        $('ba-dr-b').innerHTML = '<table class="ba-t"><thead><tr><th>Bucket</th><th>' + other.h + '</th><th class="n">Stems</th><th>Order</th><th>Status</th></tr></thead><tbody>' +
+          rows.map(function (b) {
+            return '<tr><td><code>' + esc(b.bucket) + '</code></td><td>' + esc(b[other.k]) + '</td><td class="n">' + num(b.stems) + '</td><td class="o">' + esc(b.orders) +
+              '</td><td><span class="ba-st s-' + b.stage.toLowerCase().replace(/[^a-z]/g, '') + '">' + esc(b.stage) + '</span></td></tr>';
+          }).join('') +
+          '</tbody><tfoot><tr><td>Total</td><td></td><td class="n">' + num(d.stems) + '</td><td></td><td></td></tr></tfoot></table>';
+      },
+      error: function () { if (my === dseq) $('ba-dr-b').innerHTML = '<div class="ba-err" style="margin:16px">Could not load the buckets.</div>'; }
+    });
+  }
+  $('ba-var').addEventListener('click', function (e) { var tr = e.target.closest('tbody tr[data-k]'); if (tr) openDrawer('variety', tr.dataset.k); });
+  $('ba-farm').addEventListener('click', function (e) { var tr = e.target.closest('tbody tr[data-k]'); if (tr) openDrawer('farm', tr.dataset.k); });
+  $('ba-dr-x').addEventListener('click', closeDrawer);
+  $('ba-scrim').addEventListener('click', closeDrawer);
+  document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeDrawer(); });
 
   function paint(d) {
     var t = d.totals || {};
