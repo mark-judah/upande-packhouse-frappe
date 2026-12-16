@@ -1018,6 +1018,13 @@ def mark_issued_offline(
 	return {"success": True, "message": _("{0} marked issued to {1}.").format(bucket, line or opl_name)}
 
 
+@frappe.whitelist()
+def issue_offline_enabled():
+	"""Production Settings > Enable Issue Offline: the Quality app shows its Issue Offline section only when on
+	(off until someone enables it)."""
+	return {"enabled": cint(frappe.get_cached_doc("Production Settings").get("enable_issue_offline"))}
+
+
 @frappe.whitelist(methods=["POST"])
 def issue_offline(
 	opl_name: str,
@@ -1041,6 +1048,8 @@ def issue_offline(
 	   `stem_length`; it stays on its shelf. Not found: it leaves its shelf and
 	   its Bucket Replacement stays open until it is shelved again.
 	"""
+	if not issue_offline_enabled()["enabled"]:
+		return _fail(_("Issue Offline is not enabled (Production Settings)."))
 	allocated_bucket = (allocated_bucket or "").strip()
 	scanned_bucket = (scanned_bucket or "").strip()
 	if reason == "found":
