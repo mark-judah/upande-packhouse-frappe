@@ -60,9 +60,10 @@ def status():
 	}
 
 
-def run():
+def run(schedule=True):
 	"""Scheduler entry point (every 5 minutes): re-plans once the configured
-	frequency has passed since the last run."""
+	frequency has passed since the last run. `schedule`: schedule what is ready first
+	(off after an automatic allocation, which schedules its own pick lists)."""
 	if not enabled():
 		return
 	last = (frappe.cache().get_value(LAST_RUN_KEY) or {}).get("at")
@@ -70,7 +71,8 @@ def run():
 		elapsed = frappe.utils.time_diff_in_seconds(frappe.utils.now(), last)
 		if elapsed + TICK_SLACK_SECONDS < frequency_minutes() * 60:
 			return
-	_auto_schedule()
+	if schedule:
+		_auto_schedule()
 	# Nothing is put on a trip until today's truck routes are made.
 	if not routed_vehicles():
 		return

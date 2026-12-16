@@ -2,7 +2,7 @@
 # Server Script (API, POST) -- api_method: pack_while_waiting_replacement
 # Source copy of the live Server Script "Pack While Waiting Replacement" (kaitet-group).
 #
-# Issuing: an order at least PCT% issued goes to packing now with what was issued, and
+# Issuing: an order with stems issued goes to packing now with what was issued, and
 # the team moves on to its next order. Nothing is marked not found: the buckets not
 # issued yet stay as they are and are issued to the order when they turn up. The order
 # is flagged Packing What Was Issued (Order Pick List.pack_issued_now) so packing lists
@@ -13,10 +13,6 @@
 # str.format.
 
 opl_name = frappe.form_dict.get("opl_name")
-# Production Settings > Pack While Waiting for a Replacement From (%); 50 until set.
-# nosemgrep: frappe-breaks-multitenancy -- Server Script body, run per request
-pct_setting = frappe.get_doc("Production Settings").get("pack_waiting_replacement_pct")
-min_pct = frappe.utils.flt(pct_setting) if pct_setting not in (None, "") else 50.0
 out = {"success": False}
 
 
@@ -49,11 +45,8 @@ def check(opl):
 		return ["Bucket(s) " + ", ".join(moving) + " are still coming by truck.", pct]
 	if not open_rows:
 		return [name + " is fully issued.", pct]
-	if pct < min_pct:
-		return [
-			"Only " + str(pct) + "% is issued; packing can start from " + str(int(min_pct)) + "%.",
-			pct,
-		]
+	if not issued:
+		return [name + " has nothing issued yet.", pct]
 	return [None, pct]
 
 

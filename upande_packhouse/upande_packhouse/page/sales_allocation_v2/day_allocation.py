@@ -10,7 +10,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint, flt
 
-from upande_packhouse import allocation_plan
+from upande_packhouse import allocation_plan, bundles
 from upande_packhouse.api.v2.allocation_teams import team_for, teams_by_crop
 from upande_packhouse.box_groups import box_keys, mark_boxes
 from upande_packhouse.permissions import ALLOCATORS, guard
@@ -450,6 +450,36 @@ def _moves(item, b):
 	return bool(home) and home != b["shelf_farm"]
 
 
+def _bundle_take(taken, key, team, bundle, avail, stems):
+	"""Count `stems` more (or fewer, when negative) of a sales-shelf bucket for `team`: the bucket holds the
+	team's stems up to its next whole bundle (bundles.py), as far as the bucket has them, so the stems past what
+	the line needs stay the team's and no other team takes a part bundle."""
+	got = max(0.0, taken.get(("team_stems", key, team), 0) + stems)
+	hold = taken.get(("team_hold", key, team), 0)
+	room = max(0.0, avail - taken.get(key, 0)) + hold
+	new_hold = max(got, min(bundles.rounded(got, bundle), room)) if got > 0 else 0.0
+	taken[key] = taken.get(key, 0) + new_hold - hold
+	taken[("team_stems", key, team)] = got
+	taken[("team_hold", key, team)] = new_hold
+	teams = set(taken.get(("teams", key), set()))
+	if got > 0:
+		teams.add(team)
+	else:
+		teams.discard(team)
+	taken[("teams", key)] = teams
+
+
+def _bundle_back(taken, row, cut):
+	"""Give back `cut` stems of a pick taken off by a later whole-bunch trim."""
+	key = (row["bucket_id"], row["item_code"], row.get("stem_length") or "")
+	bundle = taken.get(("bundle", key))
+	if bundle is None:
+		taken[key] = taken.get(key, 0) - cut
+		return
+	team = taken.get(("soi_team", row["sales_order_item"]), "")
+	_bundle_take(taken, key, team, bundle, taken.get(("avail", key), 0), -cut)
+
+
 def _fifo_pick(item, left, taken, whole_bunches=True):
 	"""Oldest compatible buckets first (the order the page lists them in), each emptied before the next is
 	touched; only the line's total is rounded down to whole bunches, off the youngest bucket. A longer bucket
@@ -477,6 +507,14 @@ def _fifo_pick(item, left, taken, whole_bunches=True):
 		if remote and taken.get(("takers", b["bucket_id"]), {item["sales_order"]}) - {item["sales_order"]}:
 			continue
 		free = flt(b.get("available_qty")) - taken.get(key, 0)
+		# a sales-shelf bucket is shared out in whole bundles: the team's own held stems past what it took are
+		# its to use, and a bucket another team draws on gives only whole bundles more
+		bundle = 0 if remote else bundles.bundle_stems(item["item_code"])
+		if bundle:
+			team = item.get("planning_team") or ""
+			free += taken.get(("team_hold", key, team), 0) - taken.get(("team_stems", key, team), 0)
+			if taken.get(("teams", key), set()) - {team}:
+				free = math.floor(free / bundle + 1e-9) * bundle
 		if free <= 0:
 			continue
 		# a remote bucket gives what the line needs too: the truck carries the whole bucket to the sales farm
@@ -499,14 +537,23 @@ def _fifo_pick(item, left, taken, whole_bunches=True):
 				"downgrade_reason": _downgrade_reason(item, b),
 				"available_exact_stems": 0,
 				"_remote": remote,
+				"_bundle": bundle,
+				"_avail": flt(b.get("available_qty")),
 			}
 		)
 	if whole_bunches:
 		picks, off = _trim_to_bunches(picks, {}, held=_released_of(picks))
 		left += sum(cut for _r, cut in off)
+	team = item.get("planning_team") or ""
 	for p in picks:
 		key = (p["bucket_id"], p["item_code"], p["stem_length"])
-		taken[key] = taken.get(key, 0) + flt(p["qty"])
+		bundle, avail = p.pop("_bundle"), p.pop("_avail")
+		if bundle:
+			taken[("bundle", key)], taken[("avail", key)] = bundle, avail
+			taken[("soi_team", item["sales_order_item"])] = team
+			_bundle_take(taken, key, team, bundle, avail, flt(p["qty"]))
+		else:
+			taken[key] = taken.get(key, 0) + flt(p["qty"])
 		# a new set each time: a group's working copy of `taken` must not change the run's own
 		taken[("takers", p["bucket_id"])] = taken.get(("takers", p["bucket_id"]), set()) | {
 			item["sales_order"]
@@ -921,10 +968,16 @@ def _save_pending_once(location, sales_order, allocations, teams, boxes):
 	return {"name": _save_pending(location, sales_order, allocations or [], teams, boxes, source)}
 
 
+def _release_from(required):
+	"""Complete boxes an order needs before its boxes go out: Production Settings > Release From (Boxes), or 1
+	box when the order has fewer boxes than that (the rule Start Packing From (Boxes) follows)."""
+	need = max(1, cint(frappe.get_cached_doc("Production Settings").get("partial_allocation_min_boxes")))
+	return 1 if cint(required) < need else need
+
+
 def _release_ok(boxes, full_before, required):
 	"""Whether an order's complete boxes go out now. Partial allocation off: only once every box is complete.
-	On: once the share of its boxes complete after the release reaches Production Settings' percentage (0:
-	any complete box)."""
+	On: once its complete boxes after the release reach Production Settings > Release From (Boxes)."""
 	if boxes <= 0:
 		return False
 	required = cint(required)
@@ -935,7 +988,7 @@ def _release_ok(boxes, full_before, required):
 	allow = ps.get("allow_partial_allocation")
 	if allow is not None and not cint(allow):
 		return after >= required
-	return after * 100.0 >= flt(ps.get("partial_allocation_release_percent")) * required - 1e-9
+	return after >= _release_from(required)
 
 
 def _hold_reason(split, full_before, required):
@@ -956,13 +1009,8 @@ def _hold_reason(split, full_before, required):
 			"{0} of {1} boxes would be complete; partial allocation is off, so it goes out only when all are."
 		).format(after, required)
 	return _(
-		"{0} of {1} boxes would be complete ({2}%); the release percentage is {3}%, so its mixed boxes wait."
-	).format(
-		after,
-		required,
-		cint(after * 100.0 / required) if required else 0,
-		flt(ps.get("partial_allocation_release_percent")),
-	)
+		"{0} of {1} boxes would be complete; it is released from {2} boxes, so its mixed boxes wait."
+	).format(after, required, _release_from(required))
 
 
 def _drop_gone_buckets(o, location):
@@ -2976,8 +3024,7 @@ def _plan_orders(location, farms, progress, skip, orders, bypass, prior, taken, 
 			if slot_of and group_picks:
 				group_picks, off = _trim_to_bunches(group_picks, slot_of)
 				for r, cut in off:
-					key = (r["bucket_id"], r["item_code"], r.get("stem_length") or "")
-					group_taken[key] = group_taken.get(key, 0) - cut
+					_bundle_back(group_taken, r, cut)
 					picked[r["sales_order_item"]] -= cut
 			if not group_picks:
 				continue

@@ -169,11 +169,17 @@ def run(run_name, stock_farms=None, include_unplanned=0):
 					errors.append(str(out["error"]))
 			made = [n for n in _pick_lists(delivery) if n not in opls_before]
 			doc.pick_lists = ", ".join(made)
-			doc.scheduled = sum((scheduler.auto_schedule([delivery]) or {}).values())
+			# the pick lists this run made go on their teams' schedules; no other order is scheduled here
+			new = set(made)
+			doc.scheduled = (
+				sum((scheduler.auto_schedule([delivery], only=lambda o: o["opl"] in new) or {}).values())
+				if new
+				else 0
+			)
 			if auto_transfer.enabled():
 				# plan the trips now, not at the next re-plan
 				frappe.cache().delete_value(auto_transfer.LAST_RUN_KEY)
-				auto_transfer.run()
+				auto_transfer.run(schedule=False)
 				doc.trips = ", ".join(_open_trips(delivery))
 		doc.status = "Done"
 	except Exception:

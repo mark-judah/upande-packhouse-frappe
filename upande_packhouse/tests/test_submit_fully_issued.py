@@ -59,7 +59,6 @@ class TestSubmitFullyIssued(UnitTestCase):
 		doc.flags = frappe._dict()
 		with (
 			patch.object(api.frappe.db, "get_value", return_value=0),
-			patch.object(api, "_pack_waiting_min_pct", return_value=100),
 			patch.object(
 				api,
 				"_issued_stems",
@@ -86,7 +85,6 @@ class TestSubmitFullyIssued(UnitTestCase):
 		doc.flags = frappe._dict()
 		with (
 			patch.object(api.frappe.db, "get_value", return_value=0),
-			patch.object(api, "_pack_waiting_min_pct", return_value=100),
 			patch.object(
 				api,
 				"_issued_stems",
