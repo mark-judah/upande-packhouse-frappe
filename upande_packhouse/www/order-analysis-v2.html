@@ -216,6 +216,9 @@
     ["closing", "Closing", (d) => (isToday(d) ? "now" : PH.fmt.date(d.today, true)), "closing_aged"],
     ["forecast", "Forecast", (d) => PH.fmt.date(d.today, true)],
   ];
+  // production is read for at most a week of delivery days: a longer range goes without its columns
+  const longRange = () => PH.date.diff(st.get("from"), st.get("to")) >= 7;
+  const supplyCols = () => (longRange() ? SUPPLY.filter(([k]) => !k.startsWith("prod_")) : SUPPLY);
   const supplyOf = (r) => (supply && supply.map.get(r.variety + "|" + r.length)) || {};
   const SUM = ["demand", "confirmed", "planned", "allocated", "on_shelf", "short", "prod_yesterday", "prod_today", "opening", "opening_aged", "day_in", "day_out", "closing", "closing_aged", "forecast"];
   function addUp(list) {
@@ -239,10 +242,10 @@
   }
   function supplyHead(first) {
     const d = (supply && supply.days && supply.days[0]) || (data && data.harvest_days && data.harvest_days[0]) || {};
-    return `<th>${first}</th><th>Demand</th><th>Confirmed</th>${SUPPLY.map(([, label, when]) => `<th>${label}${d.today && when(d) ? `<small>${PH.esc(when(d))}</small>` : ""}</th>`).join("")}`;
+    return `<th>${first}</th><th>Demand</th><th>Confirmed</th>${supplyCols().map(([, label, when]) => `<th>${label}${d.today && when(d) ? `<small>${PH.esc(when(d))}</small>` : ""}</th>`).join("")}`;
   }
   function supplyRow(name, r, attrs) {
-    return `<tr${attrs || ""}><td>${name}</td><td><b>${n(r.demand)}</b></td><td>${n(r.confirmed)}</td>${SUPPLY.map((spec) => supplyCell(spec, r)).join("")}</tr>`;
+    return `<tr${attrs || ""}><td>${name}</td><td><b>${n(r.demand)}</b></td><td>${n(r.confirmed)}</td>${supplyCols().map((spec) => supplyCell(spec, r)).join("")}</tr>`;
   }
   function renderVariety() {
     const q = (st.get("q") || "").toLowerCase();
@@ -749,7 +752,7 @@
     }
     const out = rows().map((r) => ({ ...r, ...supplyOf(r), stock: r.on_shelf, shortage: r.shelf_short || 0 }));
     PH.csv(name, out, (s.view === "length" ? ["variety", "length", "demand", "stock", "shortage"]
-      : ["variety", "length", "demand", "confirmed", "prod_yesterday", "prod_today", "opening", "day_in", "day_out", "closing", "forecast"]).map((key) => ({ key, label: key })));
+      : ["variety", "length", "demand", "confirmed"].concat(longRange() ? [] : ["prod_yesterday", "prod_today"], ["opening", "day_in", "day_out", "closing", "forecast"])).map((key) => ({ key, label: key })));
   });
 
   PH.kpiSkeleton("#kpis", KPI);
