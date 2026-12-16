@@ -106,7 +106,7 @@ def _receipts(a, farms):
 	rows = frappe.db.sql(
 		"""SELECT se.custom_bucket_id AS bucket,
 		       TRIM(SUBSTRING_INDEX(sed.t_warehouse, %(cs)s, 1)) AS farm,
-		       se.stock_entry_type AS source, se.owner AS received_by,
+		       se.stock_entry_type AS source, se.owner AS received_by, sed.s_warehouse AS greenhouse_wh,
 		       TIMESTAMP(se.posting_date, se.posting_time) AS at,
 		       sed.item_code AS variety, sed.transfer_qty AS stems
 		FROM `tabStock Entry` se
@@ -118,8 +118,13 @@ def _receipts(a, farms):
 		{"f": a["from_date"], "t": a["to_date"], "cs": COLD_STORE, "like": "%" + COLD_STORE + "%"},
 		as_dict=True,
 	)
+	# a greenhouse QC'd at its farm but kept in another farm's cold room (Production Settings > Receiving Control
+	# Points): its receipts count at that cold room, those received before the point was set too
+	points = _control_points()
 	out = {}
 	for r in rows:
+		if points and r.source == "Receiving":
+			r.farm = _received_into(r.greenhouse_wh, r.variety, points) or r.farm
 		if farms is not None and r.farm not in farms:
 			continue
 		key = (r.bucket.upper(), r.farm, r.at.date())
@@ -134,6 +139,20 @@ def _receipts(a, farms):
 	if a["greenhouses"]:
 		rows = [r for r in rows if r["greenhouse"] in a["greenhouses"]]
 	return rows
+
+
+def _control_points():
+	try:
+		from upande_quality.receiving_points import _points
+	except ImportError:
+		return []
+	return _points()
+
+
+def _received_into(greenhouse, variety, points):
+	from upande_quality.receiving_points import receiving_farm
+
+	return receiving_farm(greenhouse, variety, points)
 
 
 def _harvested(a, farms):
