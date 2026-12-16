@@ -12,6 +12,7 @@
 .aph .ba-tile span{font:600 10px var(--sans,'Poppins',system-ui,sans-serif);text-transform:uppercase;letter-spacing:.08em;color:#8a8a80}
 .aph .ba-grid{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:16px;align-items:start}
 @media (max-width:960px){.aph .ba-grid{grid-template-columns:minmax(0,1fr)}}
+.aph .ba-side{display:flex;flex-direction:column;gap:16px;min-width:0}
 .aph .ba-card{background:#fff;border:1px solid rgba(10,10,10,.08);border-radius:14px;overflow:hidden}
 .aph .ba-card h3{margin:0;padding:14px 16px 10px;font:600 14px var(--sans,'Poppins',system-ui,sans-serif);color:#0a0a0a;display:flex;justify-content:space-between;align-items:baseline;gap:8px}
 .aph .ba-card h3 small{font:500 11px var(--sans,'Poppins',system-ui,sans-serif);color:#8a8a80}
@@ -43,6 +44,7 @@
 .ba-dr code{font:600 12px 'JetBrains Mono',ui-monospace,monospace;color:#0a0a0a}
 .ba-st{display:inline-block;padding:2px 8px;border-radius:999px;font:600 11px var(--sans,'Poppins',system-ui,sans-serif);background:rgba(10,10,10,.06);color:#5a5a52}
 .ba-st.s-ready{background:#e7f6ee;color:#0b7a46}.ba-st.s-shelved{background:#e8f1fb;color:#1d5fa8}
+.ba-st.s-atthefarm{background:#eef0ff;color:#3b3fb0}.ba-st.s-issued{background:#e7f6ee;color:#0b7a46}
 .ba-st.s-transit,.ba-st.s-trolley{background:#fff4e0;color:#9a5a00}.ba-st.s-notfound{background:#fdecea;color:#8a1f11}
 .aph .ba-asof{font:500 12px var(--sans,'Poppins',system-ui,sans-serif);color:#8a8a80;white-space:nowrap}
 </style>
@@ -59,10 +61,16 @@
       <h3>By variety <small id="ba-vmeta"></small></h3>
       <div class="ba-wrap" id="ba-var"></div>
     </section>
-    <section class="ba-card">
-      <h3>By farm <small id="ba-fmeta"></small></h3>
-      <div class="ba-wrap" id="ba-farm"></div>
-    </section>
+    <div class="ba-side">
+      <section class="ba-card">
+        <h3>Requested by farm <small id="ba-fmeta"></small></h3>
+        <div class="ba-wrap" id="ba-farm"></div>
+      </section>
+      <section class="ba-card">
+        <h3>At the sales farm <small id="ba-smeta"></small></h3>
+        <div class="ba-wrap" id="ba-sales"></div>
+      </section>
+    </div>
   </div>
 </div>
 {% endraw %}
@@ -86,9 +94,10 @@
   function day() { return (window.rtDate && window.rtDate.get()) || ''; }
   function kind() { return (window.rtKind && window.rtKind.get()) || ''; }
 
+  var sales = {};
   function tiles(t) {
     $('ba-tiles').innerHTML = [
-      ['Buckets requested', t.buckets], ['Varieties', t.varieties], ['Stems', t.stems], ['Orders', t.orders], ['Farms', t.farms]
+      ['Buckets requested', t.buckets], ['At sales farms', (sales.totals || {}).buckets], ['Varieties requested', t.varieties], ['Stems requested', t.stems], ['Orders requesting', t.orders], ['Remote farms', t.farms]
     ].map(function (x) { return '<div class="ba-tile"><b>' + num(x[1]) + '</b><span>' + x[0] + '</span></div>'; }).join('');
   }
 
@@ -99,7 +108,7 @@
     var body = rows.map(function (r) {
       return '<tr data-k="' + esc(r[cols[0].k] || '') + '">' + cols.map(function (c) {
         var v = r[c.k];
-        return '<td class="' + (c.n ? 'n' : '') + (c.f ? ' f' : '') + '">' + (c.n ? num(v) : esc(v || '')) + '</td>';
+        return '<td class="' + (c.n ? 'n' : '') + (c.f ? ' f' : '') + (c.at ? ' at' : '') + '">' + (c.n ? num(v) : esc(v || '')) + '</td>';
       }).join('') + '<td style="width:22%"><div class="ba-bar"><i style="width:' + Math.round(100 * r.buckets / max) + '%"></i></div></td></tr>';
     }).join('');
     var foot = '<tr>' + cols.map(function (c, i) {
@@ -111,20 +120,21 @@
   var BUCKETS = 'upande_packhouse.api.remote_transfer.bucket_analytics.get_bucket_analytics_buckets';
   var dseq = 0;
   function closeDrawer() { $('ba-dr').classList.remove('on'); $('ba-scrim').classList.remove('on'); $('ba-dr').setAttribute('aria-hidden', 'true'); }
-  function openDrawer(by, key) {
+  function openDrawer(by, key, source) {
     var my = ++dseq;
     $('ba-dr-t').textContent = key;
-    $('ba-dr-m').textContent = (by === 'farm' ? 'Farm' : 'Variety') + ' · delivery ' + day();
+    var what = source === 'sales' ? 'At the sales farm' : 'Requested';
+    $('ba-dr-m').textContent = what + ' · delivery ' + day();
     $('ba-dr-b').innerHTML = '<div class="ba-empty">Loading…</div>';
     $('ba-dr').classList.add('on'); $('ba-scrim').classList.add('on'); $('ba-dr').setAttribute('aria-hidden', 'false');
-    var args = { delivery_date: day(), kind: kind() };
+    var args = { delivery_date: day(), kind: kind(), source: source || 'remote' };
     args[by] = key;
     frappe.call({
       method: BUCKETS, args: args, freeze: false,
       callback: function (r) {
         if (my !== dseq) return;
         var d = (r && r.message) || {}, rows = d.buckets || [];
-        $('ba-dr-m').textContent = (by === 'farm' ? 'Farm' : 'Variety') + ' · delivery ' + day() + ' · ' + num(rows.length) + ' buckets · ' + num(d.stems) + ' stems';
+        $('ba-dr-m').textContent = what + ' · delivery ' + day() + ' · ' + num(rows.length) + ' buckets · ' + num(d.stems) + ' stems';
         if (!rows.length) { $('ba-dr-b').innerHTML = '<div class="ba-empty">No buckets</div>'; return; }
         var other = by === 'farm' ? { h: 'Variety', k: 'variety' } : { h: 'Farm', k: 'farm' };
         $('ba-dr-b').innerHTML = '<table class="ba-t"><thead><tr><th>Bucket</th><th>' + other.h + '</th><th class="n">Stems</th><th>Order</th><th>Status</th></tr></thead><tbody>' +
@@ -137,19 +147,29 @@
       error: function () { if (my === dseq) $('ba-dr-b').innerHTML = '<div class="ba-err" style="margin:16px">Could not load the buckets.</div>'; }
     });
   }
-  $('ba-var').addEventListener('click', function (e) { var tr = e.target.closest('tbody tr[data-k]'); if (tr) openDrawer('variety', tr.dataset.k); });
-  $('ba-farm').addEventListener('click', function (e) { var tr = e.target.closest('tbody tr[data-k]'); if (tr) openDrawer('farm', tr.dataset.k); });
+  $('ba-var').addEventListener('click', function (e) {
+    var tr = e.target.closest('tbody tr[data-k]'); if (!tr) return;
+    openDrawer('variety', tr.dataset.k, e.target.closest('td.at') ? 'sales' : 'remote');
+  });
+  $('ba-sales').addEventListener('click', function (e) { var tr = e.target.closest('tbody tr[data-k]'); if (tr) openDrawer('farm', tr.dataset.k, 'sales'); });
+  $('ba-farm').addEventListener('click', function (e) { var tr = e.target.closest('tbody tr[data-k]'); if (tr) openDrawer('farm', tr.dataset.k, 'remote'); });
   $('ba-dr-x').addEventListener('click', closeDrawer);
   $('ba-scrim').addEventListener('click', closeDrawer);
   document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeDrawer(); });
 
   function paint(d) {
     var t = d.totals || {};
+    sales = d.sales || {};
     tiles(t);
     $('ba-var').innerHTML = table(d.varieties || [], [
       { h: 'Variety', k: 'variety' }, { h: 'Buckets', k: 'buckets', n: 1 }, { h: 'Stems', k: 'stems', n: 1 },
-      { h: 'Orders', k: 'orders', n: 1 }, { h: 'Farms', k: 'farms', f: 1 }
-    ], { buckets: t.buckets, stems: t.stems });
+      { h: 'Orders', k: 'orders', n: 1 }, { h: 'Farms', k: 'farms', f: 1 }, { h: 'At sales farm', k: 'at_sales', n: 1, at: 1 }
+    ], { buckets: t.buckets, stems: t.stems, at_sales: (sales.totals || {}).buckets });
+    var st = sales.totals || {};
+    $('ba-sales').innerHTML = table(sales.farms || [], [
+      { h: 'Farm', k: 'farm' }, { h: 'Buckets', k: 'buckets', n: 1 }, { h: 'Stems', k: 'stems', n: 1 }, { h: 'Varieties', k: 'varieties', n: 1 }
+    ], { buckets: st.buckets, stems: st.stems }).replace('No buckets requested for this delivery date', 'No buckets at the sales farms for this delivery date');
+    $('ba-smeta').textContent = num((sales.farms || []).length) + ' farms';
     $('ba-farm').innerHTML = table(d.farms || [], [
       { h: 'Farm', k: 'farm' }, { h: 'Buckets', k: 'buckets', n: 1 }, { h: 'Stems', k: 'stems', n: 1 }, { h: 'Varieties', k: 'varieties', n: 1 }
     ], { buckets: t.buckets, stems: t.stems });
