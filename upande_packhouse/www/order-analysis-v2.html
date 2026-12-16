@@ -88,6 +88,7 @@
   .oa-pick{margin-left:auto}
   .oa-pick .ph-ss{max-width:300px;min-width:200px}
   .oa-week{position:relative;display:inline-flex}
+  .oa-week .ph-ac__menu{min-width:290px;left:auto;right:0}
   #oa-stages.is-loading .ow-an-card{pointer-events:none}
   #kpis.is-loading .ph-kpi{pointer-events:none}
   #kpis.is-loading .ph-kpi__unit{color:transparent!important;width:fit-content;min-width:50%;border-radius:8px;background:linear-gradient(90deg,rgba(10,10,10,0.05) 0%,rgba(10,10,10,0.09) 50%,rgba(10,10,10,0.05) 100%);background-size:200% 100%;animation:ph-shimmer 1.3s ease-in-out infinite}
@@ -165,12 +166,12 @@
       // a 53rd week only when the year has one (its Thursday still in this year)
       if (w === 53 && PH.date.parse(PH.date.add(from, 3)).getFullYear() !== y) break;
       const now = from <= today && today <= to;
-      out.push({ value: from + "|" + to, now, label: "Week " + w + " · " + PH.fmt.date(from, true) + " – " + PH.fmt.date(to, true) + (now ? " ᶜᵘʳʳᵉⁿᵗ" : "") });
+      out.push({ value: from + "|" + to, now, label: "Week " + w + " · " + PH.fmt.date(from, true) + " – " + PH.fmt.date(to, true) });
     }
     return out;
   })();
   const weekSel = PH.$("#f-week");
-  weekSel.insertAdjacentHTML("beforeend", weeks.map((w) => `<option value="${w.value}">${PH.esc(w.label)}</option>`).join(""));
+  weekSel.insertAdjacentHTML("beforeend", weeks.map((w) => `<option value="${w.value}"${w.now ? ' data-cls="is-current" data-desc="Current"' : ""}>${PH.esc(w.label)}</option>`).join(""));
   PH.searchSelect(weekSel, { placeholder: "Week", startAt: () => (weeks.find((w) => w.now) || {}).value });
   weekSel.addEventListener("change", () => {
     if (!weekSel.value) return;
@@ -182,9 +183,6 @@
     const wk = weeks.find((w) => w.value === v);
     weekSel.value = wk ? v : "";
     weekSel.parentNode.classList.toggle("is-current", !!(wk && wk.now));
-    // the box reads the week without its marker: the marker sits on its border
-    if (wk) weekSel.options[weekSel.selectedIndex].textContent = wk.now ? wk.label.replace(/ ᶜ.*$/, "") : wk.label;
-    weeks.forEach((w, i) => { if (w.value !== v) weekSel.options[i + 1].textContent = w.label; });
   };
   st.on(paintWeek);
   paintWeek();

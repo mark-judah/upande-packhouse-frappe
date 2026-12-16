@@ -626,3 +626,7 @@ body:has(.ph-overlay){overflow:hidden}
 .ph2.is-navigating .ph-page{opacity:.55;transition:opacity .15s .1s}
 @keyframes ph-nav{0%{transform:translateX(-100%)}100%{transform:translateX(260%)}}
 @media (prefers-reduced-motion:reduce){.ph2.is-navigating .ph-topbar::after{animation:none;width:100%}}
+
+/* a marked option in a search box list (the current week): tinted and bold, its note a small dark tag */
+.ph-ac__item.is-current,.ph-ac__item.is-current:hover,.ph-ac__item.is-current.is-active{display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--ink);color:#fafaf6;font-weight:600}
+.ph-ac__item.is-current small{flex:none;padding:1px 7px;border-radius:var(--r-pill);background:#fafaf6;color:var(--ink);font:700 9.5px/1.5 var(--sans);letter-spacing:.06em;text-transform:uppercase}

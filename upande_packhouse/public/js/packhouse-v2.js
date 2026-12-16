@@ -1491,8 +1491,8 @@
 				? items
 						.map(
 							(it, i) =>
-								`<div class="ph-ac__item${
-									i === active ? " is-active" : ""
+								`<div class="ph-ac__item${i === active ? " is-active" : ""}${
+									it.cls ? " " + it.cls : ""
 								}" data-i="${i}">${PH.esc(it.label || it.value)}${
 									it.description
 										? `<small>${PH.esc(it.description)}</small>`
@@ -1616,7 +1616,13 @@
 				return Promise.resolve(
 					[...el.options]
 						.filter((op) => !op.disabled)
-						.map((op) => ({ value: op.value, label: op.textContent }))
+						// an option's data-desc shows under it, data-cls marks it (the current week)
+						.map((op) => ({
+							value: op.value,
+							label: op.textContent,
+							description: op.dataset.desc || "",
+							cls: op.dataset.cls || "",
+						}))
 						.filter((it) => words.every((w) => it.label.toLowerCase().includes(w)))
 						.slice(0, 300)
 				);
