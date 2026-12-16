@@ -62,7 +62,7 @@ def _company_logo(company):
 
 
 def loop_tag_design(logo):
-	"""Laid out along the tag (200 x 25 mm): the QR at the start, beside it the variety, the farm code and, under
+	"""Laid out along the tag (200 x 25 mm), centred on it: the QR first, beside it the variety, the farm code and, under
 	them, the logo, left-aligned against the QR. The third line is blank: it keeps the logo's band clear and sizes
 	the two text lines above it. The Loop Tags page turns each page three quarters for the printer (long side as
 	height), so the QR prints at the tag's cut end and the text reads from the left with the holes on the right."""
@@ -73,9 +73,9 @@ def loop_tag_design(logo):
 		"layout": {
 			"text_position": "right",
 			"gap": 3,
-			"align": "start",
+			"align": "center",
 			"text_align": "left",
-			"group": "start",
+			"group": "center",
 			"line_gap": 0.3,
 		},
 		"lines": [
@@ -83,7 +83,7 @@ def loop_tag_design(logo):
 			{"text": "{farm_code}", "scale": 1.0, "bold": False, "upper": False, "size": 0},
 			{"text": " ", "scale": 1.6, "bold": False, "upper": False, "size": 0},
 		],
-		"images": [_image(logo, x=26, y=15.1, w=29, h=8.2)] if logo else [],
+		"images": [_image(logo, x=86.5, y=15.1, w=29, h=8.2)] if logo else [],
 	}
 
 
