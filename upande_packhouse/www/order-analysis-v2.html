@@ -84,6 +84,13 @@
   @media (max-width:1300px){ #kpis.ph-kpis{grid-template-columns:repeat(3,minmax(0,1fr))} }
   .oa-stages{margin-bottom:var(--sp-5)}
   .oa-week{position:relative;display:inline-flex}
+  #oa-stages.is-loading .ow-an-card{pointer-events:none}
+  #kpis.is-loading .ph-kpi{pointer-events:none}
+  #kpis.is-loading .ph-kpi__unit{color:transparent!important;width:fit-content;min-width:50%;border-radius:8px;background:linear-gradient(90deg,rgba(10,10,10,0.05) 0%,rgba(10,10,10,0.09) 50%,rgba(10,10,10,0.05) 100%);background-size:200% 100%;animation:ph-shimmer 1.3s ease-in-out infinite}
+  #oa-stages.is-loading :is(.ow-an-big,.ow-an-stat b,.ow-an-stat small,.ow-an-sub,.ow-an-pct){color:transparent!important;border-radius:8px;background:linear-gradient(90deg,rgba(10,10,10,0.05) 0%,rgba(10,10,10,0.09) 50%,rgba(10,10,10,0.05) 100%);background-size:200% 100%;animation:ph-shimmer 1.3s ease-in-out infinite}
+  #oa-stages.is-loading :is(.ow-an-big,.ow-an-sub){width:fit-content;min-width:60%}
+  #oa-stages.is-loading :is(.ow-an-big,.ow-an-pct) small{color:transparent!important}
+  #oa-stages.is-loading .ow-an-bar>div{width:0!important}
   .oa-week sup{display:none;position:absolute;top:-8px;right:14px;padding:1px 7px;border-radius:var(--r-pill);background:var(--ink);color:#fafaf6;font:600 9.5px/1.5 var(--sans);letter-spacing:.06em;text-transform:uppercase;pointer-events:none}
   .oa-week.is-current sup{display:block}
   #oa-stages.ow-an{grid-template-columns:repeat(4,minmax(0,1fr))}
@@ -681,11 +688,15 @@
 
   function load() {
     const s = st.get(), my = ++seq;
-    PH.kpiSkeleton("#kpis", KPI);
+    if (PH.$("#kpis .ph-kpi")) PH.loadingKpis("#kpis", true);
+    else PH.kpiSkeleton("#kpis", KPI);
     PH.skeleton("#t-view", "rows", 8);
     document.getElementById("export").disabled = true;
     // the order stages on top: the Orders & Workflow dashboard's Analysis for the same orders
-    PH.skeleton("#oa-stages", "block", 4);
+    // loading: the tiles keep their place and borders, their figures shimmer
+    const stagesEl = PH.$("#oa-stages");
+    if (!stagesEl.querySelector(".ow-an-card")) PH.set(stagesEl, PHStages.html(PHStages.figures([]), { compact: true, delivered: { boxes: 0, stems: 0, points: [] } }));
+    stagesEl.classList.add("is-loading");
     // kept to the orders of the kinds picked, which the analysis below names
     const stagesP = PH.call(STAGES_API, { from_date: s.from, to_date: s.to, region: regionOf(s.region), farm: s.farm }, { silent: true });
     const analysisP = PH.call(API, { from_date: s.from, to_date: s.to, region: regionOf(s.region), farm: s.farm, order_kind: kindOf(s.kind) });
@@ -696,9 +707,10 @@
         const rows = ((w && w.sections) || []).reduce((a, sec) => a.concat(sec.rows || []), []).filter((r) => keep.has(r.sales_order));
         stageRows = rows;
         PH.set(PH.$("#oa-stages"), PHStages.html(PHStages.figures(rows), { compact: true, delivered: m.delivered || { boxes: 0, stems: 0, points: [] } }));
+        PH.$("#oa-stages").classList.remove("is-loading");
         paintStageClicks();
       })
-      .catch((e) => { if (my === seq) PH.error("#oa-stages", e.message, () => load()); });
+      .catch((e) => { if (my === seq) { PH.$("#oa-stages").classList.remove("is-loading"); PH.error("#oa-stages", e.message, () => load()); } });
     return analysisP
       .then((m) => {
         if (my !== seq) return;
