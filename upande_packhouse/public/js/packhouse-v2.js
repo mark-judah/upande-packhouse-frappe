@@ -396,6 +396,8 @@
 					const d = new Date();
 					return [PH.date.iso(new Date(d.getFullYear(), d.getMonth(), 1)), t];
 				}
+				case "ytd":
+					return [PH.date.iso(new Date(new Date().getFullYear(), 0, 1)), t];
 				default:
 					return null;
 			}
@@ -403,7 +405,7 @@
 		/** Which preset (if any) a from/to pair matches. */
 		presetOf(from, to, keys) {
 			return (
-				keys || ["today", "yesterday", "tomorrow", "7d", "14d", "30d", "next7", "mtd"]
+				keys || ["today", "yesterday", "tomorrow", "7d", "14d", "30d", "next7", "mtd", "ytd"]
 			).find((k) => {
 				const p = PH.date.preset(k);
 				return p && p[0] === from && p[1] === to;

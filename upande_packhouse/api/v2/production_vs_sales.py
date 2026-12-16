@@ -1,0 +1,215 @@
+# Copyright (c) 2026, Upande and contributors
+# For license information, please see license.txt
+"""Production vs Sales (www/production-vs-sales-v2.html): per flower variety, stems received at the packhouse
+against stems sold, the revenue they made, and both per square metre of the variety's greenhouses.
+
+- received: submitted Receiving and Late Receipt Stock Entries, by posting date
+- sold / revenue: submitted Sales Orders, by delivery date; revenue in USD, from company currency at the USD rate
+  of the range's last day
+- area: the variety's planted m2 across greenhouses (upande_production's Greenhouse Variety)
+
+A year of receiving is a big read, so it is summed a month at a time: a past month is kept a day (warmed each
+night), the current month and part months ten minutes.
+"""
+
+from collections import defaultdict
+from datetime import date
+
+import frappe
+from frappe.utils import add_days, add_months, date_diff, flt, get_first_day, get_last_day, getdate, nowdate
+
+from upande_packhouse.api.v2.core import rose as rose_core
+
+RECEIVED_TYPES = ("Receiving", "Late Receipt")
+REVENUE_CURRENCY = "USD"
+FLOWERS_ROOT = "Cut Flowers"
+CACHE_KEY = "upande_packhouse:pvs_received"
+PAST_MONTH_TTL = 24 * 3600
+RECENT_TTL = 600
+
+
+@frappe.whitelist()
+def get_production_vs_sales(date_from=None, date_to=None):
+	date_to = getdate(date_to or nowdate())
+	date_from = getdate(date_from or date(date_to.year, 1, 1))
+	if date_from > date_to:
+		return {"success": False, "error": "The start date is after the end date."}
+	days = date_diff(date_to, date_from) + 1
+
+	flowers = set(_flower_items())
+	received = _received(date_from, date_to)
+	sold, revenue = _sales(date_from, date_to)
+	area = _area()
+
+	codes = {c for c in flowers if received.get(c) or sold.get(c)}
+	items = {
+		i.name: i
+		for i in frappe.get_all(
+			"Item", filters={"name": ["in", list(codes) or [""]]}, fields=["name", "item_name", "item_group"]
+		)
+	}
+	rows = []
+	for code in codes:
+		item = items[code]
+		stems_in, stems_out, money, m2 = (
+			received.get(code, 0.0),
+			sold.get(code, 0.0),
+			revenue.get(code, 0.0),
+			area.get(code, 0.0),
+		)
+		rows.append(
+			{
+				"class": _class_of(item.item_group),
+				"item_code": code,
+				"variety": item.item_name or code,
+				"received": round(stems_in),
+				"sold": round(stems_out),
+				"sold_ratio": (stems_out / stems_in) if stems_in else None,
+				"price_per_stem": (money / stems_out) if stems_out else None,
+				"revenue": round(money, 2),
+				"production_per_sqm": (stems_in / m2) if m2 else None,
+				"revenue_per_sqm": (money / m2) if m2 else None,
+				"area_sqm": round(m2, 1),
+			}
+		)
+	rows.sort(key=lambda r: -r["revenue"])
+	return {
+		"success": True,
+		"rows": rows,
+		"days": days,
+		"currency": REVENUE_CURRENCY,
+		"date_from": str(date_from),
+		"date_to": str(date_to),
+	}
+
+
+def _flower_items():
+	"""Every Item under Cut Flowers (roses, Gypsophilla, fillers)."""
+	groups = rose_core._subtree(FLOWERS_ROOT)
+	if not groups:
+		return []
+	return frappe.get_all("Item", filters={"item_group": ["in", groups]}, pluck="name")
+
+
+# ----------------------------------------------------------------------------------------------- received
+
+
+def _received(date_from, date_to):
+	"""{item: stems received} over the range, summed from month pieces."""
+	total = defaultdict(float)
+	for start, end in _pieces(date_from, date_to):
+		for item, stems in _received_piece(start, end).items():
+			total[item] += stems
+	return total
+
+
+def _pieces(date_from, date_to):
+	"""The range cut at month ends: [(start, end)]."""
+	out, start = [], date_from
+	while start <= date_to:
+		end = min(getdate(get_last_day(start)), date_to)
+		out.append((start, end))
+		start = add_days(end, 1)
+	return out
+
+
+def _received_piece(start, end):
+	whole_month = start == getdate(get_first_day(start)) and end == getdate(get_last_day(start))
+	past = end < getdate(get_first_day(nowdate()))
+	key = f"{CACHE_KEY}:{start}:{end}"
+	cached = frappe.cache.get_value(key)
+	if cached is not None:
+		return cached
+	stems = _read_received(start, end)
+	frappe.cache.set_value(
+		key, stems, expires_in_sec=PAST_MONTH_TTL if (whole_month and past) else RECENT_TTL
+	)
+	return stems
+
+
+def _read_received(start, end):
+	frappe.db.sql("SET SESSION SQL_BIG_SELECTS = 1")
+	out = defaultdict(float)
+	for item, stems in frappe.db.sql(
+		"""SELECT STRAIGHT_JOIN sed.item_code, SUM(sed.transfer_qty)
+		FROM `tabStock Entry` se FORCE INDEX (stock_entry_type_docstatus_posting_date_index)
+		INNER JOIN `tabStock Entry Detail` sed ON sed.parent = se.name
+		WHERE se.stock_entry_type IN %(types)s AND se.docstatus = 1 AND se.posting_date BETWEEN %(f)s AND %(t)s
+		GROUP BY sed.item_code""",
+		{"types": RECEIVED_TYPES, "f": start, "t": end},
+	):
+		out[item] += flt(stems)
+	return dict(out)
+
+
+def warm_received():
+	"""Daily: this year's past months read ahead, so the page opens on year to date at once."""
+	today = getdate(nowdate())
+	month = date(today.year, 1, 1)
+	while month < getdate(get_first_day(today)):
+		_received_piece(month, getdate(get_last_day(month)))
+		month = getdate(add_months(month, 1))
+
+
+# ----------------------------------------------------------------------------------------------- sales
+
+
+def _sales(date_from, date_to):
+	"""({item: stems sold}, {item: revenue in USD}) from submitted Sales Orders delivered in the range."""
+	rows = frappe.db.sql(
+		"""SELECT STRAIGHT_JOIN soi.item_code, so.company, SUM(soi.stock_qty) AS stems, SUM(soi.base_net_amount) AS base
+		FROM `tabSales Order` so
+		INNER JOIN `tabSales Order Item` soi ON soi.parent = so.name
+		WHERE so.docstatus = 1 AND so.delivery_date BETWEEN %(f)s AND %(t)s
+		GROUP BY soi.item_code, so.company""",
+		{"f": date_from, "t": date_to},
+		as_dict=True,
+	)
+	sold, revenue, rates = defaultdict(float), defaultdict(float), {}
+	for r in rows:
+		if r.company not in rates:
+			rates[r.company] = _usd_rate(r.company, date_to)
+		sold[r.item_code] += flt(r.stems)
+		if rates[r.company]:
+			revenue[r.item_code] += flt(r.base) / rates[r.company]
+	return sold, revenue
+
+
+def _usd_rate(company, on):
+	"""Company currency per USD on `on`; 1 when the company keeps its books in USD."""
+	currency = frappe.get_cached_value("Company", company, "default_currency")
+	if not currency or currency == REVENUE_CURRENCY:
+		return 1.0
+	from erpnext.setup.utils import get_exchange_rate
+
+	return flt(get_exchange_rate(REVENUE_CURRENCY, currency, on))
+
+
+# ----------------------------------------------------------------------------------------------- area
+
+
+def _area():
+	"""{variety: planted m2} across greenhouses; empty without upande_production."""
+	if not frappe.db.exists("DocType", "Greenhouse Variety"):
+		return {}
+	return {
+		variety: flt(m2)
+		for variety, m2 in frappe.db.sql(
+			"""SELECT variety, SUM(area_m2) FROM `tabGreenhouse Variety`
+			WHERE parenttype = 'Greenhouse' AND IFNULL(variety, '') != '' GROUP BY variety"""
+		)
+	}
+
+
+def _class_of(item_group):
+	"""Standard Roses / Spray Roses, else the group just under Cut Flowers (Gypsophilla, Fillers ...)."""
+	kind = rose_core.rose_type(item_group) if item_group else None
+	if kind:
+		return rose_core.ROOTS[kind]
+	group = item_group
+	while group:
+		parent = frappe.get_cached_value("Item Group", group, "parent_item_group")
+		if not parent or parent in (FLOWERS_ROOT, "All Item Groups"):
+			return group
+		group = parent
+	return item_group or ""

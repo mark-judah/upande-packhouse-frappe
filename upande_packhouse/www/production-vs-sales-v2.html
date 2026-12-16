@@ -1,0 +1,160 @@
+{% extends "templates/web.html" %}
+{% block title %}Production vs Sales · Packhouse{% endblock %}
+{% block page_content %}
+{% include "upande_packhouse/templates/includes/packhouse_v2/shell_start.html" %}
+
+<header class="ph-head">
+  <div>
+    <div class="ph-head__eyebrow">Packhouse · Stock &amp; Orders</div>
+    <h1 class="ph-head__title">Production vs Sales</h1>
+    <p class="ph-head__sub" id="sub">&nbsp;</p>
+  </div>
+  <div class="ph-head__tools">
+    <button class="ph-btn" id="export" type="button" disabled>Export CSV</button>
+  </div>
+</header>
+
+<div class="ph-filters">
+  <div class="ph-pills" id="f-class" aria-label="Class"></div>
+  <input class="ph-input" id="f-q" type="search" placeholder="Search varieties" aria-label="Search varieties">
+  <div class="ph-filters__spacer"></div>
+  <div class="ph-pills" id="f-preset">
+    <button data-value="mtd">This month</button><button data-value="30d">30 days</button><button data-value="ytd">Year to date</button>
+  </div>
+  <label class="ph-daterange" title="Receiving date · delivery date">
+    <input type="date" id="f-from" aria-label="From"><span class="ph-daterange__sep">→</span><input type="date" id="f-to" aria-label="To">
+  </label>
+</div>
+
+<section class="ph-kpis" id="kpis"></section>
+
+<div class="ph-row ph-row--2">
+  <section class="ph-card">
+    <div class="ph-card__head"><h2 class="ph-card__title">Received vs Sold</h2><span class="ph-card__meta">top 15 by stems received</span></div>
+    <div class="ph-chart" id="c-volume"></div>
+  </section>
+  <section class="ph-card">
+    <div class="ph-card__head"><h2 class="ph-card__title">Revenue per m²</h2><span class="ph-card__meta">top 15 · USD</span></div>
+    <div class="ph-chart" id="c-sqm"></div>
+  </section>
+</div>
+
+<section class="ph-card ph-card--flush">
+  <div class="ph-card__head">
+    <div><h2 class="ph-card__title">Varieties <span class="ph-badge" id="n-rows">0</span></h2></div>
+  </div>
+  <div id="t-rows"></div>
+</section>
+
+{% include "upande_packhouse/templates/includes/packhouse_v2/shell_end.html" %}
+{% raw %}
+<script>
+(function () {
+  "use strict";
+  const API = "upande_packhouse.api.v2.production_vs_sales.get_production_vs_sales";
+  const ytd = PH.date.preset("ytd");
+  const st = PH.state({ from: ytd[0], to: ytd[1], cls: "", q: "" });
+  let data = null, seq = 0;
+
+  PH.dateRange({ pills: "#f-preset", from: "#f-from", to: "#f-to", state: st });
+  PH.bindSearch("#f-q", st, "q");
+  PH.$("#f-class").addEventListener("click", (e) => {
+    const b = e.target.closest("button[data-value]");
+    if (b) st.set({ cls: b.dataset.value });
+  });
+
+  const n = (v) => (v == null ? "—" : PH.fmt.num(Math.round(v)));
+  const pct = (v) => (v == null ? "—" : Math.round(v * 100) + "%");
+  const usd = (v, dp) => (v == null ? "—" : "$" + Number(v).toLocaleString(undefined, { minimumFractionDigits: dp, maximumFractionDigits: dp }));
+  const dec = (v, dp) => (v == null ? "—" : Number(v).toLocaleString(undefined, { minimumFractionDigits: dp, maximumFractionDigits: dp }));
+  const COLS = [
+    { key: "class", label: "Class" },
+    { key: "variety", label: "Variety", cls: "is-strong" },
+    { key: "received", label: "Stems Received", num: true, format: n },
+    { key: "sold", label: "Stems Sold", num: true, format: n },
+    { key: "sold_ratio", label: "Sold / Received", num: true, format: pct, sortValue: (r) => r.sold_ratio ?? -1 },
+    { key: "price_per_stem", label: "Avg Price / Stem", num: true, format: (v) => usd(v, 3), sortValue: (r) => r.price_per_stem ?? -1 },
+    { key: "revenue", label: "Revenue", num: true, format: (v) => usd(v, 0) },
+    { key: "production_per_sqm", label: "Production / m²", num: true, format: (v) => dec(v, 1), sortValue: (r) => r.production_per_sqm ?? -1 },
+    { key: "revenue_per_sqm", label: "Revenue / m²", num: true, format: (v) => usd(v, 2), sortValue: (r) => r.revenue_per_sqm ?? -1 },
+    { key: "area_sqm", label: "Area m²", num: true, format: (v) => (v ? n(v) : "—") },
+  ];
+  const table = PH.table("#t-rows", { columns: COLS, rows: [], sort: { key: "revenue", dir: "desc" }, pageSize: 50, empty: "No varieties received or sold in this range" });
+  PH.kpiSkeleton("#kpis", ["Stems received", "Stems sold", "Sold / received", "Revenue", "Avg price / stem", "Revenue / m²"]);
+
+  function visible() {
+    const s = st.get(), q = (s.q || "").trim().toLowerCase();
+    return (data ? data.rows : []).filter((r) => (!s.cls || r.class === s.cls) && (!q || r.variety.toLowerCase().includes(q) || r.item_code.toLowerCase().includes(q)));
+  }
+
+  function load() {
+    const my = ++seq, s = st.get();
+    PH.loadingKpis("#kpis", true);
+    PH.text("#sub", PH.date.label(s.from, s.to));
+    return PH.call(API, { date_from: s.from, date_to: s.to })
+      .then((m) => { if (my !== seq) return; data = m; render(); PH.markUpdated(); })
+      .catch((e) => { if (my === seq) ["#t-rows", "#c-volume", "#c-sqm"].forEach((x) => PH.error(x, e.message, () => load())); })
+      .finally(() => { if (my === seq) PH.loadingKpis("#kpis", false); });
+  }
+
+  function render() {
+    if (!data) return;
+    const s = st.get(), rows = visible();
+    const classes = [...new Set(data.rows.map((r) => r.class))].sort();
+    PH.set("#f-class", ['<button data-value="">All</button>'].concat(classes.map((c) => `<button data-value="${PH.esc(c)}">${PH.esc(c)}</button>`)).join(""));
+    PH.$$("#f-class button").forEach((b) => b.classList.toggle("is-on", b.dataset.value === (s.cls || "")));
+
+    const sum = (k) => rows.reduce((a, r) => a + (r[k] || 0), 0);
+    const rec = sum("received"), sold = sum("sold"), rev = sum("revenue");
+    const m2 = rows.filter((r) => r.area_sqm).reduce((a, r) => a + r.area_sqm, 0);
+    const revOnArea = rows.filter((r) => r.area_sqm).reduce((a, r) => a + r.revenue, 0);
+    PH.kpis("#kpis", [
+      { label: "Stems received", value: PH.fmt.compact(rec), title: n(rec) + " stems", unit: PH.fmt.plural(rows.length, "variety", "varieties"), dark: true },
+      { label: "Stems sold", value: PH.fmt.compact(sold), unit: "delivered in range", title: n(sold) + " stems" },
+      { label: "Sold / received", value: rec ? pct(sold / rec) : "—" },
+      { label: "Revenue", value: "$" + PH.fmt.compact(rev), unit: "USD", title: usd(rev, 0) },
+      { label: "Avg price / stem", value: sold ? usd(rev / sold, 3) : "—", unit: "USD" },
+      { label: "Revenue / m²", value: m2 ? usd(revOnArea / m2, 2) : "—", unit: m2 ? PH.fmt.compact(m2) + " m² planted" : "no area" },
+    ]);
+    PH.text("#sub", PH.date.label(s.from, s.to) + " · " + PH.fmt.plural(rows.length, "variety", "varieties"));
+    PH.text("#n-rows", n(rows.length));
+    table.update(rows);
+    document.getElementById("export").disabled = !rows.length;
+
+    const byRec = rows.slice().sort((a, b) => b.received - a.received).slice(0, 15);
+    PH.chart("#c-volume", {
+      type: "bar", labels: byRec.map((r) => r.variety),
+      series: [
+        { label: "Received", data: byRec.map((r) => r.received), color: PH.statusColor.signal },
+        { label: "Sold", data: byRec.map((r) => r.sold), color: PH.statusColor.good },
+      ],
+    });
+    const bySqm = rows.filter((r) => r.revenue_per_sqm != null).sort((a, b) => b.revenue_per_sqm - a.revenue_per_sqm).slice(0, 15);
+    PH.chart("#c-sqm", {
+      type: "bar", labels: bySqm.map((r) => r.variety),
+      series: [{ label: "Revenue / m² (USD)", data: bySqm.map((r) => Math.round(r.revenue_per_sqm * 100) / 100), color: PH.statusColor.good }],
+    });
+  }
+
+  document.getElementById("export").addEventListener("click", () => {
+    const rows = visible(), s = st.get();
+    if (!rows.length) return;
+    PH.csv("production_vs_sales_" + s.from + "_" + s.to + ".csv", rows, [
+      { key: "class", label: "Class" }, { key: "variety", label: "Variety" }, { key: "received", label: "Stems Received" },
+      { key: "sold", label: "Stems Sold" }, { key: "sold_ratio", label: "Stems Sold/Stems Received" },
+      { key: "price_per_stem", label: "Average Price/Stem (USD)" }, { key: "revenue", label: "Revenue (USD)" },
+      { key: "production_per_sqm", label: "Production per sqm" }, { key: "revenue_per_sqm", label: "Revenue per sqm" },
+      { key: "area_sqm", label: "Area (m2)" },
+    ]);
+  });
+
+  st.on((_s, changed) => {
+    if (changed.includes("from") || changed.includes("to")) load();
+    else render();
+  });
+  PH.onRefresh(() => load());
+  PH.ready(() => load());
+})();
+</script>
+{% endraw %}
+{% endblock %}
