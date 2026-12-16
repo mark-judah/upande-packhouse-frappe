@@ -10,4 +10,7 @@ no_cache = 1
 
 
 def get_context(context):
-	return page_context(context, "production-vs-sales", "Production vs Sales")
+	page_context(context, "production-vs-sales", "Production vs Sales")
+	# a wide table: the page takes the whole width
+	context.ph_wide = 1
+	return context

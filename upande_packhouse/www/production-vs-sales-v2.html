@@ -56,6 +56,8 @@
   const ytd = PH.date.preset("ytd");
   const st = PH.state({ from: ytd[0], to: ytd[1], cls: "", q: "" });
   let data = null, seq = 0;
+  // every class seen stays a pill, and the chosen one always shows: changing the dates never drops a filter
+  const seenClasses = new Set();
 
   PH.dateRange({ pills: "#f-preset", from: "#f-from", to: "#f-to", state: st });
   const monthSel = PH.$("#f-month");
@@ -129,7 +131,9 @@
   function render() {
     if (!data) return;
     const s = st.get(), rows = visible();
-    const classes = [...new Set(data.rows.map((r) => r.class))].sort();
+    data.rows.forEach((r) => r.class && seenClasses.add(r.class));
+    if (s.cls) seenClasses.add(s.cls);
+    const classes = [...seenClasses].sort();
     PH.set("#f-class", ['<button data-value="">All</button>'].concat(classes.map((c) => `<button data-value="${PH.esc(c)}">${PH.esc(c)}</button>`)).join(""));
     PH.$$("#f-class button").forEach((b) => b.classList.toggle("is-on", b.dataset.value === (s.cls || "")));
 
@@ -160,7 +164,8 @@
       ],
     });
     const bySqm = rows.filter((r) => r.revenue_per_sqm != null).sort((a, b) => b.revenue_per_sqm - a.revenue_per_sqm).slice(0, 15);
-    PH.chart("#c-sqm", {
+    if (!bySqm.length) PH.set("#c-sqm", '<div class="ph-empty">No greenhouse area for these varieties</div>');
+    else PH.chart("#c-sqm", {
       type: "bar", labels: bySqm.map((r) => r.variety),
       series: [{ label: "Revenue / m² (USD)", data: bySqm.map((r) => Math.round(r.revenue_per_sqm * 100) / 100), color: PH.statusColor.good }],
     });
