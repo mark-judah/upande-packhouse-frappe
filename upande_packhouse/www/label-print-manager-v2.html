@@ -14,6 +14,7 @@
 <div class="ph-filters">
   <div class="ph-pills" id="f-type" role="group" aria-label="Label type">
     <button data-value="bunch">Bunch</button>
+    <button data-value="loop">Loop tag</button>
     <button data-value="bucket">Bucket</button>
     <button data-value="shelf">Shelf</button>
     <button data-value="sf_shelf">Sea freight shelf</button>
@@ -211,6 +212,11 @@ button.ll-chip:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
   </div>
 </div>
 
+<!-- ── Loop tag ─────────────────────────────────────────── -->
+<div id="view-loop" hidden>
+{% include "upande_packhouse/templates/includes/packhouse_v2/loop_tags.html" %}
+</div>
+
 <!-- ── Box labels ─────────────────────────────────────────── -->
 <div id="view-box" hidden>
   <div class="bx-bar">
@@ -290,6 +296,7 @@ button.ll-chip:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
   const TYPES = ["bunch", "bucket", "shelf", "sf_shelf", "trolley", "staging"];
   const VIEWS = ["print", "reprint", "history"];
   const isBox = () => st.get("t") === "box";
+  const isLoop = () => st.get("t") === "loop";
   const st = PH.state({ t: "bunch", tab: "print", farm: "", hs: "", all: false, bfrom: PH.date.today(), bto: PH.date.add(PH.date.today(), 1), bcust: "", bvar: "", bq: "", bst: "" });
   const clone = (o) => JSON.parse(JSON.stringify(o));
   const uuid = () => (window.crypto && crypto.randomUUID ? crypto.randomUUID() : "k" + Date.now().toString(36) + Math.random().toString(36).slice(2, 12));
@@ -1618,19 +1625,21 @@ button.ll-chip:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
   function paintTabs() {
     const v = curTab();
     PH.$$("#tabs .ph-tab").forEach((b) => { b.classList.toggle("is-on", b.dataset.view === v); b.setAttribute("aria-selected", b.dataset.view === v); });
-    PH.$("#tabs").hidden = isBox();
-    VIEWS.forEach((n) => { PH.$("#view-" + n).hidden = isBox() || n !== v; });
+    PH.$("#tabs").hidden = isBox() || isLoop();
+    VIEWS.forEach((n) => { PH.$("#view-" + n).hidden = isBox() || isLoop() || n !== v; });
     PH.$("#view-box").hidden = !isBox();
+    PH.$("#view-loop").hidden = !isLoop();
   }
   function paintSub() {
     if (isBox()) { PH.text("#sub", "Box labels for orders delivering today and tomorrow"); return; }
+    if (isLoop()) { PH.text("#sub", "Karen Roses loop tags, per variety for a farm"); return; }
     const t = curType();
     PH.text("#sub", { print: "Print new " + tLabel(t).toLowerCase() + " labels - codes are reserved once, so a retry can never duplicate", reprint: "Reprint a damaged " + tLabel(t).toLowerCase() + " label - the same code, never a new one", history: "Every batch and reprint, with resume for anything that stopped" }[curTab()]);
   }
   function paintAll(changed) {
     paintTabs(); paintSub();
     if (isBox()) { if (!changed || changed.some((k) => ["t", "bfrom", "bto", "bcust", "bvar", "bq", "bst"].includes(k))) { BX.open.clear(); bxLoad(); } return; }
-    if (!boot) return;
+    if (isLoop() || !boot) return;
     const typeChanged = !changed || changed.includes("t");
     if (typeChanged) { lastPrev = null; paintForm(); paintCtl(); rpPaint(); }
     if (!changed || changed.includes("t") || changed.includes("tab")) { schedulePreview(0); }
@@ -1642,7 +1651,7 @@ button.ll-chip:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
   st.on((s, changed) => paintAll(changed));
 
   PH.skeleton("#form", "rows", 5);
-  PH.onRefresh(() => { if (isBox()) { BX.boxes = {}; return bxLoad(true); } if (!boot) return; if (curTab() === "history") return loadHistory(); return runPreview(); });
+  PH.onRefresh(() => { if (isBox()) { BX.boxes = {}; return bxLoad(true); } if (isLoop() || !boot) return; if (curTab() === "history") return loadHistory(); return runPreview(); });
   PH.ready(() => {
     paintTabs(); paintSub();
     if (isBox()) bxLoad(); else bxGet("orders", bxParams()).then((r) => { BX.data = r; BX.canMark = r.can_mark; const todo = r.totals.boxes - r.totals.printed; const tb = PH.$("#tc-box"); tb.hidden = !(todo > 0); tb.textContent = PH.fmt.num(todo); }).catch(() => {});

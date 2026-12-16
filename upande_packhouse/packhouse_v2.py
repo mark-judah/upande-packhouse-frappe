@@ -87,7 +87,6 @@ NAV = [
 				"/packhouse-dashboard-v2/label-print-manager-v2",
 				"doc",
 			),
-			("loop-tags", "Loop Tags", "/packhouse-dashboard-v2/loop-tags-v2", "doc"),
 		],
 	),
 	(
