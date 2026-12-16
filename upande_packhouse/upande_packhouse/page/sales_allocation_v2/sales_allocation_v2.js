@@ -2686,21 +2686,15 @@ frappe.pages["sales-allocation-v2"]._variety_cards = function (line, on_pick) {
 						"Current"
 					)}</span></div>
 				</div>`;
-			const tab_btn = (key, label, detail, count) => {
-				const full = detail ? `${label} · ${detail}` : label;
+			const tab_btn = (key, full, count) => {
 				return `<button type="button" class="location-btn" data-tab="${key}" title="${esc(full)}"><span class="vc-tab-txt">${esc(
 					full
 				)}</span> <span class="ds-so">${count}</span></button>`;
 			};
 			const tabs = `<div class="location-buttons vc-tabs" style="margin:4px 0 12px;">
-				${tab_btn("spec", __("Specification"), s.spec || "", lists.spec.length)}
-				${tab_btn(
-					"color",
-					__("Same colour"),
-					[s.color, s.item_group].filter(Boolean).join(" · "),
-					lists.color.length
-				)}
-				${tab_btn("group", __("Same item group"), s.group || "", lists.group.length)}
+				${tab_btn("spec", s.spec || __("No spec"), lists.spec.length)}
+				${tab_btn("color", s.color || __("No colour"), lists.color.length)}
+				${tab_btn("group", s.group || s.item_group || __("No item group"), lists.group.length)}
 			</div>`;
 			const empty = (tab) =>
 				tab === "group"
