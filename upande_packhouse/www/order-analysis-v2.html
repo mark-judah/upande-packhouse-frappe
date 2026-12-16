@@ -74,6 +74,14 @@
   .oa-caret{display:inline-block;width:14px;margin-right:4px;color:var(--muted,#6b6b6b)}
   .ph-kpi__unit{white-space:normal;overflow:visible;text-overflow:clip}
   @media (min-width: 900px) { #kpis.ph-kpis { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+  /* the tiles under the stages look like them */
+  #kpis.ph-kpis{gap:14px}
+  #kpis .ph-kpi{min-height:150px;padding:18px 20px;background:#fff;border:1.5px solid var(--ink,#111);box-shadow:none;transition:background-color .18s ease}
+  #kpis .ph-kpi:hover{background:#fbf7ee}
+  #kpis .ph-kpi__label{color:var(--ink);font-weight:700;min-height:34px}
+  #kpis .ph-kpi__value{margin-top:6px;font:600 38px var(--sans);color:var(--ink);line-height:1}
+  #kpis .ph-kpi__unit{margin-top:6px;font-size:12px;color:var(--ink-mute)}
+  @media (max-width:1300px){ #kpis.ph-kpis{grid-template-columns:repeat(3,minmax(0,1fr))} }
   .oa-stages{margin-bottom:var(--sp-5)}
   .oa-week{position:relative;display:inline-flex}
   .oa-week sup{display:none;position:absolute;top:-8px;right:14px;padding:1px 7px;border-radius:var(--r-pill);background:var(--ink);color:#fafaf6;font:600 9.5px/1.5 var(--sans);letter-spacing:.06em;text-transform:uppercase;pointer-events:none}
@@ -105,7 +113,7 @@
   });
   const tomorrow = PH.date.preset("tomorrow");
   const st = PH.state({ from: tomorrow[0], to: tomorrow[1], region: "", farm: "", kind: "export", q: "", view: "variety" });
-  const KPI = ["To allocate", "Short", "Mixes short", "Non-moving", "Discarded today", "On shelf", "Sellable", "Past discard age", "On discard request"];
+  const KPI = ["To allocate", "Short", "Mixes short", "Non-moving", "On shelf", "Sellable", "Past discard age"];
   let data = null, supply = null, seq = 0, allFarms = [].concat(...Object.values(PH.REGIONS)).sort();
   const n = (v) => PH.fmt.num(Math.round(v || 0));
 
@@ -573,7 +581,6 @@
     const varieties = new Set(rs.map((r) => r.variety)).size;
     const nm = nonMoving();
     const sh = shelfStock();
-    const dc = discarded();
     const vcount = (list) => PH.fmt.plural(new Set(list.map((x) => x.variety)).size, "variety", "varieties");
     const part = (label, k) => {
       const list = shelfPart(k);
@@ -586,11 +593,9 @@
       { label: "Short", value: n(t.shelf_short), unit: "stems", onClick: t.shelf_short ? () => openTile("Short", [["demand", "Demand"], ["allocated", "Allocated"], ["free", "Free on shelf"], ["shelf_short", "Short"]], "shelf_short") : null },
       { label: "Mixes short", value: n(mx.length), unit: PH.fmt.plural(mx.length, "mix", "mixes") + " missing 1–2 varieties", onClick: mx.length ? openMixes : null },
       { label: "Non-moving", value: n(nm.reduce((a, x) => a + x.stems, 0)), unit: "stems · " + PH.fmt.plural(new Set(nm.map((x) => x.variety)).size, "variety", "varieties"), onClick: nm.length ? openNonMoving : null },
-      { label: "Discarded today", value: n(sumOf(dc, "stems")), unit: "stems · " + PH.fmt.plural(sumOf(dc, "buckets"), "bucket"), onClick: dc.length ? openDiscarded : null },
       { label: "On shelf", value: n(sumOf(sh, "stems")), unit: "stems · " + vcount(sh), onClick: sh.length ? openShelf : null },
       { ...part("Sellable", "sellable"), unit: "stems · " + n(sumOf(sh, "free")) + " free" },
       part("Past discard age", "past_discard"),
-      part("On discard request", "discard_request"),
     ]);
     // Demand, Planned and Allocated open from the stage tiles on top
     stageClicks = {
