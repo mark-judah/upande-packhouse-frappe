@@ -202,6 +202,8 @@ webstore_price_list = "upande_packhouse.quality_b.webstore_price_list"
 webstore_item_price = "upande_packhouse.quality_b.webstore_item_price"
 # ...and the portal shows how far each delivery day's orders are packed
 webstore_packing_progress = "upande_packhouse.api.webstore_portal.packing_progress"
+# Quality B stock is on the shelf only until its discard age + Grade B Discard Age: no delivery after that
+webstore_last_delivery_date = "upande_packhouse.quality_b.webstore_last_delivery_date"
 
 before_install = "upande_packhouse.install.before_install"
 before_migrate = "upande_packhouse.install.before_migrate"

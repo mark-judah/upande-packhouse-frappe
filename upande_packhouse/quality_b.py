@@ -17,7 +17,7 @@ from collections import defaultdict
 
 import frappe
 from frappe import _
-from frappe.utils import cint, flt
+from frappe.utils import add_days, cint, date_diff, flt, getdate, nowdate
 
 ORDER_TYPE = "Shopping Cart"
 
@@ -325,6 +325,7 @@ def merge_into_open_order(fields):
 	of becoming a second order. Returns the order, or None for a new one."""
 	if (fields.get("order_type") or "") != ORDER_TYPE or not fields.get("customer"):
 		return None
+	assert_fresh_for(fields.get("items") or [], fields.get("delivery_date"))
 	name = open_order_for(fields["customer"], fields.get("delivery_date"), fields.get("company"))
 	if not name:
 		return None
@@ -621,10 +622,21 @@ def quality_b_stock_farms():
 SHELF_STOCK_KEY = "upande_packhouse:quality_b_shelf_stock"
 
 
-def shelf_stock():
-	"""{variety: stems} a Quality B order can take now: the free stems of the buckets quality_b_buckets offers
-	(Grade B buckets and aged buckets still on a shelf at the Quality B farms). Kept a minute, since every
-	storefront page asks for it."""
+def shelf_stock(delivery_date=None):
+	"""{variety: stems} a Quality B order delivered on `delivery_date` (blank: today) can take: the free stems of
+	the buckets quality_b_buckets offers that are still within their discard age + Grade B Discard Age on that
+	day -- a bucket is on the shelf only that long before it is discarded."""
+	days = max(0, date_diff(getdate(delivery_date), getdate(nowdate()))) if delivery_date else 0
+	stock = defaultdict(float)
+	for variety, lives in shelf_life_stock().items():
+		for left, stems in lives:
+			if left >= days:
+				stock[variety] += stems
+	return dict(stock)
+
+
+def shelf_life_stock():
+	"""{variety: [[days left on the shelf, stems], ...]}, kept a minute, since every storefront page asks for it."""
 	if getattr(frappe.local, "quality_b_shelf_stock", None) is not None:
 		return frappe.local.quality_b_shelf_stock
 	stock = frappe.cache.get_value(SHELF_STOCK_KEY)
@@ -635,12 +647,52 @@ def shelf_stock():
 	return stock
 
 
+def last_fresh_date():
+	"""The last delivery date any Quality B stock is still on the shelf for, or None when there is none."""
+	left = [days for lives in shelf_life_stock().values() for days, stems in lives if stems > 0 and days >= 0]
+	return add_days(nowdate(), max(left)) if left else None
+
+
+def webstore_last_delivery_date():
+	"""upande_webstore's `webstore_last_delivery_date` hook: the delivery date picker stops at the last day any
+	stock is still fresh."""
+	return last_fresh_date()
+
+
+def assert_fresh_for(rows, delivery_date):
+	"""A webstore order can only take stems still on the shelf on its delivery date."""
+	stock = shelf_stock(delivery_date)
+	short = []
+	for row in rows:
+		item, want = row.get("item_code"), flt(row.get("qty")) * flt(row.get("conversion_factor") or 1)
+		have = flt(stock.get(item))
+		if item and want > have:
+			short.append(_("{0}: {1} stems available").format(item, cint(have)))
+	if short:
+		frappe.throw(
+			_("Not enough fresh stock for delivery on {0}.").format(frappe.format(delivery_date, "Date"))
+			+ "<br>"
+			+ "<br>".join(short),
+			title=_("Choose an earlier delivery date"),
+		)
+
+
 def _read_shelf_stock():
 	from upande_packhouse.upande_packhouse.page.sales_allocation_v2 import sales_allocation_v2 as sa
 
 	farms = quality_b_stock_farms()
 	if not farms:
 		return {}
+	from upande_quality.grade_b import grade_b_days
+	from upande_quality.upande_quality.doctype.production_settings.production_settings import (
+		discard_age_resolver,
+	)
+
+	from upande_packhouse.api.v2.core import stock as core_stock
+
+	# a bucket is sold until it is older than its discard age + Grade B Discard Age, then it is discarded
+	age_for, extra = discard_age_resolver(), grade_b_days()
+	ages = {str(r.bucket_id).upper(): cint(r.age_days) for r in core_stock.bucket_rows(farms=farms)}
 	free = {}  # (bucket, variety, length) -> stems
 	for b in _grade_b_free(farms):
 		free[(b["bucket_id"], b["variety"], b["stem_length"] or "")] = flt(b["free"])
@@ -652,12 +704,19 @@ def _read_shelf_stock():
 			free[(r.bucket_id, r.variety, r.stem_length or "")] = flt(r.qb_free)
 	# stems a Pending Allocation holds are no order's to take, as make_pick_lists leaves them
 	pending = sa.pending_holds(list({k[0] for k in free}))
-	stock = defaultdict(float)
+	lives = defaultdict(lambda: defaultdict(float))
 	for key, stems in free.items():
 		stems -= sum(q for _so, q in pending.get(key, []))
-		if stems > 0:
-			stock[key[1]] += stems
-	return dict(stock)
+		age = ages.get(str(key[0]).upper())
+		if stems <= 0 or age is None:
+			continue
+		left = cint(flt(age_for(key[1])) + extra - age)
+		if left >= 0:
+			lives[key[1]][left] += stems
+	return {
+		variety: [[left, stems] for left, stems in sorted(by_left.items())]
+		for variety, by_left in lives.items()
+	}
 
 
 def ensure_webstore_products():
@@ -700,7 +759,16 @@ def ensure_webstore_products_after_discard(doc, method=None):
 def webstore_stock_qty(item_code):
 	"""Stems of `item_code` the webstore may sell -- the `webstore_stock_qty` hook: Quality B shelf stock, not the
 	Grade B warehouses' balance."""
-	return flt(shelf_stock().get(item_code))
+	return flt(shelf_stock(_earliest_webstore_date()).get(item_code))
+
+
+def _earliest_webstore_date():
+	"""The first delivery date the webstore offers: the store shows what is still fresh then."""
+	try:
+		from upande_webstore.api.checkout import _earliest_delivery_date
+	except ImportError:
+		return None
+	return _earliest_delivery_date()
 
 
 def sync_opl_team(sales_order_item, team):

@@ -261,13 +261,68 @@ class TestWebstoreShelfStock(UnitTestCase):
 				bucket_id="KAREN", variety="Aqua", stem_length="52cm", shelf_farm="Karen", qb_free=500
 			),
 		]
-		with (
-			patch.object(qb, "quality_b_stock_farms", return_value=["Kapkolia"]),
-			patch.object(qb, "_grade_b_free", return_value=grade_b),
-			patch.object(qb, "aged_stock", return_value=aged),
-			patch.object(sa, "pending_holds", return_value={("GB2", "Wham", "60cm"): [("SO-1", 50.0)]}),
-		):
-			self.assertEqual(qb._read_shelf_stock(), {"Aqua": 120.0})
+		with self._ages({"GB1": 7, "GB2": 6, "OLD": 6, "KAREN": 6}):
+			with (
+				patch.object(qb, "quality_b_stock_farms", return_value=["Kapkolia"]),
+				patch.object(qb, "_grade_b_free", return_value=grade_b),
+				patch.object(qb, "aged_stock", return_value=aged),
+				patch.object(sa, "pending_holds", return_value={("GB2", "Wham", "60cm"): [("SO-1", 50.0)]}),
+			):
+				# discard age 6 + Grade B Discard Age 2: GB1 (7 days old) has 1 day left, OLD (6) has 2
+				self.assertEqual(qb._read_shelf_stock(), {"Aqua": [[1, 80.0], [2, 40.0]]})
+
+	def test_stock_past_its_shelf_days_is_not_sold(self):
+		from upande_packhouse.upande_packhouse.page.sales_allocation_v2 import sales_allocation_v2 as sa
+
+		aged = [
+			frappe._dict(
+				bucket_id="FRESH", variety="Aqua", stem_length="52cm", shelf_farm="Kapkolia", qb_free=40
+			),
+			frappe._dict(
+				bucket_id="STALE", variety="Aqua", stem_length="60cm", shelf_farm="Kapkolia", qb_free=70
+			),
+		]
+		with self._ages({"FRESH": 6, "STALE": 9}):
+			with (
+				patch.object(qb, "quality_b_stock_farms", return_value=["Kapkolia"]),
+				patch.object(qb, "_grade_b_free", return_value=[]),
+				patch.object(qb, "aged_stock", return_value=aged),
+				patch.object(sa, "pending_holds", return_value={}),
+			):
+				self.assertEqual(qb._read_shelf_stock(), {"Aqua": [[2, 40.0]]})
+
+	def test_delivery_date_takes_only_what_is_still_fresh(self):
+		frappe.local.quality_b_shelf_stock = {"Aqua": [[0, 10.0], [1, 20.0], [2, 40.0]], "Wham": [[0, 5.0]]}
+		try:
+			today = frappe.utils.nowdate()
+			self.assertEqual(qb.shelf_stock(), {"Aqua": 70.0, "Wham": 5.0})
+			self.assertEqual(qb.shelf_stock(frappe.utils.add_days(today, 1)), {"Aqua": 60.0})
+			self.assertEqual(qb.shelf_stock(frappe.utils.add_days(today, 2)), {"Aqua": 40.0})
+			self.assertEqual(qb.shelf_stock(frappe.utils.add_days(today, 3)), {})
+			self.assertEqual(qb.last_fresh_date(), frappe.utils.add_days(today, 2))
+			with self.assertRaises(frappe.ValidationError):
+				qb.assert_fresh_for([{"item_code": "Aqua", "qty": 50}], frappe.utils.add_days(today, 2))
+			qb.assert_fresh_for([{"item_code": "Aqua", "qty": 40}], frappe.utils.add_days(today, 2))
+		finally:
+			frappe.local.quality_b_shelf_stock = None
+
+	@staticmethod
+	def _ages(ages):
+		from contextlib import ExitStack
+
+		import upande_quality.grade_b as grade_b
+		from upande_quality.upande_quality.doctype.production_settings import production_settings
+
+		from upande_packhouse.api.v2.core import stock as core_stock
+
+		rows = [frappe._dict(bucket_id=b, age_days=a) for b, a in ages.items()]
+		stack = ExitStack()
+		stack.enter_context(patch.object(core_stock, "bucket_rows", return_value=rows))
+		stack.enter_context(patch.object(grade_b, "grade_b_days", return_value=2))
+		stack.enter_context(
+			patch.object(production_settings, "discard_age_resolver", return_value=lambda item: 6)
+		)
+		return stack
 
 	def test_no_quality_b_farm_sells_nothing(self):
 		with patch.object(qb, "quality_b_stock_farms", return_value=[]):
