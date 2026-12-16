@@ -92,7 +92,7 @@
   const SUPPLY_API = "upande_packhouse.api.v2.order_analysis.get_order_supply";
   const tomorrow = PH.date.preset("tomorrow");
   const st = PH.state({ from: tomorrow[0], to: tomorrow[1], region: "", farm: "", kind: "", q: "", view: "variety" });
-  const KPI = ["Demand", "Planned", "Allocated", "On shelf", "To allocate", "Short", "Mixes short", "Non-moving"];
+  const KPI = ["Demand", "Planned", "Allocated", "To allocate", "Short", "Mixes short", "Non-moving", "Discarded today", "On shelf", "Sellable", "Past discard age", "On discard request"];
   let data = null, supply = null, seq = 0, allFarms = [].concat(...Object.values(PH.REGIONS)).sort();
   const n = (v) => PH.fmt.num(Math.round(v || 0));
 
@@ -403,12 +403,39 @@
   }
 
   // usable stock of varieties nobody ordered for these dates (the variety search applies)
-  function nonMoving() {
+  function stockList(key) {
     const q = (st.get("q") || "").toLowerCase();
-    return ((data && data.non_moving) || []).filter((x) => !q || (x.variety || "").toLowerCase().includes(q));
+    return ((data && data[key]) || []).filter((x) => !q || (x.variety || "").toLowerCase().includes(q));
   }
-  function openNonMoving() {
-    const list = nonMoving();
+  const nonMoving = () => stockList("non_moving");
+  // every usable stem on the shelves, ordered or not
+  const shelfStock = () => stockList("shelf");
+  const openNonMoving = () => openStock("Non-moving", nonMoving());
+  const discarded = () => stockList("discarded");
+  const openDiscarded = () => openStock("Discarded today", discarded());
+  const sumOf = (list, k) => list.reduce((a, x) => a + (x[k] || 0), 0);
+  // a part of the shelf stock (sellable, past discard age, on a discard request) as its own list
+  const shelfPart = (k) => shelfStock().filter((x) => x[k] > 0).map((x) => ({ ...x, stems: x[k] }));
+  // every variety and length on the shelves, split by what it can be
+  const SHELF_COLS = [["sellable", "Sellable"], ["free", "Free"], ["past_discard", "Past discard age"], ["discard_request", "On discard request"], ["past_allocation_age", "Past allocation age"], ["stems", "On shelf"]];
+  function openShelf() {
+    const list = shelfStock();
+    const cols = SHELF_COLS.filter(([k]) => k === "stems" || k === "sellable" || sumOf(list, k) > 0);
+    const by = new Map();
+    list.forEach((x) => by.set(x.variety, (by.get(x.variety) || []).concat([x])));
+    const vars = [...by.entries()].map(([variety, ls]) => ({ variety, ls, stems: sumOf(ls, "stems") })).sort((a, b) => b.stems - a.stems);
+    const cells = (x) => cols.map(([k]) => `<td>${x[k] ? n(x[k]) : ""}</td>`).join("");
+    const tot = Object.fromEntries(cols.map(([k]) => [k, sumOf(list, k)]));
+    const body = document.createElement("div");
+    PH.set(body, `<div class="ph-table-wrap"><table class="ph-table ph-table--compact oa-pivot">
+      <thead><tr><th>Variety</th><th>Length</th>${cols.map(([, l]) => `<th>${l}</th>`).join("")}</tr></thead>
+      <tbody>${vars.map((v) => `<tr class="oa-var"><td><span class="oa-v">${dot(v.variety)}${PH.esc(v.variety)}</span></td><td></td>${cells(Object.fromEntries(cols.map(([k]) => [k, sumOf(v.ls, k)])))}</tr>`
+        + v.ls.map((x) => `<tr><td></td><td>${PH.esc(x.length || "No length")}</td>${cells(x)}</tr>`).join("")).join("")}</tbody>
+      <tfoot><tr><td colspan="2">Total</td>${cells(tot)}</tr></tfoot>
+    </table></div>`);
+    PH.modal({ title: "On shelf", sub: "Delivery " + PH.date.label(st.get("from"), st.get("to")), size: "xl", drawer: true, body });
+  }
+  function openStock(title, list) {
     const by = new Map();
     list.forEach((x) => by.set(x.variety, (by.get(x.variety) || []).concat([x])));
     const vars = [...by.entries()].map(([variety, ls]) => ({ variety, ls, stems: ls.reduce((a, x) => a + x.stems, 0) })).sort((a, b) => b.stems - a.stems);
@@ -419,7 +446,7 @@
         + v.ls.map((x) => `<tr><td></td><td>${PH.esc(x.length || "No length")}</td><td>${n(x.stems)}</td><td>${n(x.buckets)}</td><td>${x.oldest_days} days</td></tr>`).join("")).join("")}</tbody>
       <tfoot><tr><td colspan="2">Total</td><td>${n(list.reduce((a, x) => a + x.stems, 0))}</td><td>${n(list.reduce((a, x) => a + x.buckets, 0))}</td><td></td></tr></tfoot>
     </table></div>`);
-    PH.modal({ title: "Non-moving", sub: "Delivery " + PH.date.label(st.get("from"), st.get("to")), size: "lg", drawer: true, body });
+    PH.modal({ title, sub: "Delivery " + PH.date.label(st.get("from"), st.get("to")), size: "lg", drawer: true, body });
   }
 
   // a tile's number, row by row: each variety and length that adds to it, its total the tile's
@@ -495,16 +522,28 @@
       { demand: 0, planned: 0, allocated: 0, on_shelf: 0, short: 0, shelf_short: 0, off_plan: 0 });
     const varieties = new Set(rs.map((r) => r.variety)).size;
     const nm = nonMoving();
+    const sh = shelfStock();
+    const dc = discarded();
+    const vcount = (list) => PH.fmt.plural(new Set(list.map((x) => x.variety)).size, "variety", "varieties");
+    const part = (label, k) => {
+      const list = shelfPart(k);
+      const v = sumOf(list, "stems");
+      return { label, value: n(v), unit: "stems · " + vcount(list), onClick: v ? () => openStock(label, list) : null };
+    };
     const mx = shortMixes();
     PH.kpis("#kpis", [
       { label: "Demand", value: n(t.demand), unit: "stems · " + PH.fmt.plural(varieties, "variety", "varieties"), onClick: rs.length ? openDemand : null },
       { label: "Planned", value: n(t.planned), unit: "stems", onClick: t.planned ? () => openTile("Planned", [["planned", "Planned"]], "planned") : null },
       { label: "Allocated", value: n(t.allocated), unit: "stems", onClick: t.allocated ? () => openTile("Allocated", [["demand", "Demand"], ["allocated", "Allocated"]], "allocated") : null },
-      { label: "On shelf", value: n(t.on_shelf), unit: "stems", onClick: t.on_shelf ? () => openTile("On shelf", [["demand", "Demand"], ["on_shelf", "On shelf"]], "on_shelf") : null },
       { label: "To allocate", value: n(t.short), unit: "stems" + (t.off_plan >= 1 ? " · " + n(t.off_plan) + " allocated off plan" : ""), onClick: t.short ? () => openTile("To allocate", [["planned", "Planned"], ["allocated", "Allocated"], ["off_plan", "Off plan"], ["short", "To allocate"]], "short") : null },
       { label: "Short", value: n(t.shelf_short), unit: "stems", onClick: t.shelf_short ? () => openTile("Short", [["demand", "Demand"], ["allocated", "Allocated"], ["free", "Free on shelf"], ["shelf_short", "Short"]], "shelf_short") : null },
       { label: "Mixes short", value: n(mx.length), unit: PH.fmt.plural(mx.length, "mix", "mixes") + " missing 1–2 varieties", onClick: mx.length ? openMixes : null },
       { label: "Non-moving", value: n(nm.reduce((a, x) => a + x.stems, 0)), unit: "stems · " + PH.fmt.plural(new Set(nm.map((x) => x.variety)).size, "variety", "varieties"), onClick: nm.length ? openNonMoving : null },
+      { label: "Discarded today", value: n(sumOf(dc, "stems")), unit: "stems · " + PH.fmt.plural(sumOf(dc, "buckets"), "bucket"), onClick: dc.length ? openDiscarded : null },
+      { label: "On shelf", value: n(sumOf(sh, "stems")), unit: "stems · " + vcount(sh), onClick: sh.length ? openShelf : null },
+      { ...part("Sellable", "sellable"), unit: "stems · " + n(sumOf(sh, "free")) + " free" },
+      part("Past discard age", "past_discard"),
+      part("On discard request", "discard_request"),
     ]);
     PH.text("#meta", "Delivery " + PH.date.label(st.get("from"), st.get("to")));
     document.getElementById("export").disabled = !rs.length && st.get("view") !== "customers";

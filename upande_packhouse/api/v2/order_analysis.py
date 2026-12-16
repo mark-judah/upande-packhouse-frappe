@@ -187,6 +187,33 @@ def get_order_analysis(
 	ordered = sorted({k[0] for k, c in cells.items() if c["demand"] or c["planned"] or c["allocated"]})
 	# non-moving: usable stock of the varieties nobody ordered for these dates, per variety and length
 	non_moving = {}
+	# on the shelves: every stem in scope, ordered or not, per variety and length, by what it can be: sellable
+	# (non-moving is part of it), past its discard age, held on a discard request, or past the farm's allocation age
+	shelf = {}
+
+	def on_shelf(variety, length, stems, state="sellable", free=0.0, age_days=0):
+		s = shelf.setdefault(
+			(variety, length),
+			{
+				"variety": variety,
+				"length": length,
+				"stems": 0.0,
+				"sellable": 0.0,
+				"free": 0.0,
+				"past_discard": 0.0,
+				"discard_request": 0.0,
+				"past_allocation_age": 0.0,
+				"buckets": 0,
+				"oldest_days": 0,
+			},
+		)
+		s["stems"] += stems
+		s[state] += stems
+		if state == "sellable":
+			s["free"] += free
+		s["buckets"] += 1
+		s["oldest_days"] = max(s["oldest_days"], int(age_days or 0))
+
 	ordered_set = set(ordered)
 	if kind == "qualityb":
 		# Quality B is sold from the Quality B shelf stock (Grade B and aged buckets), by variety: what the
@@ -196,15 +223,37 @@ def get_order_analysis(
 		qb_farms = set(quality_b.quality_b_stock_farms())
 		if scope is None or qb_farms & set(scope):
 			stock_now = quality_b.shelf_stock()
+			for variety, stems in stock_now.items():
+				if frappe.utils.flt(stems) > 0:
+					on_shelf(variety, "", frappe.utils.flt(stems), free=frappe.utils.flt(stems))
 			for (variety, length), c in cells.items():
 				if length == "":
 					c["on_shelf"] += frappe.utils.flt(stock_now.get(variety))
 					c["free"] += frappe.utils.flt(stock_now.get(variety))
 	elif scope != []:
-		for r in stock.bucket_rows(farms=scope):
+		from upande_packhouse.upande_packhouse.page.sales_allocation_v2 import sales_allocation_v2 as sa
+
+		rows_now = stock.bucket_rows(farms=scope)
+		# each variety's own discard age (its item group's, else Production Settings')
+		discard_age = sa.variety_discard_ages(
+			{r.variety for r in rows_now}, sa._get_production_config()["discard_age"]
+		)
+		for r in rows_now:
 			stems = frappe.utils.flt(r.stems)
 			length = avails_mod._len(r.stem_length)
 			usable = not (r.too_old or r.in_discard_request)
+			if stems > 0:
+				d = discard_age.get(r.variety) or 0
+				state = (
+					"past_discard"
+					if d and int(r.age_days or 0) >= d
+					else "discard_request"
+					if r.in_discard_request
+					else "past_allocation_age"
+					if r.too_old
+					else "sellable"
+				)
+				on_shelf(r.variety, length, stems, state, frappe.utils.flt(r.free), r.age_days)
 			if r.variety in ordered_set:
 				c = cell(r.variety, length)
 				c["on_shelf" if usable else "on_shelf_aged"] += stems
@@ -213,12 +262,13 @@ def get_order_analysis(
 					if frappe.utils.flt(r.free) > 0:
 						c["buckets"] += 1
 						c["oldest_days"] = max(c["oldest_days"], int(r.age_days or 0))
-			elif usable and stems > 0:
+			elif usable and frappe.utils.flt(r.free) > 0:
+				# its free stems only: stems allocated to another day's orders are moving
 				n = non_moving.setdefault(
 					(r.variety, length),
 					{"variety": r.variety, "length": length, "stems": 0.0, "buckets": 0, "oldest_days": 0},
 				)
-				n["stems"] += stems
+				n["stems"] += frappe.utils.flt(r.free)
 				n["buckets"] += 1
 				n["oldest_days"] = max(n["oldest_days"], int(r.age_days or 0))
 
@@ -294,6 +344,8 @@ def get_order_analysis(
 		"non_moving": sorted(
 			non_moving.values(), key=lambda n: (-n["stems"], n["variety"], _length_key(n["length"]))
 		),
+		"shelf": sorted(shelf.values(), key=lambda n: (-n["stems"], n["variety"], _length_key(n["length"]))),
+		"discarded": _discarded_today(scope),
 		"opls": [
 			{**o, "varieties": len(o["varieties"]), "orders": len(o["orders"])}
 			for o in sorted(
@@ -606,3 +658,39 @@ def get_customer_variety_history(customer: str, variety: str, order_kind: Any = 
 			for r in rows
 		],
 	}
+
+
+#: Stock entries that take stems off the shelves and cold stores to be thrown away.
+DISCARD_TYPES = ("Discard", "Coldroom Rejects")
+
+
+def _discarded_today(scope):
+	"""Stems discarded so far today on these farms (None: every farm), per variety and length."""
+	if scope == []:
+		return []
+	params = {"types": DISCARD_TYPES, "today": frappe.utils.today()}
+	farm_cond = ""
+	if scope is not None:
+		farm_cond = "AND se.farm IN %(farms)s"
+		params["farms"] = tuple(scope)
+	# nosemgrep: frappe-sql-format-injection -- farm_cond is a fixed SQL fragment; every value is bound
+	rows = frappe.db.sql(
+		f"""SELECT sed.item_code AS variety, IFNULL(NULLIF(sed.custom_stem_length, ''), se.custom_stem_length) AS stem_length,
+		       SUM(sed.qty) AS stems, COUNT(DISTINCT IFNULL(NULLIF(sed.custom_bucket_id, ''), se.custom_bucket_id)) AS buckets
+		FROM `tabStock Entry` se
+		JOIN `tabStock Entry Detail` sed ON sed.parent = se.name
+		WHERE se.docstatus = 1 AND se.stock_entry_type IN %(types)s AND se.posting_date = %(today)s {farm_cond}
+		GROUP BY sed.item_code, stem_length""",
+		params,
+		as_dict=True,
+	)
+	out = {}
+	for r in rows:
+		length = avails_mod._len(r.stem_length)
+		n = out.setdefault(
+			(r.variety, length),
+			{"variety": r.variety, "length": length, "stems": 0.0, "buckets": 0, "oldest_days": 0},
+		)
+		n["stems"] += frappe.utils.flt(r.stems)
+		n["buckets"] += int(r.buckets or 0)
+	return sorted(out.values(), key=lambda n: (-n["stems"], n["variety"], _length_key(n["length"])))
