@@ -234,9 +234,10 @@
     { key: "p90_minutes", label: "Slowest 10% over", format: mins },
     { key: "waiting", label: "Not shelved", num: true, total: true },
   ] });
-  const tShelvers = PH.table("#t-shelvers", { pageSize: 50, empty: "Nobody shelved in this range", rows: [], sort: { key: "buckets", dir: "desc" }, columns: [
+  const tShelvers = PH.table("#t-shelvers", { pageSize: 50, empty: "Nobody shelved in this range", rows: [], sort: { key: "buckets", dir: "desc" }, onRowClick: (r) => openShelver(r), columns: [
     { key: "name", label: "Shelved by", cls: "is-strong" },
     { key: "farms", label: "Cold room" },
+    { key: "days_worked", label: "Days", num: true },
     { key: "buckets", label: "Shelved", num: true, total: true },
     { key: "stems", label: "Stems", num: true, total: true },
     { key: "on_time_pct", label: "On time", html: (v, r) => score(v, level(v, 90, 70, true), r.on_time) },
@@ -410,6 +411,40 @@
   // One cold room: its days, varieties, shelvers and the buckets still waiting or missing there
   const DRILL = ["days", "varieties", "shelvers", "waiting", "moved", "missing"];
   const DRILL_LABEL = { days: "By day", varieties: "By variety", shelvers: "Who shelved", waiting: "Not shelved", moved: "Moved on", missing: "Missing" };
+  // One shelver over the dates picked: each day they shelved, how many and how much of it on time
+  function openShelver(p) {
+    const s = st.get(), days = p.by_day || [], target = mins(data.target_minutes);
+    const body = document.createElement("div");
+    body.innerHTML = `<section class="ph-kpis sp-dkpis"></section>
+      <div class="ph-card ph-mt"><div class="ph-card__head"><h2 class="ph-card__title">On time</h2><span class="ph-card__meta">within ${PH.esc(target)}</span></div><div class="ph-chart" data-c="pct"></div></div>
+      <div class="ph-card ph-mt"><div class="ph-card__head"><h2 class="ph-card__title">Buckets shelved</h2></div><div class="ph-chart" data-c="n"></div></div>
+      <div class="ph-mt" data-t></div>`;
+    PH.modal({ title: p.name, sub: PH.date.label(s.from, s.to) + (p.farms ? " · " + p.farms : ""), body, size: "xl", drawer: true });
+    const q = (x) => body.querySelector(x);
+    const avg = days.length ? p.buckets / days.length : 0;
+    PH.kpis(q(".sp-dkpis"), [
+      { label: "Days shelving", value: days.length, unit: PH.date.label(s.from, s.to) },
+      { label: "Shelved", value: p.buckets, unit: PH.fmt.num(Math.round(avg)) + " a day · " + PH.fmt.num(Math.round(p.stems)) + " stems" },
+      { label: "On time", value: p.on_time_pct == null ? "—" : PH.fmt.pct(p.on_time_pct, 1), unit: "within " + target },
+      { label: "Median time", value: p.median_minutes == null ? "—" : mins(p.median_minutes), unit: "received to shelved" },
+    ]);
+    const labels = days.map((x) => PH.fmt.date(x.date, true));
+    PH.chart(q('[data-c="pct"]'), {
+      type: "line", labels, yFormat: (v) => v + "%",
+      series: [{ label: "On time", data: days.map((x) => x.on_time_pct), color: PH.statusColor.good }],
+      options: { plugins: { tooltip: { callbacks: { label: (c) => " " + both(days[c.dataIndex].on_time, days[c.dataIndex].timed, days[c.dataIndex].on_time_pct) + " on time" } } } },
+    });
+    PH.chart(q('[data-c="n"]'), { type: "line", labels, series: [{ label: "Buckets", data: days.map((x) => x.buckets), color: PH.palette[0] }] });
+    PH.table(q("[data-t]"), { pageSize: 31, rows: days, sort: { key: "date", dir: "desc" }, empty: "No shelving in this range", columns: [
+      { key: "date", label: "Day", format: (v) => PH.fmt.date(v) },
+      { key: "farms", label: "Cold room" },
+      { key: "buckets", label: "Shelved", num: true, total: true },
+      { key: "stems", label: "Stems", num: true, total: true },
+      { key: "median_minutes", label: "Median time", format: (v) => (v == null ? "—" : mins(v)) },
+      { key: "on_time_pct", label: "On time", html: (v, r) => score(v, level(v, 90, 70, true), r.on_time) },
+    ] });
+  }
+
   function drill(farm) {
     const s = st.get();
     const body = document.createElement("div");

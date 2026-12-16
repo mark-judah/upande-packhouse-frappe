@@ -484,20 +484,36 @@ def get_shelving_performance(**kw):
 			continue
 		p = people.setdefault(
 			sh.shelved_by or "",
-			{"user": sh.shelved_by or "", "farms": set(), "buckets": 0, "stems": 0.0, "timed": []},
+			{
+				"user": sh.shelved_by or "",
+				"farms": set(),
+				"buckets": 0,
+				"stems": 0.0,
+				"timed": [],
+				# each day they shelved: the days they were at work
+				"days": defaultdict(lambda: {"buckets": 0, "stems": 0.0, "timed": [], "farms": set()}),
+			},
 		)
 		p["farms"].add(sh.farm)
+		pd = p["days"][str(day)]
+		pd["farms"].add(sh.farm)
 		key = (sh.shelved_by or "", sh.bucket_id.upper(), sh.farm, day)
 		if key not in counted:
 			counted.add(key)
 			p["buckets"] += 1
+			pd["buckets"] += 1
 		if key + (sh.variety or "",) not in stem_rows:
 			stem_rows.add(key + (sh.variety or "",))
 			p["stems"] += flt(sh.stem_qty)
+			pd["stems"] += flt(sh.stem_qty)
 	for r in receipts:
 		sh = r["shelving"]
 		if sh and r["minutes"] is not None and (sh.shelved_by or "") in people:
-			people[sh.shelved_by or ""]["timed"].append(r["minutes"])
+			p = people[sh.shelved_by or ""]
+			p["timed"].append(r["minutes"])
+			day = str(getdate(sh.shelved_on))
+			if day in p["days"]:
+				p["days"][day]["timed"].append(r["minutes"])
 	names = _names(
 		{u for u in people}
 		| {r["received_by"] for r in waiting}
@@ -519,6 +535,20 @@ def get_shelving_performance(**kw):
 				"timed": len(p["timed"]),
 				"median_minutes": _quantile(p["timed"], 0.5),
 				"on_time_pct": _pct(sum(1 for m in p["timed"] if m <= target), len(p["timed"])),
+				"days_worked": len(p["days"]),
+				"by_day": [
+					{
+						"date": day,
+						"farms": ", ".join(sorted(f for f in x["farms"] if f)),
+						"buckets": x["buckets"],
+						"stems": x["stems"],
+						"timed": len(x["timed"]),
+						"on_time": sum(1 for m in x["timed"] if m <= target),
+						"on_time_pct": _pct(sum(1 for m in x["timed"] if m <= target), len(x["timed"])),
+						"median_minutes": _quantile(x["timed"], 0.5),
+					}
+					for day, x in sorted(p["days"].items())
+				],
 			}
 			for u, p in people.items()
 		),
