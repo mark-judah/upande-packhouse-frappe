@@ -8,6 +8,8 @@
 # for transfer whose stock is not already at their order's sales farm. The rest of the day's pick
 # rows on a sales farm's own stock are the buckets that were there at allocation.
 
+from typing import Any
+
 import frappe
 
 from upande_packhouse.api.remote_transfer.bucket_logistics import BKT, FARM_EXPR, transfer_cond
@@ -98,7 +100,7 @@ def _summary(where, params):
 
 
 @frappe.whitelist()
-def get_bucket_analytics(delivery_date=None, farm=None, kind=None):
+def get_bucket_analytics(delivery_date: Any = None, farm: Any = None, kind: Any = None):
 	"""For `delivery_date` (default tomorrow): the buckets requested from the remote farms and the
 	buckets already at the sales farms, in totals, per variety and per farm."""
 	delivery_date = delivery_date or frappe.utils.add_days(frappe.utils.today(), 1)
@@ -128,7 +130,13 @@ def get_bucket_analytics(delivery_date=None, farm=None, kind=None):
 
 
 @frappe.whitelist()
-def get_bucket_analytics_buckets(delivery_date=None, farm=None, variety=None, kind=None, source=REMOTE):
+def get_bucket_analytics_buckets(
+	delivery_date: Any = None,
+	farm: Any = None,
+	variety: Any = None,
+	kind: Any = None,
+	source: Any = REMOTE,
+):
 	"""The buckets behind a By farm / By variety row: each bucket with its stems. `source`: remote
 	(requested from the remote farms) or sales (already at the sales farm)."""
 	delivery_date = delivery_date or frappe.utils.add_days(frappe.utils.today(), 1)

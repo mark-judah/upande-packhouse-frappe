@@ -90,11 +90,32 @@
   /* tables scroll inside their own box so the column titles stay in view (the length pivot's two title rows
      stacked); the first column stays put across */
   #t-view .ph-table-wrap{max-height:calc(100vh - 140px);overflow:auto}
-  .ph-overlay .ph-table-wrap{max-height:calc(100vh - 220px);overflow:auto}
+  /* a pop-up's tables run to the bottom of the screen and scroll inside, filters and pager kept above/below */
+  .ph-overlay--drawer .ph-modal__body:has(.ph-table-wrap){overflow:hidden}
+  .ph-overlay--drawer .ph-modal__body div:has(.ph-table-wrap){display:flex;flex-direction:column;flex:1 1 auto;min-height:0}
+  .ph-overlay--drawer .ph-modal__body div:has(.ph-table-wrap) > :not(.ph-table-wrap):not(:has(.ph-table-wrap)){flex-shrink:0}
+  .ph-overlay--drawer .ph-modal__body .ph-table-wrap{max-height:none;flex:0 1 auto;min-height:0;overflow:auto}
   .oa-pivot thead th{position:sticky;top:0;z-index:2;background:var(--surface-2)}
   .oa-pivot thead tr:first-child th{height:36px;box-sizing:border-box}
   .oa-pivot thead tr:nth-child(2) th{top:36px}
-  .oa-pivot thead th:first-child{left:0;z-index:3}
+  /* across: the first column stays put -- the title corner over everything, the second title row's first cell
+     scrolls with its length, the Total cell over the footer */
+  .oa-pivot thead tr:first-child th:first-child{left:0;z-index:4}
+  .oa-pivot thead tr:nth-child(2) th:first-child{left:auto}
+  .oa-pivot tbody td:first-child{z-index:1}
+  .oa-pivot tfoot td:first-child{left:0;z-index:3;background:var(--surface)}
+  .oa-mix-why{white-space:normal;min-width:200px}
+  .oa-mix-why .oa-short{display:inline-block;margin-right:8px}
+  /* Mixes short fits the pop-up: its text wraps instead of pushing columns off the side */
+  .oa-mixtbl{table-layout:auto;width:100%}
+  .oa-mixtbl td{white-space:normal;overflow-wrap:normal}
+  .oa-mixtbl th,.oa-mixtbl > * > tr > :is(:nth-child(4),:nth-child(5),:nth-child(7)),.oa-mixtbl > tfoot td{white-space:nowrap}
+  .oa-mixtbl > tbody > tr > td:first-child{min-width:150px}
+  .oa-mix-why{min-width:0}
+  .oa-mixparts{margin:4px 0 10px 22px;width:calc(100% - 22px)}
+  .oa-mixparts thead th{position:static;background:transparent}
+  .oa-mixparts td:first-child,.oa-mixparts th:first-child{position:static;background:transparent}
+  .oa-mixparts tr.is-holding td{background:rgba(196,45,45,.06)}
   .oa-week{position:relative;display:inline-flex}
   .oa-week .ph-ac__menu{min-width:290px;left:auto;right:0}
   #oa-stages.is-loading .ow-an-card{pointer-events:none}
@@ -654,18 +675,39 @@
       .filter((m) => !q || m.parts.some((p) => (p.variety || "").toLowerCase() === q))
       .sort((a, b) => a.delivery_date.localeCompare(b.delivery_date) || b.stems - a.stems);
   }
+  // each short mix opens to all its varieties: what the mix needs of each, what is allocated, the free stock on
+  // the shelves, and which of them hold the whole mix back -- one mix open at a time
   function openMixes() {
     const list = shortMixes();
+    const lines = lineRows();
+    const cellOf = new Map((data.rows || []).map((r) => [r.variety + "|" + r.length, r]));
+    let open = null;
+    const partRows = (m) => m.parts.map((p) => {
+      const mine = lines.filter((l) => l.order_name === m.order && l.mix === m.mix && l.variety === p.variety && (l.length || "") === (p.length || ""));
+      const allocated = mine.reduce((t, l) => t + (l.allocated || 0), 0);
+      const free = (cellOf.get(p.variety + "|" + p.length) || {}).free || 0;
+      const need = Math.max(0, p.stems - allocated);
+      const why = !need ? "Allocated" : p.short > 0 ? `Short ${n(p.short)} on the shelves` : free >= need ? "On the shelves, not allocated yet" : "Not allocated yet";
+      return { ...p, allocated, free, need, why, holds: p.short > 0 };
+    });
     const body = document.createElement("div");
-    PH.set(body, `<div class="ph-table-wrap"><table class="ph-table ph-table--compact oa-pivot">
-      <thead><tr><th>Order</th><th>Customer</th><th>Mix</th><th>Delivery</th><th>Varieties</th><th>Short of</th><th>Stems</th></tr></thead>
-      <tbody>${list.map((m) => `<tr><td>${PH.esc(m.order || "")}</td><td>${PH.esc(m.customer || "")}</td><td>${PH.esc(m.mix)}</td><td>${PH.esc(PH.fmt.date(m.delivery_date, true))}</td><td>${n(m.parts.length)}</td>`
-        + `<td>${m.missing.map((p) => `<span class="oa-short" data-v="${PH.esc(p.variety)}" style="cursor:pointer">${PH.esc(p.variety)} ${PH.esc(p.length || "")}</span> <small>(${n(p.stems)} in the mix, ${n(p.short)} short)</small>`).join("<br>")}</td><td>${n(m.stems)}</td></tr>`).join("")}</tbody>
+    const paint = () => PH.set(body, list.length ? `<div class="ph-table-wrap"><table class="ph-table ph-table--compact oa-pivot oa-mixtbl">
+      <thead><tr><th>Order</th><th>Customer</th><th>Mix</th><th>Delivery</th><th>Varieties</th><th>Held back by</th><th>Stems</th></tr></thead>
+      <tbody>${list.map((m, i) => { const on = open === i;
+        return `<tr class="oa-var oa-fold" data-i="${i}"><td><span class="oa-caret">${on ? "▾" : "▸"}</span>${PH.esc(m.order || "")}</td><td>${PH.esc(m.customer || "")}</td><td>${PH.esc(m.mix)}</td><td>${PH.esc(PH.fmt.date(m.delivery_date, true))}</td><td>${n(m.parts.length)}</td>`
+          + `<td class="oa-mix-why">${m.missing.map((p) => `<span class="oa-short">${PH.esc(p.variety)} ${PH.esc(p.length || "")}</span>`).join("")}</td><td>${n(m.stems)}</td></tr>`
+          + (on ? `<tr><td colspan="7" style="padding:0"><table class="ph-table ph-table--compact oa-pivot oa-mixparts">
+              <thead><tr><th>Variety</th><th>Length</th><th>In the mix</th><th>Allocated</th><th>Still needed</th><th>Free on shelf</th><th>Why</th></tr></thead>
+              <tbody>${partRows(m).sort((a, b) => b.holds - a.holds || b.need - a.need).map((p) => `<tr${p.holds ? ' class="is-holding"' : ""}><td><span class="oa-v">${dot(p.variety)}${PH.esc(p.variety)}</span></td><td>${PH.esc(p.length || "No length")}</td><td>${n(p.stems)}</td><td>${n(p.allocated)}</td><td>${p.need ? n(p.need) : ""}</td><td>${n(p.free)}</td><td>${p.holds ? `<span class="oa-short">${PH.esc(p.why)}</span>` : PH.esc(p.why)}</td></tr>`).join("")}</tbody>
+            </table></td></tr>` : "");
+      }).join("")}</tbody>
       <tfoot><tr><td colspan="6">Total · ${PH.fmt.plural(list.length, "mix", "mixes")}</td><td>${n(list.reduce((a, m) => a + m.stems, 0))}</td></tr></tfoot>
-    </table></div>`);
+    </table></div>` : `<div class="ph-empty"><div class="ph-empty__text">No mixes short</div></div>`);
+    body.addEventListener("click", (e) => { const tr = e.target.closest("tr.oa-fold[data-i]"); if (tr) { const i = +tr.dataset.i; open = open === i ? null : i; paint(); } });
+    paint();
     PH.modal({ title: "Mixes short", sub: "Delivery " + PH.date.label(st.get("from"), st.get("to")), size: "xl", drawer: true, body });
-    body.querySelectorAll("[data-v]").forEach((x) => x.addEventListener("click", () => openVariety(x.dataset.v)));
   }
+
 
   // a stage's order lines: one per line, its stems over its pick lists, those that reached the stage
   const STAGE_STEM = { issued: "issued_stems", packed: "packed_stems", staged: "staged_stems", precooled: "precooled_stems", loaded: "loaded_stems", dispatched: "dispatched_stems" };
