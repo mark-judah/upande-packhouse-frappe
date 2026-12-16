@@ -535,22 +535,66 @@
   const shelfPart = (k) => shelfStock().filter((x) => x[k] > 0).map((x) => ({ ...x, stems: x[k] }));
   // every variety and length on the shelves, split by what it can be
   const SHELF_COLS = [["sellable", "Sellable"], ["free", "Free"], ["past_discard", "Past discard age"], ["discard_request", "On discard request"], ["past_allocation_age", "Past allocation age"], ["stems", "On shelf"]];
+  // every variety and length on the shelves, split by what it can be; its own Location and Cold store (the shelf's
+  // farm) filters narrow this list only
   function openShelf() {
-    const list = shelfStock();
-    const cols = SHELF_COLS.filter(([k]) => k === "stems" || k === "sellable" || sumOf(list, k) > 0);
-    const by = new Map();
-    list.forEach((x) => by.set(x.variety, (by.get(x.variety) || []).concat([x])));
-    const vars = [...by.entries()].map(([variety, ls]) => ({ variety, ls, stems: sumOf(ls, "stems") })).sort((a, b) => b.stems - a.stems);
-    const cells = (x) => cols.map(([k]) => `<td>${x[k] ? n(x[k]) : ""}</td>`).join("");
-    const tot = Object.fromEntries(cols.map(([k]) => [k, sumOf(list, k)]));
+    const q = (st.get("q") || "").toLowerCase();
+    const all = ((data && data.shelf_farms) || []).filter((x) => !q || (x.variety || "").toLowerCase() === q);
+    const f = { loc: "", farm: "", variety: "", age: "" };
+    // age bands, days since harvest
+    const AGES = [["0-2", "0–2 days", 0, 2], ["3-4", "3–4 days", 3, 4], ["5-6", "5–6 days", 5, 6], ["7+", "7 days and older", 7, 1e9]];
+    const inAge = (d) => { const a = AGES.find(([k]) => k === f.age); return !a || (d >= a[2] && d <= a[3]); };
+    let open = null; // the one variety unfolded
     const body = document.createElement("div");
-    PH.set(body, `<div class="ph-table-wrap"><table class="ph-table ph-table--compact oa-pivot">
-      <thead><tr><th>Variety</th><th>Length</th>${cols.map(([, l]) => `<th>${l}</th>`).join("")}</tr></thead>
-      <tbody>${vars.map((v) => `<tr class="oa-var"><td><span class="oa-v">${dot(v.variety)}${PH.esc(v.variety)}</span></td><td></td>${cells(Object.fromEntries(cols.map(([k]) => [k, sumOf(v.ls, k)])))}</tr>`
-        + v.ls.map((x) => `<tr><td></td><td>${PH.esc(x.length || "No length")}</td>${cells(x)}</tr>`).join("")).join("")}</tbody>
-      <tfoot><tr><td colspan="2">Total</td>${cells(tot)}</tr></tfoot>
-    </table></div>`);
+    body.innerHTML = `<div class="ph-filters oa-mfilters">
+        <select class="ph-select" data-f="loc" aria-label="Location"><option value="">All locations</option><option>Ravine</option><option>Karen</option></select>
+        <select class="ph-select" data-f="farm" aria-label="Cold store"></select>
+        <select class="ph-select" data-f="variety" aria-label="Variety"></select>
+        <select class="ph-select" data-f="age" aria-label="Age"><option value="">All ages</option>${AGES.map(([k, l]) => `<option value="${k}">${l}</option>`).join("")}</select>
+      </div><div class="oa-shelf"></div>`;
+    const farmSel = body.querySelector('[data-f="farm"]'), varSel = body.querySelector('[data-f="variety"]');
+    const inLoc = (farm) => { const only = f.loc ? regionFarms(f.loc) : null; return !only || only.includes(farm); };
+    const paint = () => {
+      const farms = [...new Set(all.map((x) => x.farm).filter((x) => x && inLoc(x)))].sort();
+      if (f.farm && !farms.includes(f.farm)) f.farm = "";
+      farmSel.innerHTML = `<option value="">All cold stores</option>` + farms.map((x) => `<option value="${PH.esc(x)}">${PH.esc(x)}</option>`).join("");
+      farmSel.value = f.farm;
+      // the rows of the farms in view, added up per variety and length
+      const inPlace = all.filter((x) => (f.farm ? x.farm === f.farm : inLoc(x.farm)) && inAge(x.age || 0));
+      const varieties = [...new Set(inPlace.map((x) => x.variety))].sort();
+      if (f.variety && !varieties.includes(f.variety)) f.variety = "";
+      varSel.innerHTML = `<option value="">All varieties</option>` + varieties.map((x) => `<option value="${PH.esc(x)}">${PH.esc(x)}</option>`).join("");
+      varSel.value = f.variety;
+      const pick = inPlace.filter((x) => !f.variety || x.variety === f.variety);
+      const keyed = new Map();
+      pick.forEach((x) => {
+        const k = x.variety + "|" + x.length;
+        const t = keyed.get(k) || { variety: x.variety, length: x.length, ...Object.fromEntries(SHELF_COLS.map(([c]) => [c, 0])) };
+        SHELF_COLS.forEach(([c]) => (t[c] += x[c] || 0));
+        keyed.set(k, t);
+      });
+      const list = [...keyed.values()];
+      const cols = SHELF_COLS.filter(([k]) => k === "stems" || k === "sellable" || sumOf(list, k) > 0);
+      const by = new Map();
+      list.forEach((x) => by.set(x.variety, (by.get(x.variety) || []).concat([x])));
+      const vars = [...by.entries()].map(([variety, ls]) => ({ variety, ls: ls.sort((x, y) => lenSort(x.length || "", y.length || "")), stems: sumOf(ls, "stems") })).sort((a, b) => b.stems - a.stems);
+      const cells = (x) => cols.map(([k]) => `<td>${x[k] ? n(x[k]) : ""}</td>`).join("");
+      const tot = Object.fromEntries(cols.map(([k]) => [k, sumOf(list, k)]));
+      PH.set(body.querySelector(".oa-shelf"), list.length ? `<div class="ph-table-wrap"><table class="ph-table ph-table--compact oa-pivot">
+        <thead><tr><th>Variety</th><th>Length</th>${cols.map(([, l]) => `<th>${l}</th>`).join("")}</tr></thead>
+        <tbody>${vars.map((v) => { const on = open === v.variety || vars.length === 1;
+          return `<tr class="oa-var oa-fold" data-var="${PH.esc(v.variety)}"><td><span class="oa-caret">${on ? "▾" : "▸"}</span><span class="oa-v">${dot(v.variety)}${PH.esc(v.variety)}</span></td><td></td>${cells(Object.fromEntries(cols.map(([k]) => [k, sumOf(v.ls, k)])))}</tr>`
+          + (on ? v.ls.map((x) => `<tr><td></td><td>${PH.esc(x.length || "No length")}</td>${cells(x)}</tr>`).join("") : ""); }).join("")}</tbody>
+        <tfoot><tr><td colspan="2">Total</td>${cells(tot)}</tr></tfoot>
+      </table></div>` : `<div class="ph-empty"><div class="ph-empty__text">Nothing on these shelves</div></div>`);
+    };
+    body.addEventListener("change", (e) => { const k = e.target.dataset.f; if (k) { f[k] = e.target.value; paint(); } });
+    // one variety open at a time: opening another folds the last
+    body.addEventListener("click", (e) => { const tr = e.target.closest("tr[data-var]"); if (!tr) return; open = open === tr.dataset.var ? null : tr.dataset.var; paint(); });
+    paint();
     PH.modal({ title: "On shelf", sub: "Delivery " + PH.date.label(st.get("from"), st.get("to")), size: "xl", drawer: true, body });
+    PH.searchSelect(farmSel, { placeholder: "Search cold stores" });
+    PH.searchSelect(varSel, { placeholder: "Search varieties" });
   }
   function openStock(title, list) {
     const by = new Map();
@@ -624,10 +668,14 @@
     const by = new Map();
     stageRows.forEach((r) => {
       if (!r.soi) return;
-      const l = by.get(r.soi) || { order: r.sales_order, customer: r.customer_name || r.customer || "", variety: r.variety || "", length: r.length || "", delivery_date: r.delivery_date || "", team: r.team || "", boxes: 0, ordered: 0, planned: 0 };
-      if (r.primary !== false) { l.ordered = r.ordered_stems || 0; l.boxes = r.line_boxes || 0; }
+      const l = by.get(r.soi) || { order: r.sales_order, order_name: r.order_name || r.sales_order, customer: r.customer_name || r.customer || "", variety: r.variety || "", length: r.length || "", delivery_date: r.delivery_date || "", team: r.team || "", mix: r.mix_name || "", boxes: 0, ordered: 0, confirmed: 0, planned: 0, allocated: 0 };
+      if (r.primary !== false) { l.ordered = r.ordered_stems || 0; l.boxes = r.line_boxes || 0; l.confirmed = r.confirmed_stems || 0; }
       l.planned += r.plan_stems || 0;
+      l.allocated += r.picked_stems || 0;
       Object.entries(STAGE_STEM).forEach(([k, f]) => (l[k] = (l[k] || 0) + (r[f] || 0)));
+      // packed as the tile counts it: full boxes only, a box still being packed once it is complete
+      const full = r.opl_boxes && r.stems_per_box ? (r.opl_boxes.complete || 0) * r.stems_per_box : null;
+      l.packed += (full == null ? r.packed_stems || 0 : Math.min(r.packed_stems || 0, full)) - (r.packed_stems || 0);
       by.set(r.soi, l);
     });
     return [...by.values()];
@@ -639,6 +687,51 @@
     PH.table(box.firstChild, { columns: cols, rows: list, compact: true, pageSize: 20, empty: "Nothing here" });
   }
   const numCol = (key, label, list) => ({ key, label, num: true, format: (v) => n(v), total: () => n(list.reduce((a, r) => a + (r[key] || 0), 0)) });
+  // Planned, Allocated, Issued, Packed: the step against the ones before it, per variety (default), per order or
+  // per mix -- which orders were planned, how much was confirmed, how far each mix got
+  const STEP_COLS = {
+    planned: [["ordered", "Ordered"], ["confirmed", "Confirmed"], ["planned", "Planned"]],
+    allocated: [["ordered", "Ordered"], ["planned", "Planned"], ["allocated", "Allocated"]],
+    issued: [["planned", "Planned"], ["allocated", "Allocated"], ["issued", "Issued"]],
+    packed: [["planned", "Planned"], ["issued", "Issued"], ["packed", "Packed"]],
+  };
+  const STEP_LABEL = { planned: "Planned", allocated: "Allocated", issued: "Issued", packed: "Packed" };
+  function openStep(k) {
+    const lines = lineRows().filter((l) => l[k] > 0);
+    const sums = STEP_COLS[k].map(([f]) => f);
+    const group = (keyOf, base) => {
+      const by = new Map();
+      lines.forEach((l) => {
+        const key = keyOf(l);
+        if (key == null) return;
+        const g = by.get(key) || { ...base(l), lines: 0, varieties: new Set(), ...Object.fromEntries(sums.map((f) => [f, 0])) };
+        g.lines += 1; g.varieties.add(l.variety);
+        sums.forEach((f) => (g[f] += l[f] || 0));
+        by.set(key, g);
+      });
+      return [...by.values()].map((g) => ({ ...g, varieties: g.varieties.size })).sort((a, b) => b[k] - a[k]);
+    };
+    const VIEWS = {
+      variety: () => [group((l) => l.variety + "|" + l.length, (l) => ({ variety: l.variety, length: l.length || "No length" })),
+        [{ key: "variety", label: "Variety" }, { key: "length", label: "Length" }, { key: "lines", label: "Lines", num: true }]],
+      order: () => [group((l) => l.order, (l) => ({ order: l.order_name, customer: l.customer, delivery_date: l.delivery_date, team: l.team })),
+        [{ key: "order", label: "Order" }, { key: "customer", label: "Customer" }, { key: "delivery_date", label: "Delivery", format: (v) => PH.fmt.date(v, true) },
+         { key: "team", label: "Team" }, { key: "varieties", label: "Varieties", num: true }]],
+      mix: () => [group((l) => (l.mix ? l.order + "|" + l.mix : null), (l) => ({ order: l.order_name, customer: l.customer, mix: l.mix })),
+        [{ key: "order", label: "Order" }, { key: "customer", label: "Customer" }, { key: "mix", label: "Mix" }, { key: "varieties", label: "Varieties", num: true }]],
+    };
+    let view = "variety";
+    const box = document.createElement("div");
+    box.innerHTML = `<div class="ph-pills oa-mfilters" role="tablist"><button data-v="variety">Per variety</button><button data-v="order">Per order</button><button data-v="mix">Per mix</button></div><div></div>`;
+    const paint = () => {
+      PH.$$("[data-v]", box).forEach((b) => b.classList.toggle("is-on", b.dataset.v === view));
+      const [list, cols] = VIEWS[view]();
+      PH.table(box.lastChild, { columns: cols.concat(STEP_COLS[k].map(([f, label]) => numCol(f, label, list))), rows: list, compact: true, pageSize: 20, empty: view === "mix" ? "No mixes" : "Nothing here" });
+    };
+    box.firstChild.addEventListener("click", (e) => { const b = e.target.closest("[data-v]"); if (b) { view = b.dataset.v; paint(); } });
+    PH.modal({ title: STEP_LABEL[k], sub: "Delivery " + PH.date.label(st.get("from"), st.get("to")), size: "xl", drawer: true, body: box });
+    paint();
+  }
   function openStage(k) {
     const list = lineRows().filter((l) => l[k] > 0).sort((a, b) => b[k] - a[k]);
     drawerTable(STAGE_LABEL[k], [
@@ -728,11 +821,12 @@
     stageClicks = {
       total: openOrders,
       demand: openDemand,
-      planned: () => openTile("Planned", [["planned", "Planned"]], "planned"),
-      allocated: () => openTile("Allocated", [["demand", "Demand"], ["allocated", "Allocated"]], "allocated"),
+      planned: () => openStep("planned"),
+      allocated: () => openStep("allocated"),
       delivered: openDelivered,
     };
-    ["issued", "packed", "staged", "precooled", "loaded", "dispatched"].forEach((k) => (stageClicks[k] = () => openStage(k)));
+    ["issued", "packed"].forEach((k) => (stageClicks[k] = () => openStep(k)));
+    ["staged", "precooled", "loaded", "dispatched"].forEach((k) => (stageClicks[k] = () => openStage(k)));
     paintStageClicks();
     PH.text("#meta", "Delivery " + PH.date.label(st.get("from"), st.get("to")));
     document.getElementById("export").disabled = !rs.length && st.get("view") !== "customers";

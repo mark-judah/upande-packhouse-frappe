@@ -204,11 +204,26 @@ def get_order_analysis(
 	# on the shelves: every stem in scope, ordered or not, per variety and length, by what it can be: sellable
 	# (non-moving is part of it), past its discard age, held on a discard request, or past the farm's allocation age
 	shelf = {}
+	shelf_farms = {}
 
-	def on_shelf(variety, length, stems, state="sellable", free=0.0, age_days=0):
-		s = shelf.setdefault(
-			(variety, length),
+	def on_shelf(variety, length, stems, state="sellable", free=0.0, age_days=0, farm=""):
+		# the same, per shelf farm (the cold store) and age in days, for the On shelf drill-down's own filters
+		for key, extra in (
+			((variety, length), {}),
+			(
+				(variety, length, farm or "", int(age_days or 0)),
+				{"farm": farm or "", "age": int(age_days or 0)},
+			),
+		):
+			_shelf_add(
+				shelf if not extra else shelf_farms, key, extra, variety, length, stems, state, free, age_days
+			)
+
+	def _shelf_add(into, key, extra, variety, length, stems, state, free, age_days):
+		s = into.setdefault(
+			key,
 			{
+				**extra,
 				"variety": variety,
 				"length": length,
 				"stems": 0.0,
@@ -269,7 +284,7 @@ def get_order_analysis(
 					if r.too_old
 					else "sellable"
 				)
-				on_shelf(r.variety, length, stems, state, frappe.utils.flt(r.free), r.age_days)
+				on_shelf(r.variety, length, stems, state, frappe.utils.flt(r.free), r.age_days, r.shelf_farm)
 			if r.variety in ordered_set:
 				c = cell(r.variety, length)
 				c["on_shelf" if usable else "on_shelf_aged"] += stems
@@ -361,6 +376,7 @@ def get_order_analysis(
 			non_moving.values(), key=lambda n: (-n["stems"], n["variety"], _length_key(n["length"]))
 		),
 		"shelf": sorted(shelf.values(), key=lambda n: (-n["stems"], n["variety"], _length_key(n["length"]))),
+		"shelf_farms": list(shelf_farms.values()),
 		"discarded": _discarded_today(scope),
 		"opls": [
 			{**o, "varieties": len(o["varieties"]), "orders": len(o["orders"])}
