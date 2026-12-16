@@ -32,7 +32,7 @@
 .aph .ba-t tbody tr[data-k]:hover td{background:rgba(10,10,10,.03)}
 .ba-scrim{position:fixed;inset:0;background:rgba(10,10,10,.28);z-index:1040;opacity:0;pointer-events:none;transition:opacity .2s}
 .ba-scrim.on{opacity:1;pointer-events:auto}
-.ba-dr{position:fixed;top:0;right:0;bottom:0;width:min(560px,100vw);background:#fff;z-index:1041;box-shadow:-12px 0 32px rgba(10,10,10,.14);transform:translateX(100%);transition:transform .22s ease;display:flex;flex-direction:column;font-family:var(--sans,'Poppins',system-ui,sans-serif)}
+.ba-dr{position:fixed;top:0;right:0;bottom:0;width:fit-content;min-width:min(560px,100vw);max-width:100vw;background:#fff;z-index:1041;box-shadow:-12px 0 32px rgba(10,10,10,.14);transform:translateX(100%);transition:transform .22s ease;display:flex;flex-direction:column;font-family:var(--sans,'Poppins',system-ui,sans-serif)}
 .ba-dr.on{transform:none}
 .ba-dr__head{padding:18px 20px 12px;border-bottom:1px solid rgba(10,10,10,.08);display:flex;align-items:flex-start;gap:12px}
 .ba-dr__head h3{margin:0;font:600 17px var(--sans,'Poppins',system-ui,sans-serif);color:#0a0a0a}
@@ -40,7 +40,8 @@
 .ba-dr__x{margin-left:auto;border:1px solid rgba(10,10,10,.1);background:#fff;border-radius:8px;width:32px;height:32px;cursor:pointer;font-size:18px;line-height:1;color:#5a5a52}
 .ba-dr__body{flex:1;overflow:auto}
 .ba-dr .ba-t td,.ba-dr .ba-t th{padding:8px 14px}
-.ba-dr .ba-t td.o{white-space:normal;color:#5a5a52;font-size:12px}
+.ba-dr .ba-t td,.ba-dr .ba-t th{white-space:nowrap}
+.ba-dr .ba-t td.o{color:#5a5a52;font-size:12px}
 .ba-dr code{font:600 12px 'JetBrains Mono',ui-monospace,monospace;color:#0a0a0a}
 .ba-st{display:inline-block;padding:2px 8px;border-radius:999px;font:600 11px var(--sans,'Poppins',system-ui,sans-serif);background:rgba(10,10,10,.06);color:#5a5a52}
 .ba-st.s-ready{background:#e7f6ee;color:#0b7a46}.ba-st.s-shelved{background:#e8f1fb;color:#1d5fa8}
