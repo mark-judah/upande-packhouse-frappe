@@ -10,4 +10,7 @@ no_cache = 1
 
 
 def get_context(context):
-	return page_context(context, "order-analysis", "Order Analysis")
+	page_context(context, "order-analysis", "Order Analysis")
+	# the full width of the screen: the stage tiles and the variety pivot use it
+	context.ph_wide = 1
+	return context
