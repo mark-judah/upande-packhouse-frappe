@@ -24,6 +24,10 @@
     <button data-value="today">Today</button>
     <button data-value="tomorrow">Tomorrow</button>
   </div>
+  <div class="ph-pills" id="f-per" aria-label="Per">
+    <button data-value="planned">Per planned</button>
+    <button data-value="previous">Per previous stage</button>
+  </div>
   <span class="oa-week"><select class="ph-select" id="f-week" aria-label="Week"><option value="">Week</option></select><sup>Current</sup></span>
   <label class="ph-daterange" title="Sales Order delivery date">
     <span class="ph-card__meta" style="margin-right:6px">Delivery date</span>
@@ -110,7 +114,11 @@
   const STAGES_API = "upande_packhouse.api.v2.orders_workflow.get_orders_workflow";
   // the stage tiles that open a list (set once this page's own figures are in)
   let stageClicks = {};
-  let stageRows = []; // the order lines behind the stage tiles (get_orders_workflow rows, kept to the orders picked)
+  let stageRows = [], stageDelivered = { boxes: 0, stems: 0, points: [] };
+  function paintStages() {
+    PH.set(PH.$("#oa-stages"), PHStages.html(PHStages.figures(stageRows), { compact: true, per: st.get("per"), delivered: stageDelivered }));
+    paintStageClicks();
+  } // the order lines behind the stage tiles (get_orders_workflow rows, kept to the orders picked)
   function paintStageClicks() {
     PH.$$("#oa-stages [data-stage]").forEach((el) => el.classList.toggle("is-link", !!stageClicks[el.dataset.stage]));
   }
@@ -120,7 +128,7 @@
     if (fn) fn();
   });
   const tomorrow = PH.date.preset("tomorrow");
-  const st = PH.state({ from: tomorrow[0], to: tomorrow[1], region: "", farm: "", kind: "export", q: "", view: "variety" });
+  const st = PH.state({ from: tomorrow[0], to: tomorrow[1], region: "", farm: "", kind: "export", per: "planned", q: "", view: "variety" });
   const KPI = ["To allocate", "Short", "Mixes short", "Non-moving", "On shelf", "Sellable", "Past discard age"];
   let data = null, supply = null, seq = 0, allFarms = [].concat(...Object.values(PH.REGIONS)).sort();
   const n = (v) => PH.fmt.num(Math.round(v || 0));
@@ -139,6 +147,7 @@
   };
   PH.bindSelect("#f-farm", st, "farm");
   PH.dateRange({ pills: "#f-preset", from: "#f-from", to: "#f-to", state: st });
+  PH.pills("#f-per", st, "per");
   // Week: the weeks of this year (ISO, Monday to Sunday); picking one sets the delivery dates to it
   const weeks = (() => {
     const y = new Date().getFullYear(), jan4 = new Date(y, 0, 4);
@@ -709,7 +718,8 @@
         const keep = new Set(m.orders || []);
         const rows = ((w && w.sections) || []).reduce((a, sec) => a.concat(sec.rows || []), []).filter((r) => keep.has(r.sales_order));
         stageRows = rows;
-        PH.set(PH.$("#oa-stages"), PHStages.html(PHStages.figures(rows), { compact: true, delivered: m.delivered || { boxes: 0, stems: 0, points: [] } }));
+        stageDelivered = m.delivered || { boxes: 0, stems: 0, points: [] };
+        paintStages();
         PH.$("#oa-stages").classList.remove("is-loading");
         paintStageClicks();
       })
@@ -734,7 +744,8 @@
     if (changed.includes("region") && s.farm && only && !only.includes(s.farm)) return st.set({ farm: "" });
     paintFarms();
     paintView();
-    if (changed.every((c) => c === "q" || c === "view")) { render(); return; }
+    if (changed.every((c) => c === "per")) { paintStages(); return; }
+    if (changed.every((c) => c === "q" || c === "view" || c === "per")) { if (changed.includes("per")) paintStages(); render(); return; }
     load();
   });
 

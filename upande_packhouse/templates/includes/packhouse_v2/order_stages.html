@@ -87,12 +87,13 @@ window.PHStages = (function () {
     // all of it is there
     const share = (a, b) => (b ? (a >= b ? Math.round((100 * a) / b) : Math.min(99, Math.floor((100 * a) / b))) : null);
     const tiles = STEPS.map(([k, label], i) => {
-      const prevK = i ? (k === "planned" ? "demand" : "planned") : null;
+      // opts.per "previous": each stage against the one before it (its conversion), else against the plan
+      const prevK = i ? (k === "planned" ? "demand" : opts && opts.per === "previous" ? STEPS[i - 1][0] : "planned") : null;
       const p = i ? (f[prevK].boxes ? share(f[k].boxes, f[prevK].boxes) : share(f[k].stems, f[prevK].stems)) : null;
       const totalBoxes = k === "demand" ? "" : `<small> / ${n(f[prevK].boxes)}</small>`;
       const stems = k === "demand" ? n(f[k].stems) : n(f[k].stems) + " / " + n(f[prevK].stems);
       return `<div class="ph-kpi ow-an-card" data-stage="${k}">
-        <div class="ow-an-top"><span class="ph-kpi__label">${label}</span>${i ? `<span class="ow-an-pct">${p == null ? "—" : p + "%"}<small>of ${k === "planned" ? "ordered" : "planned"}</small></span>` : ""}</div>
+        <div class="ow-an-top"><span class="ph-kpi__label">${label}</span>${i ? `<span class="ow-an-pct">${p == null ? "—" : p + "%"}<small>of ${k === "planned" ? "ordered" : STEPS.find(([x]) => x === prevK)[1].toLowerCase()}</small></span>` : ""}</div>
         <div class="ow-an-big">${n(f[k].boxes)}${totalBoxes}</div>
         <div class="ow-an-sub">boxes · ${stems} stems</div>
         ${i ? `<div class="ow-an-bar"><div style="width:${Math.min(100, p || 0)}%"></div></div>` : (opts && opts.compact ? "" : `<div class="ow-an-sub ow-an-foot">${n(f.total.orders)} orders · ${n(f.total.lines)} order lines</div>`)}
