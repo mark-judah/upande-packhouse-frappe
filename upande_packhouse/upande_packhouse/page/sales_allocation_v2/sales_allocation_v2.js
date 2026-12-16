@@ -2687,7 +2687,9 @@ frappe.pages["sales-allocation-v2"]._variety_cards = function (line, on_pick) {
 					)}</span></div>
 				</div>`;
 			const tab_btn = (key, full, count) => {
-				return `<button type="button" class="location-btn" data-tab="${key}" title="${esc(full)}"><span class="vc-tab-txt">${esc(
+				return `<button type="button" class="location-btn" data-tab="${key}" title="${esc(
+					full
+				)}"><span class="vc-tab-txt">${esc(
 					full
 				)}</span> <span class="ds-so">${count}</span></button>`;
 			};

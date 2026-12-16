@@ -827,7 +827,9 @@
 						(v) =>
 							`<label class="ph-ms__opt"><input type="checkbox" value="${PH.esc(
 								v
-							)}"${on.has(v) ? " checked" : ""}><span>${PH.esc(label(v))}</span></label>`
+							)}"${on.has(v) ? " checked" : ""}><span>${PH.esc(
+								label(v)
+							)}</span></label>`
 					)
 					.join("");
 		};
@@ -1522,7 +1524,8 @@
 				paint();
 				if (active > 0) {
 					const el = menu && menu.querySelector(".ph-ac__item.is-active");
-					if (el) menu.scrollTop = el.offsetTop - (menu.clientHeight - el.offsetHeight) / 2;
+					if (el)
+						menu.scrollTop = el.offsetTop - (menu.clientHeight - el.offsetHeight) / 2;
 				}
 			} catch (e) {
 				close();
@@ -2104,7 +2107,8 @@
 	function pageText(href, signal) {
 		const hit = ahead.get(href);
 		ahead.delete(href);
-		if (hit && Date.now() - hit.at < AHEAD_MS) return hit.p.catch(() => fetchPage(href, signal));
+		if (hit && Date.now() - hit.at < AHEAD_MS)
+			return hit.p.catch(() => fetchPage(href, signal));
 		return fetchPage(href, signal);
 	}
 	const busy = (on) => {
@@ -2122,7 +2126,10 @@
 		busy(true);
 		let doc;
 		try {
-			doc = new DOMParser().parseFromString(await pageText(to.href, ctl.signal), "text/html");
+			doc = new DOMParser().parseFromString(
+				await pageText(to.href, ctl.signal),
+				"text/html"
+			);
 		} catch (e) {
 			if (seq === navSeq) {
 				if (e && e.name === "AbortError") return;
@@ -2199,7 +2206,9 @@
 		const a = e.target.closest && e.target.closest("a.ph-side__item, a.ph-side__brand");
 		if (!a) return null;
 		const to = new URL(a.href, location.href);
-		return to.origin === location.origin && to.pathname.startsWith(BASE) && to.pathname !== location.pathname
+		return to.origin === location.origin &&
+			to.pathname.startsWith(BASE) &&
+			to.pathname !== location.pathname
 			? to.href
 			: null;
 	};
