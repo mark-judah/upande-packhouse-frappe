@@ -94,7 +94,7 @@ window.PHStages = (function () {
         <div class="ow-an-top"><span class="ph-kpi__label">${label}</span>${i ? `<span class="ow-an-pct">${p == null ? "—" : p + "%"}<small>of ${k === "planned" ? "ordered" : "planned"}</small></span>` : ""}</div>
         <div class="ow-an-big">${n(f[k].boxes)}${totalBoxes}</div>
         <div class="ow-an-sub">boxes · ${stems} stems</div>
-        ${i ? `<div class="ow-an-bar"><div style="width:${Math.min(100, p || 0)}%"></div></div>` : `<div class="ow-an-sub ow-an-foot">${n(f.total.orders)} orders · ${n(f.total.lines)} order lines</div>`}
+        ${i ? `<div class="ow-an-bar"><div style="width:${Math.min(100, p || 0)}%"></div></div>` : (opts && opts.compact ? "" : `<div class="ow-an-sub ow-an-foot">${n(f.total.orders)} orders · ${n(f.total.lines)} order lines</div>`)}
       </div>`;
     }).join("");
     return `${total}${tiles}`;
