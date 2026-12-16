@@ -821,25 +821,25 @@
         [{ key: "order", label: "Order" }, { key: "customer", label: "Customer" }, { key: "delivery_date", label: "Delivery", format: (v) => PH.fmt.date(v, true) },
          { key: "team", label: "Team" }, { key: "varieties", label: "Varieties", num: true }]],
       // a straight line on its own; a mix (more than one variety under one mix name) as one row
-      straight: () => [group((l) => (l.kind === "Straight" ? l.order + "|" + l.variety + "|" + l.length : null), (l) => ({ order: l.order_name, customer: l.customer, variety: l.variety, length: l.length || "No length" })),
-        [{ key: "order", label: "Order" }, { key: "customer", label: "Customer" }, { key: "variety", label: "Variety" }, { key: "length", label: "Length" }]],
+      straight: () => [group((l) => (l.kind === "Straight" ? l.order : null), (l) => ({ order: l.order_name, customer: l.customer, delivery_date: l.delivery_date })),
+        [{ key: "order", label: "Order" }, { key: "customer", label: "Customer" }, { key: "delivery_date", label: "Delivery", format: (v) => PH.fmt.date(v, true) }, { key: "lines", label: "Straight lines", num: true }]],
       mix: () => [group((l) => (l.kind !== "Straight" ? l.order + "|" + l.mix : null), (l) => ({ order: l.order_name, customer: l.customer, mix: l.mix })),
         [{ key: "order", label: "Order" }, { key: "customer", label: "Customer" }, { key: "mix", label: "Mix" }, { key: "varieties", label: "Varieties", num: true }]],
     };
     let view = "variety", open = null;
     // an order or a mix, opened to its lines: variety and length with the same figures; one open at a time
     const folded = (list, cols) => {
-      const num = STEP_COLS[k], flat = view === "straight";
+      const num = STEP_COLS[k];
       const cell = (x) => num.map(([f]) => `<td>${x[f] ? n(x[f]) : ""}</td>`).join("");
       const tot = Object.fromEntries(num.map(([f]) => [f, list.reduce((t, g) => t + (g[f] || 0), 0)]));
       const head = (g) => cols.map((c) => `<td>${PH.esc(c.format ? c.format(g[c.key]) : c.num ? n(g[c.key]) : g[c.key] || "")}</td>`).join("");
       return list.length ? `<div class="ph-table-wrap"><table class="ph-table ph-table--compact oa-pivot oa-wrap">
         <thead><tr>${cols.map((c) => `<th>${PH.esc(c.label)}</th>`).join("")}${num.map(([, l]) => `<th>${l}</th>`).join("")}<th>Status</th></tr></thead>
         <tbody>${list.map((g) => { const on = open === g.key;
-          return `<tr class="oa-var oa-fold" data-key="${PH.esc(g.key)}">${head(g).replace("<td>", `<td>${flat ? "" : `<span class="oa-caret">${on ? "▾" : "▸"}</span>`}`)}${cell(g)}<td>${status(g)}</td></tr>`
+          return `<tr class="oa-var oa-fold" data-key="${PH.esc(g.key)}">${head(g).replace("<td>", `<td><span class="oa-caret">${on ? "▾" : "▸"}</span>`)}${cell(g)}<td>${status(g)}</td></tr>`
             + (on ? g.items.slice().sort((a, b) => b[k] - a[k]).map((l) => `<tr class="oa-child"><td colspan="${cols.length}"><span class="oa-sub"><span class="oa-v">${dot(l.variety)}${PH.esc(l.variety)}</span> <span class="oa-len">${PH.esc(l.length || "No length")}</span>${view === "order" ? ` <span class="oa-tag${l.kind === "Straight" ? "" : " is-mix"}">${PH.esc(l.kind)}</span>` : ""}</span></td>${cell(l)}<td>${status(l)}</td></tr>`).join("") : "");
         }).join("")}</tbody>
-        <tfoot><tr><td colspan="${cols.length}">Total · ${view === "mix" ? PH.fmt.plural(list.length, "mix", "mixes") : view === "straight" ? PH.fmt.plural(list.length, "straight line") : PH.fmt.plural(list.length, "order")} · ${n(list.filter((g) => (g[base] || 0) - (g[k] || 0) <= 0.5).length)} full</td>${cell(tot)}<td></td></tr></tfoot>
+        <tfoot><tr><td colspan="${cols.length}">Total · ${view === "mix" ? PH.fmt.plural(list.length, "mix", "mixes") : PH.fmt.plural(list.length, "order")} · ${n(list.filter((g) => (g[base] || 0) - (g[k] || 0) <= 0.5).length)} full</td>${cell(tot)}<td></td></tr></tfoot>
       </table></div>` : `<div class="ph-empty"><div class="ph-empty__text">${view === "mix" ? "No mixes" : view === "straight" ? "No straight lines" : "Nothing here"}</div></div>`;
     };
     const box = document.createElement("div");
@@ -851,7 +851,7 @@
       PH.table(box.lastChild, { columns: cols.concat(STEP_COLS[k].map(([f, label]) => numCol(f, label, list))), rows: list, compact: true, pageSize: 20, empty: view === "mix" ? "No mixes" : "Nothing here" });
     };
     box.firstChild.addEventListener("click", (e) => { const b = e.target.closest("[data-v]"); if (b) { view = b.dataset.v; open = null; paint(); } });
-    box.lastChild.addEventListener("click", (e) => { const tr = e.target.closest("tr[data-key]"); if (tr && view !== "straight") { open = open === tr.dataset.key ? null : tr.dataset.key; paint(); } });
+    box.lastChild.addEventListener("click", (e) => { const tr = e.target.closest("tr[data-key]"); if (tr) { open = open === tr.dataset.key ? null : tr.dataset.key; paint(); } });
     PH.modal({ title: STEP_LABEL[k], sub: "Delivery " + PH.date.label(st.get("from"), st.get("to")), size: "xl", drawer: true, body: box });
     paint();
   }
