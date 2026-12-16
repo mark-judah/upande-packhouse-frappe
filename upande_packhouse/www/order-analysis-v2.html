@@ -103,6 +103,7 @@
   const STAGES_API = "upande_packhouse.api.v2.orders_workflow.get_orders_workflow";
   // the stage tiles that open a list (set once this page's own figures are in)
   let stageClicks = {};
+  let stageRows = []; // the order lines behind the stage tiles (get_orders_workflow rows, kept to the orders picked)
   function paintStageClicks() {
     PH.$$("#oa-stages [data-stage]").forEach((el) => el.classList.toggle("is-link", !!stageClicks[el.dataset.stage]));
   }
@@ -558,9 +559,55 @@
     body.querySelectorAll("[data-v]").forEach((x) => x.addEventListener("click", () => openVariety(x.dataset.v)));
   }
 
+  // a stage's order lines: one per line, its stems over its pick lists, those that reached the stage
+  const STAGE_STEM = { issued: "issued_stems", packed: "packed_stems", staged: "staged_stems", precooled: "precooled_stems", loaded: "loaded_stems", dispatched: "dispatched_stems" };
+  const STAGE_LABEL = { issued: "Issued", packed: "Packed", staged: "Staged", precooled: "Precooled", loaded: "Loaded", dispatched: "Dispatched" };
+  function lineRows() {
+    const by = new Map();
+    stageRows.forEach((r) => {
+      if (!r.soi) return;
+      const l = by.get(r.soi) || { order: r.sales_order, customer: r.customer_name || r.customer || "", variety: r.variety || "", length: r.length || "", delivery_date: r.delivery_date || "", team: r.team || "", boxes: 0, ordered: 0, planned: 0 };
+      if (r.primary !== false) { l.ordered = r.ordered_stems || 0; l.boxes = r.line_boxes || 0; }
+      l.planned += r.plan_stems || 0;
+      Object.entries(STAGE_STEM).forEach(([k, f]) => (l[k] = (l[k] || 0) + (r[f] || 0)));
+      by.set(r.soi, l);
+    });
+    return [...by.values()];
+  }
+  function drawerTable(title, cols, list) {
+    const box = document.createElement("div");
+    box.innerHTML = "<div></div>";
+    PH.modal({ title, sub: "Delivery " + PH.date.label(st.get("from"), st.get("to")) + " · " + PH.fmt.plural(list.length, "row"), size: "xl", drawer: true, body: box });
+    PH.table(box.firstChild, { columns: cols, rows: list, compact: true, pageSize: 20, empty: "Nothing here" });
+  }
+  const numCol = (key, label, list) => ({ key, label, num: true, format: (v) => n(v), total: () => n(list.reduce((a, r) => a + (r[key] || 0), 0)) });
+  function openStage(k) {
+    const list = lineRows().filter((l) => l[k] > 0).sort((a, b) => b[k] - a[k]);
+    drawerTable(STAGE_LABEL[k], [
+      { key: "order", label: "Order" }, { key: "customer", label: "Customer" }, { key: "variety", label: "Variety" },
+      { key: "length", label: "Length" }, { key: "team", label: "Team" },
+      numCol("ordered", "Ordered", list), numCol("planned", "Planned", list), numCol(k, STAGE_LABEL[k], list),
+    ], list);
+  }
+  // the orders behind Total orders: per order its customer, delivery, lines, boxes and stems
+  function openOrders() {
+    const by = new Map();
+    lineRows().forEach((l) => {
+      const o = by.get(l.order) || { order: l.order, customer: l.customer, delivery_date: l.delivery_date, lines: 0, boxes: 0, stems: 0 };
+      o.lines += 1; o.boxes += l.boxes; o.stems += l.ordered;
+      by.set(l.order, o);
+    });
+    const list = [...by.values()].sort((a, b) => b.stems - a.stems);
+    drawerTable("Total orders", [
+      { key: "order", label: "Order" }, { key: "customer", label: "Customer" },
+      { key: "delivery_date", label: "Delivery", format: (v) => PH.fmt.date(v, true) },
+      numCol("lines", "Lines", list), numCol("boxes", "Boxes", list), numCol("stems", "Stems", list),
+    ], list);
+  }
+
   // the boxes delivered, by delivery point; a point opens to its customers
   function openDelivered() {
-    const d = data.delivered, open = new Set();
+    const d = data.delivered || { boxes: 0, stems: 0, points: [] }, open = new Set();
     const body = document.createElement("div");
     const paint = () => PH.set(body, `<div class="ph-table-wrap"><table class="ph-table ph-table--compact oa-pivot">
       <thead><tr><th>Delivery point</th><th>Customers</th><th>Orders</th><th>Boxes delivered</th><th>Stems</th></tr></thead>
@@ -606,25 +653,27 @@
     const part = (label, k) => {
       const list = shelfPart(k);
       const v = sumOf(list, "stems");
-      return { label, value: n(v), unit: "stems · " + vcount(list), onClick: v ? () => openStock(label, list) : null };
+      return { label, value: n(v), unit: "stems · " + vcount(list), onClick: () => openStock(label, list) };
     };
     const mx = shortMixes();
     PH.kpis("#kpis", [
-      { label: "To allocate", value: n(t.short), unit: "stems" + (t.off_plan >= 1 ? " · " + n(t.off_plan) + " allocated off plan" : ""), onClick: t.short ? () => openTile("To allocate", [["planned", "Planned"], ["allocated", "Allocated"], ["off_plan", "Off plan"], ["short", "To allocate"]], "short") : null },
-      { label: "Short", value: n(t.shelf_short), unit: "stems", onClick: t.shelf_short ? () => openTile("Short", [["demand", "Demand"], ["allocated", "Allocated"], ["free", "Free on shelf"], ["shelf_short", "Short"]], "shelf_short") : null },
-      { label: "Mixes short", value: n(mx.length), unit: PH.fmt.plural(mx.length, "mix", "mixes") + " missing 1–2 varieties", onClick: mx.length ? openMixes : null },
-      { label: "Non-moving", value: n(nm.reduce((a, x) => a + x.stems, 0)), unit: "stems · " + PH.fmt.plural(new Set(nm.map((x) => x.variety)).size, "variety", "varieties"), onClick: nm.length ? openNonMoving : null },
-      { label: "On shelf", value: n(sumOf(sh, "stems")), unit: "stems · " + vcount(sh), onClick: sh.length ? openShelf : null },
+      { label: "To allocate", value: n(t.short), unit: "stems" + (t.off_plan >= 1 ? " · " + n(t.off_plan) + " allocated off plan" : ""), onClick: () => openTile("To allocate", [["planned", "Planned"], ["allocated", "Allocated"], ["off_plan", "Off plan"], ["short", "To allocate"]], "short") },
+      { label: "Short", value: n(t.shelf_short), unit: "stems", onClick: () => openTile("Short", [["demand", "Demand"], ["allocated", "Allocated"], ["free", "Free on shelf"], ["shelf_short", "Short"]], "shelf_short") },
+      { label: "Mixes short", value: n(mx.length), unit: PH.fmt.plural(mx.length, "mix", "mixes") + " missing 1–2 varieties", onClick: openMixes },
+      { label: "Non-moving", value: n(nm.reduce((a, x) => a + x.stems, 0)), unit: "stems · " + PH.fmt.plural(new Set(nm.map((x) => x.variety)).size, "variety", "varieties"), onClick: openNonMoving },
+      { label: "On shelf", value: n(sumOf(sh, "stems")), unit: "stems · " + vcount(sh), onClick: openShelf },
       { ...part("Sellable", "sellable"), unit: "stems · " + n(sumOf(sh, "free")) + " free" },
       part("Past discard age", "past_discard"),
     ]);
     // Demand, Planned and Allocated open from the stage tiles on top
     stageClicks = {
-      demand: rs.length ? openDemand : null,
-      planned: t.planned ? () => openTile("Planned", [["planned", "Planned"]], "planned") : null,
-      allocated: t.allocated ? () => openTile("Allocated", [["demand", "Demand"], ["allocated", "Allocated"]], "allocated") : null,
-      delivered: data.delivered && data.delivered.boxes ? openDelivered : null,
+      total: openOrders,
+      demand: openDemand,
+      planned: () => openTile("Planned", [["planned", "Planned"]], "planned"),
+      allocated: () => openTile("Allocated", [["demand", "Demand"], ["allocated", "Allocated"]], "allocated"),
+      delivered: openDelivered,
     };
+    ["issued", "packed", "staged", "precooled", "loaded", "dispatched"].forEach((k) => (stageClicks[k] = () => openStage(k)));
     paintStageClicks();
     PH.text("#meta", "Delivery " + PH.date.label(st.get("from"), st.get("to")));
     document.getElementById("export").disabled = !rs.length && st.get("view") !== "customers";
@@ -645,6 +694,7 @@
         if (my !== seq) return;
         const keep = new Set(m.orders || []);
         const rows = ((w && w.sections) || []).reduce((a, sec) => a.concat(sec.rows || []), []).filter((r) => keep.has(r.sales_order));
+        stageRows = rows;
         PH.set(PH.$("#oa-stages"), PHStages.html(PHStages.figures(rows), { compact: true, delivered: m.delivered || { boxes: 0, stems: 0, points: [] } }));
         paintStageClicks();
       })
