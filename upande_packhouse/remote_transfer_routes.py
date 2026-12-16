@@ -21,6 +21,7 @@ PATHS = {
 	"scheduler": BASE + "/scheduler",
 	"transfer": BASE + "/transfer-scheduling",
 	"logistics": BASE + "/bucket-logistics",
+	"analytics": BASE + "/bucket-analytics",
 	"journey": BASE + "/bucket-journey",
 }
 #: tab key -> its v2 address, where old addresses now land. v2 has no Transfer
@@ -31,6 +32,7 @@ V2_PATHS = {
 	"scheduler": (V2_BASE, "scheduler"),
 	"transfer": (V2_BASE, "logistics"),
 	"logistics": (V2_BASE, "logistics"),
+	"analytics": (V2_BASE, "analytics"),
 	"journey": ("/packhouse-dashboard-v2/bucket-journey-v2", None),
 }
 #: tab key -> the templates the page renders for it (templates/remote_transfer/).
@@ -42,6 +44,7 @@ TEMPLATES = {
 	"transfer": _PLANNER,
 	"logistics": _PLANNER,
 	"scheduler": ("scheduler",),
+	"analytics": ("bucket_analytics",),
 	"journey": ("bucket_journey",),
 }
 

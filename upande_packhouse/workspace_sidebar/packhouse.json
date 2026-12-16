@@ -98,6 +98,19 @@
   {
    "child": 1,
    "collapsible": 1,
+   "icon": "chart-column",
+   "indent": 0,
+   "keep_closed": 0,
+   "label": "Production vs Sales",
+   "link_type": "URL",
+   "open_in_new_tab": 1,
+   "show_arrow": 0,
+   "type": "Link",
+   "url": "/packhouse-dashboard-v2/production-vs-sales-v2"
+  },
+  {
+   "child": 1,
+   "collapsible": 1,
    "icon": "orbit",
    "indent": 0,
    "keep_closed": 0,
@@ -378,7 +391,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-11-12 14:00:00.000000",
+ "modified": "2026-12-17 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "Upande Packhouse",
  "name": "Packhouse",

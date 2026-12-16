@@ -52,7 +52,7 @@ OW = {
 }
 
 
-def _stock(variety, length, farm, stems, too_old=False, held=False):
+def _stock(variety, length, farm, stems, too_old=False, held=False, free=None, age=0):
 	return frappe._dict(
 		variety=variety,
 		stem_length=length,
@@ -60,8 +60,8 @@ def _stock(variety, length, farm, stems, too_old=False, held=False):
 		stems=stems,
 		too_old=too_old,
 		in_discard_request=held,
-		free=stems,
-		age_days=0,
+		free=stems if free is None else free,
+		age_days=age,
 	)
 
 
@@ -76,6 +76,11 @@ STOCK = [
 	_stock("Wham", "52cm", "Kapkolia", 60),
 	_stock("Wham", "52cm", "Kapkolia", 40),
 	_stock("Wham", "62cm", "Kapkolia", 25, too_old=True),
+	# nobody orders Lyrica for these dates: 70 of its 100 stems are allocated to another day's order
+	_stock("Lyrica", "62cm", "Kapkolia", 100, free=30),
+	_stock("Lyrica", "72cm", "Kapkolia", 50, free=0),
+	# nobody orders Snowy either: 40 stems 7 days old, past the 6-day discard age
+	_stock("Snowy", "52cm", "Kapkolia", 40, too_old=True, age=7),
 ]
 
 
@@ -86,6 +91,11 @@ class UnitTestOrderAnalysis(UnitTestCase):
 			patch("upande_packhouse.api.v2.core.stock.bucket_rows", return_value=STOCK),
 			patch.object(oa.avails_mod, "_colours", return_value={}),
 			patch.object(oa, "_orders_of_kind", return_value={"SO1", "SO2"}),
+			patch(
+				"upande_packhouse.upande_packhouse.page.sales_allocation_v2.sales_allocation_v2.variety_discard_ages",
+				side_effect=lambda vs, d: {v: 6 for v in vs},
+			),
+			patch.object(oa, "_discarded_today", return_value=[]),
 		):
 			self.r = oa.get_order_analysis(from_date="2026-12-10")
 		self.by = {(c["variety"], c["length"]): c for c in self.r["rows"]}
@@ -122,6 +132,37 @@ class UnitTestOrderAnalysis(UnitTestCase):
 		self.assertEqual(nm[("Athena", "62cm")]["stems"], 200)
 		self.assertNotIn(("Athena", "52cm"), nm)  # all of it is needed
 
+	def test_non_moving_of_a_variety_nobody_ordered_is_its_free_stems(self):
+		nm = {(n["variety"], n["length"]): n for n in self.r["non_moving"]}
+		self.assertEqual((nm[("Lyrica", "62cm")]["stems"], nm[("Lyrica", "62cm")]["buckets"]), (30, 1))
+		self.assertNotIn(("Lyrica", "72cm"), nm)  # all of it allocated
+
+	def test_on_shelf_is_every_stem_ordered_or_not(self):
+		sh = {(n["variety"], n["length"]): n for n in self.r["shelf"]}
+		self.assertEqual(sh[("Athena", "72cm")]["stems"], 900)  # a length nobody ordered
+		self.assertEqual(sh[("Wham", "52cm")]["stems"], 100)  # a variety nobody ordered
+		self.assertEqual(sh[("Lyrica", "62cm")]["stems"], 100)  # allocated stems are still on the shelf
+		self.assertEqual(sum(n["stems"] for n in sh.values()), 80 + 70 + 540 + 900 + 100 + 25 + 150 + 40)
+
+	def test_on_shelf_splits_sellable_from_discards(self):
+		sh = {(n["variety"], n["length"]): n for n in self.r["shelf"]}
+		a62 = sh[("Athena", "62cm")]
+		self.assertEqual((a62["sellable"], a62["discard_request"]), (500, 40))
+		self.assertEqual(sh[("Snowy", "52cm")]["past_discard"], 40)  # 7 days old, discard age 6
+		# past the farm's allocation age, not yet its discard age
+		self.assertEqual(sh[("Athena", "52cm")]["past_allocation_age"], 70)
+		self.assertEqual(sh[("Lyrica", "62cm")]["free"], 30)  # sellable 100, 70 of it allocated
+		self.assertEqual(sum(n["sellable"] for n in sh.values()), 80 + 500 + 900 + 100 + 150)
+		for n in sh.values():
+			parts = n["sellable"] + n["past_discard"] + n["discard_request"] + n["past_allocation_age"]
+			self.assertEqual(parts, n["stems"], n)
+
+	def test_non_moving_is_never_more_than_sellable(self):
+		sh = {(n["variety"], n["length"]): n["sellable"] for n in self.r["shelf"]}
+		for n in self.r["non_moving"]:
+			self.assertLessEqual(n["stems"], sh.get((n["variety"], n["length"]), 0), n)
+		self.assertLessEqual(sum(n["stems"] for n in self.r["non_moving"]), sum(sh.values()))
+
 	def test_another_kind_of_order_is_left_out(self):
 		with (
 			patch.object(oa.orders_workflow, "get_orders_workflow", return_value=OW),
@@ -141,10 +182,12 @@ class UnitTestOrderAnalysis(UnitTestCase):
 
 class UnitTestOrderKind(UnitTestCase):
 	def test_export_is_every_other_order(self):
-		self.assertEqual(oa._kind(None), "export")
-		self.assertEqual(oa._kind("qualityb"), "qualityb")
-		self.assertEqual(oa._kind("seafreight"), "seafreight")
-		self.assertEqual(oa._kind("anything"), "export")
+		self.assertEqual(oa._kinds(None), ["export"])
+		self.assertEqual(oa._kinds("qualityb"), ["qualityb"])
+		self.assertEqual(oa._kinds("seafreight"), ["seafreight"])
+		self.assertEqual(oa._kinds("anything"), ["export"])
+		self.assertEqual(oa._kinds("qualityb,export"), ["export", "qualityb"])
+		self.assertEqual(oa._kinds("all"), ["export", "seafreight", "qualityb"])
 
 
 class UnitTestOrderAnalysisDays(UnitTestCase):
@@ -245,3 +288,33 @@ class UnitTestToAllocateByLine(UnitTestCase):
 		self.assertEqual(c["short"], 400)  # not 600 planned - 300 allocated = 300
 		self.assertEqual(c["off_plan"], 100)  # A allocated 100 past its plan
 		self.assertEqual(c["shelf_short"], 400)
+
+
+class IntegrationTestDiscardedToday(UnitTestCase):
+	def test_reads_todays_discards_per_variety_and_length(self):
+		with (
+			patch("frappe.utils.today", return_value="2026-12-16"),
+			patch.object(frappe.db, "has_column", return_value=True),
+			patch.object(
+				frappe.db,
+				"sql",
+				return_value=[
+					frappe._dict(variety="Athena", stem_length="52cm", stems=120, buckets=2),
+					frappe._dict(variety="Athena", stem_length="52cm", stems=30, buckets=1),
+				],
+			) as sql,
+		):
+			out = oa._discarded_today(["Kapkolia"])
+		self.assertEqual(sql.call_args[0][1]["types"], ("Discard", "Coldroom Rejects"))
+		self.assertEqual(sql.call_args[0][1]["farms"], ("Kapkolia",))
+		self.assertEqual(sql.call_args[0][1]["today"], "2026-12-16")
+		self.assertEqual(len(out), 1)
+		self.assertEqual((out[0]["stems"], out[0]["buckets"]), (150, 3))
+
+	def test_no_farm_in_scope_reads_nothing(self):
+		self.assertEqual(oa._discarded_today([]), [])
+
+	def test_the_query_runs(self):
+		if not frappe.db.has_column("Stock Entry Detail", "custom_stem_length"):
+			self.skipTest("Stock Entry Detail has no custom_stem_length on this site")
+		self.assertIsInstance(oa._discarded_today(None), list)

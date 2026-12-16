@@ -15,7 +15,7 @@ no_cache = 1
 
 BASE = "/packhouse-dashboard-v2/remote-transfer-v2"
 #: tab key -> its address on the v2 page (the tabs the section shows).
-PATHS = {k: BASE + "?tab=" + k for k in ("routes", "scheduler", "logistics")}
+PATHS = {k: BASE + "?tab=" + k for k in ("routes", "scheduler", "logistics", "analytics")}
 #: Bucket Journey is its own page now; its old tab address lands there.
 JOURNEY = "/packhouse-dashboard-v2/bucket-journey-v2"
 

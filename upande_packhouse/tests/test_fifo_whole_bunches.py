@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from frappe.tests import UnitTestCase
 
@@ -30,6 +31,12 @@ def _item(buckets, bunch=18):
 class UnitTestFifoWholeBunches(UnitTestCase):
 	"""A bunch takes its stems from as many buckets as it needs: the oldest buckets are emptied first and only
 	the line's total is whole bunches. Before, every 200-stem bucket gave 198 (11 bunches of 18) and kept 2."""
+
+	def setUp(self):
+		# bunches only: bundles (test_bundle_buckets) are off here
+		p = patch.object(da.bundles, "bundle_stems", return_value=0)
+		p.start()
+		self.addCleanup(p.stop)
 
 	def test_the_oldest_buckets_are_emptied_first(self):
 		item = _item([_bucket("OLD", 200, 5), _bucket("MID", 200, 4), _bucket("NEW", 200, 3)])

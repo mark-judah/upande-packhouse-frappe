@@ -42,6 +42,7 @@ from upande_packhouse.api.v2.core import boxes as bx
 from upande_packhouse.api.v2.core import pipeline
 from upande_packhouse.api.v2.core import region as region_mod
 from upande_packhouse.api.v2.core import rose as rose_mod
+from upande_packhouse.api.v2.core.units import line_kind
 
 NO_TEAM = "No team"
 NOT_ALLOCATED = "Not allocated"
@@ -841,6 +842,9 @@ def get_orders_workflow(
 				"length": ln.custom_length,
 				"box_type": ln.custom_box_type,
 				"mix_name": ln.custom_mix_name,
+				# how it is packed: mixed_bunch, mixed_box or straight (core.units.line_kind); with box_key, a spec's
+				# box holding a mix bunch and mono bunches groups as one
+				"line_kind": line_kind(ln),
 				# the physical boxes it shares with other lines of its order (core.boxes): what the page's
 				# Analysis counts boxes by, so its boxes are the Orders tile's
 				"box_key": "{0}|{1}".format(ln.parent, bx.box_key(ln)),

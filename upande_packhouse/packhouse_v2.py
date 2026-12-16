@@ -68,6 +68,12 @@ NAV = [
 		"Stock & Orders",
 		[
 			("order-analysis", "Order Analysis", "/packhouse-dashboard-v2/order-analysis-v2", "chart"),
+			(
+				"production-vs-sales",
+				"Production vs Sales",
+				"/packhouse-dashboard-v2/production-vs-sales-v2",
+				"chart",
+			),
 			("stock-visibility", "Stock Visibility", "/packhouse-dashboard-v2/stock-visibility-v2", "cube"),
 			("avails", "Avails", "/packhouse-dashboard-v2/avails-v2", "layers"),
 			("stem-movement", "Stem Movement", "/packhouse-dashboard-v2/stem-movement-v2", "chart"),
@@ -87,7 +93,6 @@ NAV = [
 				"/packhouse-dashboard-v2/label-print-manager-v2",
 				"doc",
 			),
-			("loop-tags", "Loop Tags", "/packhouse-dashboard-v2/loop-tags-v2", "doc"),
 		],
 	),
 	(

@@ -12,6 +12,10 @@ Sources
     Shelved    Shelving Log rows (one per stint on a shelf: shelved_on, shelved_by, farm).
     Missing    Bucket Replacement with reason Missing (the bucket was not on its shelf when
                called), by the farm of the shelf it was expected on.
+    Requested  the buckets requested from the remote farms for the orders delivering in the dates
+               picked (the pick rows Bucket Logistics counts), by the sales farm they go to: their
+               arrival there (Remote Transfers into its cold room) and first shelving there after it.
+               Only these: a sales farm's receipts from its own harvest are left out.
 
 Numbers
     Shelved %        receipts whose bucket was put on a shelf of the same cold room after the
@@ -102,7 +106,7 @@ def _receipts(a, farms):
 	rows = frappe.db.sql(
 		"""SELECT se.custom_bucket_id AS bucket,
 		       TRIM(SUBSTRING_INDEX(sed.t_warehouse, %(cs)s, 1)) AS farm,
-		       se.stock_entry_type AS source, se.owner AS received_by,
+		       se.stock_entry_type AS source, se.owner AS received_by, sed.s_warehouse AS greenhouse_wh,
 		       TIMESTAMP(se.posting_date, se.posting_time) AS at,
 		       sed.item_code AS variety, sed.transfer_qty AS stems
 		FROM `tabStock Entry` se
@@ -114,8 +118,13 @@ def _receipts(a, farms):
 		{"f": a["from_date"], "t": a["to_date"], "cs": COLD_STORE, "like": "%" + COLD_STORE + "%"},
 		as_dict=True,
 	)
+	# a greenhouse QC'd at its farm but kept in another farm's cold room (Production Settings > Receiving Control
+	# Points): its receipts count at that cold room, those received before the point was set too
+	points = _control_points()
 	out = {}
 	for r in rows:
+		if points and r.source == "Receiving":
+			r.farm = _received_into(r.greenhouse_wh, r.variety, points) or r.farm
 		if farms is not None and r.farm not in farms:
 			continue
 		key = (r.bucket.upper(), r.farm, r.at.date())
@@ -130,6 +139,23 @@ def _receipts(a, farms):
 	if a["greenhouses"]:
 		rows = [r for r in rows if r["greenhouse"] in a["greenhouses"]]
 	return rows
+
+
+def _control_points():
+	try:
+		from upande_quality.receiving_points import _points
+	except ImportError:
+		return []
+	return _points()
+
+
+def _received_into(greenhouse, variety, points):
+	try:
+		from upande_quality.receiving_points import receiving_farm
+	except ImportError:
+		return None
+
+	return receiving_farm(greenhouse, variety, points)
 
 
 def _harvested(a, farms):
@@ -209,6 +235,10 @@ def _missing(a, farms):
 	rows = [r for r in rows if farms is None or r.farm in farms]
 	rows = _in_greenhouses(a, rows, "bucket", "reported_at")
 	issued = bucket_replacement.already_issued(rows)
+	# a bucket known to have gone to discard was not missing: it is left out (resolved Discarded, or on a discard
+	# request, scanned out as discarded or posted to a discard entry in the same journey)
+	discarded = bucket_replacement.already_discarded(rows)
+	rows = [r for r in rows if r.status != "Discarded" and r.name not in discarded]
 	# one row per bucket and day: a bucket on several orders is reported by each of them, once
 	out = {}
 	for r in rows:
@@ -309,6 +339,8 @@ def _match(receipts, shelvings, elsewhere=None):
 
 
 OWN_LEGS = timedelta(minutes=2)
+#: an arrival scan this long before the shelving is a scan; closer, it was stamped by the shelving itself
+SCAN_GAP = timedelta(seconds=5)
 
 
 #: where a received bucket went instead of a shelf, by the first stock entry after its receipt
@@ -474,20 +506,36 @@ def get_shelving_performance(**kw):
 			continue
 		p = people.setdefault(
 			sh.shelved_by or "",
-			{"user": sh.shelved_by or "", "farms": set(), "buckets": 0, "stems": 0.0, "timed": []},
+			{
+				"user": sh.shelved_by or "",
+				"farms": set(),
+				"buckets": 0,
+				"stems": 0.0,
+				"timed": [],
+				# each day they shelved: the days they were at work
+				"days": defaultdict(lambda: {"buckets": 0, "stems": 0.0, "timed": [], "farms": set()}),
+			},
 		)
 		p["farms"].add(sh.farm)
+		pd = p["days"][str(day)]
+		pd["farms"].add(sh.farm)
 		key = (sh.shelved_by or "", sh.bucket_id.upper(), sh.farm, day)
 		if key not in counted:
 			counted.add(key)
 			p["buckets"] += 1
+			pd["buckets"] += 1
 		if key + (sh.variety or "",) not in stem_rows:
 			stem_rows.add(key + (sh.variety or "",))
 			p["stems"] += flt(sh.stem_qty)
+			pd["stems"] += flt(sh.stem_qty)
 	for r in receipts:
 		sh = r["shelving"]
 		if sh and r["minutes"] is not None and (sh.shelved_by or "") in people:
-			people[sh.shelved_by or ""]["timed"].append(r["minutes"])
+			p = people[sh.shelved_by or ""]
+			p["timed"].append(r["minutes"])
+			day = str(getdate(sh.shelved_on))
+			if day in p["days"]:
+				p["days"][day]["timed"].append(r["minutes"])
 	names = _names(
 		{u for u in people}
 		| {r["received_by"] for r in waiting}
@@ -509,6 +557,20 @@ def get_shelving_performance(**kw):
 				"timed": len(p["timed"]),
 				"median_minutes": _quantile(p["timed"], 0.5),
 				"on_time_pct": _pct(sum(1 for m in p["timed"] if m <= target), len(p["timed"])),
+				"days_worked": len(p["days"]),
+				"by_day": [
+					{
+						"date": day,
+						"farms": ", ".join(sorted(f for f in x["farms"] if f)),
+						"buckets": x["buckets"],
+						"stems": x["stems"],
+						"timed": len(x["timed"]),
+						"on_time": sum(1 for m in x["timed"] if m <= target),
+						"on_time_pct": _pct(sum(1 for m in x["timed"] if m <= target), len(x["timed"])),
+						"median_minutes": _quantile(x["timed"], 0.5),
+					}
+					for day, x in sorted(p["days"].items())
+				],
 			}
 			for u, p in people.items()
 		),
@@ -565,6 +627,7 @@ def get_shelving_performance(**kw):
 	return {
 		"success": True,
 		"target_minutes": target,
+		"requested": _requested(a, farms, target),
 		"varieties": varieties,
 		"totals": {
 			**_summary(receipts, target),
@@ -636,6 +699,172 @@ def get_shelving_performance(**kw):
 		"farms": sorted(
 			f for f in {r["farm"] for r in receipts} | set(called) | {m.farm for m in missing} if f
 		),
+	}
+
+
+def _requested(a, farms, target):
+	"""The buckets requested from the remote farms for the orders delivering from_date..to_date, each with its
+	arrival at its order's sales farm and first shelving there after it; per sales farm and in total."""
+	from upande_packhouse.api.remote_transfer.bucket_logistics import (
+		BKT,
+		FARM_EXPR,
+		REACHED_SHELVED,
+		REACHED_TRANSIT,
+		REACHED_TROLLEY,
+		transfer_cond,
+	)
+	from upande_packhouse.api.remote_transfer.transfer_scheduling import not_at_hub_sql, opl_hub_sql
+
+	rows = frappe.db.sql(
+		"SELECT "
+		+ BKT
+		+ " AS bucket, "
+		+ FARM_EXPR
+		+ " AS from_farm, MAX("
+		+ opl_hub_sql()
+		+ ") AS hub, so.delivery_date AS delivery_date,"
+		" GROUP_CONCAT(DISTINCT pli.item_code ORDER BY pli.item_code SEPARATOR ', ') AS variety,"
+		" IFNULL(SUM(pli.stock_qty), 0) AS stems,"
+		" GROUP_CONCAT(DISTINCT COALESCE(NULLIF(opl.order_name, ''), opl.name) ORDER BY 1 SEPARATOR ', ') AS orders,"
+		" MIN(pli.creation) AS requested_at, "
+		+ ("MIN(pli.arrived_at)" if frappe.db.has_column("Pick List Item", "arrived_at") else "NULL")
+		+ " AS scanned_at,"
+		" MAX(" + REACHED_SHELVED + ") AS reached_shelved, MAX(" + REACHED_TRANSIT + ") AS reached_transit,"
+		" MAX(" + REACHED_TROLLEY + ") AS reached_trolley, MAX(IFNULL(pli.not_found, 0)) AS not_found"
+		" FROM `tabPick List Item` pli"
+		" JOIN `tabOrder Pick List` opl ON opl.name = pli.parent"
+		" JOIN `tabSales Order` so ON so.name = opl.sales_order"
+		" WHERE opl.docstatus < 2 AND pli.parenttype = 'Order Pick List'"
+		" AND so.delivery_date BETWEEN %(f)s AND %(t)s AND "
+		+ transfer_cond()
+		+ " AND "
+		+ not_at_hub_sql(FARM_EXPR)
+		+ " GROUP BY 1, 2, 4",
+		{"f": a["from_date"], "t": a["to_date"]},
+		as_dict=True,
+	)
+	rows = [r for r in rows if r.bucket and (farms is None or r.hub in farms)]
+	if not rows:
+		return {"totals": _requested_summary([], target), "farms": [], "rows": []}
+	ids = sorted({r.bucket.upper() for r in rows})
+	lo = min(get_datetime(r.requested_at) for r in rows) - timedelta(days=1)
+	arrivals, trucks, shelved = defaultdict(list), defaultdict(list), defaultdict(list)
+	for i in range(0, len(ids), CHUNK):
+		chunk = tuple(ids[i : i + CHUNK])
+		for b, farm, at in frappe.db.sql(
+			"""SELECT UPPER(se.custom_bucket_id), TRIM(SUBSTRING_INDEX(sed.t_warehouse, %(cs)s, 1)),
+			       TIMESTAMP(se.posting_date, se.posting_time)
+			FROM `tabStock Entry` se JOIN `tabStock Entry Detail` sed ON sed.parent = se.name
+			WHERE se.docstatus = 1 AND se.stock_entry_type = 'Remote Transfers' AND se.custom_bucket_id IN %(b)s
+			  AND se.posting_date >= %(lo)s AND sed.t_warehouse LIKE %(like)s""",
+			{"b": chunk, "lo": lo.date(), "cs": COLD_STORE, "like": "%" + COLD_STORE + "%"},
+		):
+			arrivals[(b, farm)].append(at)
+		for b, at in frappe.db.sql(
+			"""SELECT UPPER(tb.bucket), t.arrived_at FROM `tabBucket Request Trip Bucket` tb
+			JOIN `tabBucket Request Trip` t ON t.name = tb.parent
+			WHERE tb.bucket IN %(b)s AND t.arrived_at >= %(lo)s""",
+			{"b": chunk, "lo": lo},
+		):
+			trucks[b].append(at)
+		for b, farm, at, by in frappe.db.sql(
+			"""SELECT UPPER(bucket_id), farm, shelved_on, shelved_by FROM `tabShelving Log`
+			WHERE bucket_id IN %(b)s AND shelved_on >= %(lo)s""",
+			{"b": chunk, "lo": lo},
+		):
+			shelved[(b, farm)].append((at, by))
+		for b, farm, at, by in frappe.db.sql(
+			"""SELECT UPPER(si.bucket_id), sh.farm, si.date_added, si.owner FROM `tabShelf Item` si
+			JOIN `tabShelf` sh ON sh.name = si.parent
+			WHERE si.parenttype = 'Shelf' AND si.bucket_id IN %(b)s AND si.date_added >= %(lo)s""",
+			{"b": chunk, "lo": lo},
+		):
+			shelved[(b, farm)].append((at, by))
+	out = []
+	for r in rows:
+		k, req = r.bucket.upper(), get_datetime(r.requested_at)
+		# arrival at the sales farm: the bucket scanned off its trolley there, else its truck's arrival, else its
+		# arrival stock entry. Only the scan times the shelving: a trip is stamped arrived when its first bucket is
+		# shelved, and the arrival entry is posted with the shelving.
+		posted = next((t for t in sorted(arrivals.get((k, r.hub), [])) if t >= req - EARLY), None)
+		truck = next((t for t in sorted(trucks.get(k, [])) if t >= req - EARLY), None)
+		scanned = get_datetime(r.scanned_at) if r.scanned_at else None
+		arrived = scanned or truck or posted
+		timed_from = scanned
+		since = req - EARLY
+		shelf = next(
+			(x for x in sorted(shelved.get((k, r.hub), []), key=lambda x: x[0]) if x[0] >= since), None
+		)
+		is_shelved = bool(shelf) or bool(r.reached_shelved)
+		# a bucket shelved with no arrival scan gets its arrival stamped as it is shelved: only a scan made before the
+		# shelving (SCAN_GAP) is one
+		scan_first = bool(shelf and timed_from and timed_from < shelf[0] - SCAN_GAP)
+		minutes = int((shelf[0] - timed_from).total_seconds() // 60) if scan_first else None
+		if r.not_found and not is_shelved:
+			status = "Not found"
+		elif is_shelved:
+			status = "Shelved"
+		elif arrived:
+			status = "Arrived, not shelved"
+		elif r.reached_transit or r.reached_trolley:
+			status = "On the way"
+		else:
+			status = "At the farm"
+		out.append(
+			{
+				"bucket": r.bucket,
+				"from_farm": r.from_farm or "",
+				"farm": r.hub or "",
+				"variety": r.variety,
+				"stems": flt(r.stems),
+				"orders": r.orders,
+				"delivery_date": str(r.delivery_date),
+				"requested_at": str(req),
+				"arrived_at": str(arrived) if arrived else "",
+				"shelved_at": str(shelf[0]) if shelf else "",
+				"shelved_by": shelf[1] if shelf else "",
+				"minutes": minutes,
+				"scanned": scan_first,
+				"status": status,
+			}
+		)
+	names = _names({x["shelved_by"] for x in out if x["shelved_by"]})
+	for x in out:
+		x["shelved_by"] = names.get(x["shelved_by"]) or x["shelved_by"]
+	by_farm = defaultdict(list)
+	for x in out:
+		by_farm[x["farm"]].append(x)
+	return {
+		"totals": _requested_summary(out, target),
+		"farms": sorted(
+			({"farm": f or "No farm", **_requested_summary(xs, target)} for f, xs in by_farm.items()),
+			key=lambda x: -x["requested"],
+		),
+		"rows": sorted(
+			out, key=lambda x: (x["farm"], x["status"] != "Arrived, not shelved", x["arrived_at"] or "~")
+		)[:ROW_LIMIT],
+	}
+
+
+def _requested_summary(xs, target):
+	timed = [x["minutes"] for x in xs if x["minutes"] is not None]
+	arrived = sum(1 for x in xs if x["arrived_at"] or x["status"] == "Shelved")
+	shelved = sum(1 for x in xs if x["status"] == "Shelved")
+	on_time = sum(1 for m in timed if m <= target)
+	return {
+		"requested": len(xs),
+		"arrived": arrived,
+		"shelved": shelved,
+		"shelved_pct": _pct(shelved, arrived),
+		"not_shelved": sum(1 for x in xs if x["status"] == "Arrived, not shelved"),
+		"to_arrive": sum(1 for x in xs if x["status"] in ("On the way", "At the farm")),
+		"not_found": sum(1 for x in xs if x["status"] == "Not found"),
+		"scanned": len(timed),
+		"scanned_pct": _pct(len(timed), shelved),
+		"on_time": on_time,
+		"on_time_pct": _pct(on_time, len(timed)),
+		"median_minutes": _quantile(timed, 0.5),
+		"p90_minutes": _quantile(timed, 0.9),
 	}
 
 

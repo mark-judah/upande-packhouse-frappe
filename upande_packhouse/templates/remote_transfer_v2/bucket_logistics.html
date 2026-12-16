@@ -71,6 +71,8 @@
   .bl-flags .bl-fl{overflow:hidden;text-overflow:ellipsis;min-width:0}
   .bl-dr td,.bl-dr th{white-space:normal;vertical-align:top;padding-left:var(--sp-2);padding-right:var(--sp-2)}
   .bl-dr td.bl-nw,.bl-dr th.bl-nw{white-space:nowrap}
+  .bl-sugg{display:flex;align-items:center;justify-content:space-between;gap:var(--sp-2);padding:4px 0}
+  .bl-sugg + .bl-sugg{border-top:1px solid var(--line)}
   .bl-dr tr.bl-row{background:color-mix(in srgb,var(--k) 8%,transparent);box-shadow:inset 3px 0 0 var(--k)}
   .bl-ev{border-left:3px solid var(--k);padding-left:var(--sp-2)}
   .bl-ev b{color:var(--k);display:block}
@@ -560,13 +562,14 @@
     api.body.addEventListener("click", bpClick);
     bpPaint();
   }
-  // A not-found bucket: the best bucket at its farm that can stand in for it, and a Replace that swaps it.
+  // A not-found bucket: the buckets that can stand in for it -- its own farm's first, then the other farms of its
+  // location -- each with a Replace that swaps it in (from another farm it is requested there for a truck).
   function bpSuggest() {
     BP.buckets.filter((x) => Number(x.not_found) && x.bucket).forEach((x) => {
       const k = bpKey(x);
       if (BP.sugg[k]) return;
       BP.sugg[k] = { loading: true };
-      PH.call("upande_packhouse.api.offline_issue.replacement_options", { opl_name: x._opl || BP.opl, bucket: x.bucket, farm: x.farm || "" }, { silent: true })
+      PH.call("upande_packhouse.api.offline_issue.replacement_options", { opl_name: x._opl || BP.opl, bucket: x.bucket, farm: x.farm || "", limit: 5 }, { silent: true })
         .then((d) => { BP.sugg[k] = { candidates: (d && d.candidates) || [], message: d && d.message }; bpPaint(); })
         .catch((e) => { BP.sugg[k] = { candidates: [], message: e.message }; bpPaint(); });
     });
@@ -575,15 +578,18 @@
     if (!Number(x.not_found)) return "";
     const g = BP.sugg[bpKey(x)];
     if (!g || g.loading) return '<span class="ph-muted">…</span>';
-    const c = (g.candidates || [])[0];
-    if (!c) return `<span class="ph-muted">${esc(g.message || "No bucket to replace it")}</span>`;
+    const list = (g.candidates || []).slice(0, 3);
+    if (!list.length) return `<span class="ph-muted">${esc(g.message || "No bucket to replace it")}</span>`;
     const busy = BP.busy === bpKey(x);
-    return `<div><b class="ph-strong">${esc(c.new_bucket || c.bucket)}</b> <span class="ph-muted">${esc([c.shelf, c.stem_length, c.available_qty != null ? c.available_qty + " stems" : ""].filter(Boolean).join(" · "))}</span></div><button type="button" class="ph-btn ph-btn--sm ph-btn--ghost ph-mt" data-bp-replace="${esc(bpKey(x))}" data-bp-new="${esc(c.new_bucket || c.bucket)}"${busy ? " disabled" : ""}>${busy ? "Replacing…" : "Replace"}</button>`;
+    return list.map((c) => {
+      const id = c.new_bucket || c.bucket, from = c.farm || x.farm || "";
+      return `<div class="bl-sugg"><div><b class="ph-strong">${esc(id)}</b> <span class="ph-badge ph-badge--outline">${esc(from)}</span> <span class="ph-muted">${esc([c.shelf, c.stem_length, c.available_qty != null ? c.available_qty + " stems" : ""].filter(Boolean).join(" · "))}</span></div><button type="button" class="ph-btn ph-btn--sm ph-btn--ghost" data-bp-replace="${esc(bpKey(x))}" data-bp-new="${esc(id)}" data-bp-farm="${esc(from)}"${busy ? " disabled" : ""}>${busy ? "Replacing…" : "Replace"}</button></div>`;
+    }).join("");
   }
-  function bpReplace(k, nb) {
+  function bpReplace(k, nb, from) {
     const x = BP.buckets.find((b) => bpKey(b) === k);
     if (!x) return;
-    PH.confirm("Replace Bucket " + x.bucket + "?", "Swap " + x.bucket + " for " + nb + " on " + (x._order || BP.name) + ". The replacement is then issued by scanning it.", { ok: "Replace" }).then((yes) => {
+    PH.confirm("Replace Bucket " + x.bucket + "?", "Swap " + x.bucket + " for " + nb + (from ? " from " + from : "") + " on " + (x._order || BP.name) + ".", { ok: "Replace" }).then((yes) => {
       if (!yes) return;
       BP.busy = k; bpPaint();
       PH.call("upande_packhouse.api.offline_issue.replace_for_issuing", { opl_name: x._opl || BP.opl, bucket: x.bucket, new_bucket_id: nb, reason: "Missing", farm: x.farm || "" }, { silent: true })
@@ -638,7 +644,7 @@
     const oneFarm = PH.uniq(shown.map((x) => x.farm || "")).length <= 1;
     const head = `<tr><th>#</th>${BP.multi ? "<th>Order</th>" : ""}<th class="bl-nw">Bucket</th><th>Variety</th><th>Status</th>${anyNf ? "<th>Replace with</th>" : ""}${cols.map((f) => `<th>${esc(flagLabel(f[0], bpHub()))}</th>`).join("")}<th>Boxes</th><th class="is-num">Stems</th>${oneFarm ? "" : "<th>Farm</th>"}${has("shelf") ? "<th>Shelf</th>" : ""}${has("truck") ? "<th>Truck</th>" : ""}</tr>`;
     const body = shown.map((x, j) => {
-      const s = bpStage(x), label = s === "not_found" ? "Not found · no replacement" : s ? flagLabel(s, hubOf(x._opl)) : "—";
+      const s = bpStage(x), label = s === "not_found" ? "Not found" : s ? flagLabel(s, hubOf(x._opl)) : "—";
       const rp = (DATA.repl || []).find((r) => r.order_pick_list === (x._opl || BP.opl) && r.new_bucket === x.bucket);
       return `<tr class="${s ? "bl-row bl-k-" + KIND[s] : ""}"><td>${j + 1}</td>${BP.multi ? `<td><b class="ph-strong">${esc(x._order || "")}</b></td>` : ""}<td class="is-strong bl-nw">${x.bucket ? `<a href="#" class="ph-link" data-trail="${BP.buckets.indexOf(x)}" title="Transfer trail of this bucket">${esc(x.bucket)}</a>` : "<b>—</b>"}</td><td>${esc(x.variety || "—")}${x.length ? " (" + esc(x.length) + ")" : ""}</td>
         <td class="bl-nw">${s ? `<span class="ph-badge ph-badge--${KIND[s]}" title="${esc(label)}">${esc(label)}</span>` : "—"}${rp ? `<div class="ph-mt"><span class="ph-badge ph-badge--ink" title="${esc((rp.reason || "") + (rp.reported_by ? " · " + rp.reported_by : ""))}">Replaced ${esc(rp.old_bucket)}</span></div>` : ""}</td>
@@ -650,7 +656,7 @@
     const f = e.target.closest("[data-bp-flag]");
     if (f) { const k = f.dataset.bpFlag; if (BP.on[k]) delete BP.on[k]; else BP.on[k] = 1; return bpPaint(); }
     const r = e.target.closest("[data-bp-replace]");
-    if (r) return bpReplace(r.dataset.bpReplace, r.dataset.bpNew);
+    if (r) return bpReplace(r.dataset.bpReplace, r.dataset.bpNew, r.dataset.bpFarm);
     const t = e.target.closest("[data-trail]");
     if (t) { e.preventDefault(); const x = BP.buckets[+t.dataset.trail]; if (x) { TR.hub = hubOf(x._opl); trOpen(x.bucket, x.variety, x.stems); } }
   }

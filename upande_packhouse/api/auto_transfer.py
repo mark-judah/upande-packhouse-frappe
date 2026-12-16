@@ -60,9 +60,10 @@ def status():
 	}
 
 
-def run():
+def run(schedule=True):
 	"""Scheduler entry point (every 5 minutes): re-plans once the configured
-	frequency has passed since the last run."""
+	frequency has passed since the last run. `schedule`: schedule what is ready first
+	(off after an automatic allocation, which schedules its own pick lists)."""
 	if not enabled():
 		return
 	last = (frappe.cache().get_value(LAST_RUN_KEY) or {}).get("at")
@@ -70,7 +71,8 @@ def run():
 		elapsed = frappe.utils.time_diff_in_seconds(frappe.utils.now(), last)
 		if elapsed + TICK_SLACK_SECONDS < frequency_minutes() * 60:
 			return
-	_auto_schedule()
+	if schedule:
+		_auto_schedule()
 	# Nothing is put on a trip until today's truck routes are made.
 	if not routed_vehicles():
 		return
@@ -162,10 +164,7 @@ def _scheduled_portions(today):
 	orders = [
 		o
 		for o in tc.schedule_orders(frappe.utils.add_days(today, 1), frappe.utils.add_days(today, 2))
-		if o.get("schedule")
-		and o.get("farms")
-		and not o.get("quality_b")
-		and str(o.get("delivery_date") or "") > str(today)
+		if o.get("schedule") and o.get("farms") and str(o.get("delivery_date") or "") > str(today)
 	]
 	if not orders:
 		return {}
@@ -612,7 +611,8 @@ def _waiting_by_farm(window=None):
 	waiting = {}
 	default = tc.transfer_hub(required=False)
 	for o in data["orders"]:
-		if not o.get("schedule") or o.get("quality_b"):
+		# Quality B goes on the planned trucks with export (shelved at the sales farm like it)
+		if not o.get("schedule"):
 			continue
 		hub = o.get("sales_farm") or default
 		if not tc.is_sales_farm(hub):
@@ -1043,8 +1043,8 @@ def _open_orders(data):
 		covered[key] = covered.get(key, 0) + n
 	out = []
 	for o in data["orders"]:
-		# Quality B is loaded onto whichever truck collects it: never planned onto a trip
-		if not o.get("schedule") or o.get("quality_b"):
+		# Quality B is planned onto the trips with export (shelved at the sales farm like it)
+		if not o.get("schedule"):
 			continue
 		farms = []
 		for f in o["farms"]:

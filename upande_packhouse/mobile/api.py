@@ -2674,9 +2674,9 @@ def submit_issued_drafts():
 
 def _submit_for_packing(opl_names):
 	"""After an issue scan: a draft order (it waited on a remote transfer) is submitted once
-	nothing is still coming by truck and it is issued as far as Production Settings' Pack
-	While Waiting % -- or every bucket not marked not found is issued -- so packing lists
-	it without anyone confirming. Never fails the scan: an order not ready stays a draft."""
+	nothing is still coming by truck and every bucket not marked not found is issued, so
+	packing lists it without anyone confirming. Never fails the scan: an order not ready
+	stays a draft."""
 	from upande_packhouse.upande_packhouse.page.sales_allocation.sales_allocation import (
 		opl_submit_blockers,
 	)
@@ -2684,7 +2684,6 @@ def _submit_for_packing(opl_names):
 	drafts = [o for o in opl_names or [] if frappe.db.get_value("Order Pick List", o, "docstatus") == 0]
 	if not drafts:
 		return
-	min_pct = _pack_waiting_min_pct()
 	stems = _issued_stems(drafts)
 	progress = _issue_progress(drafts)
 	for name in drafts:
@@ -2693,7 +2692,7 @@ def _submit_for_packing(opl_names):
 		if not st or st["moving"] or not st["issued"]:
 			continue
 		all_issued = bool(done.get("total") and done["issued"] >= done["total"])
-		if st["pct"] < min_pct and not all_issued:
+		if not all_issued:
 			continue
 		try:
 			opl = frappe.get_doc("Order Pick List", name)
@@ -2760,6 +2759,10 @@ def completeOplShort(opl_name: str, reason: str | None = None):
 	pct = round(100.0 * short_stems / total) if total else 0
 	opl.short_accepted = 1
 	opl.short_stems = short_stems
+	# the not-found buckets' allocations were kept for a replacement: completed short, they are let go
+	from upande_packhouse import allocation_plan
+
+	allocation_plan.release_not_found([r.name for r in missing], "completed short")
 	opl.flags.ignore_permissions = True
 	# The rows are as allocated: a shelf emptied or removed since must not stop it.
 	opl.flags.ignore_links = True
@@ -3576,13 +3579,11 @@ def fetchPicklists():
 		issue = _issue_progress(opl_names)
 		packed = _packed_stems(opl_names)
 		shorts = _short_info(opl_names)
-		# ...or one issued as far as Production Settings > Pack While Waiting for a
-		# Replacement From (%): it packs up to the issued stems and the rest is packed as
-		# it is issued -- no confirmation. (Orders sent with the old Pack what's issued
-		# button stay listed too.)
-		min_pct = _pack_waiting_min_pct()
+		# ...or one with stems issued: it packs up to the issued stems, from Production
+		# Settings > Start Packing From (Boxes), and the rest is packed as it is issued --
+		# no confirmation. (Orders sent with the old Pack what's issued button stay listed too.)
 		issued_now = _issued_stems(opl_names)
-		pack_now = {o for o, st in issued_now.items() if st["issued"] > 0 and st["pct"] >= min_pct}
+		pack_now = {o for o, st in issued_now.items() if st["issued"] > 0}
 		pack_now |= packing_draft
 		if opl_names and frappe.db.has_column("Order Pick List", "pack_issued_now"):
 			pack_now |= set(
@@ -4058,17 +4059,12 @@ def _issued_stems(opl_names):
 	return out
 
 
-def _can_pack_waiting(stems, short, min_pct):
+def _can_pack_waiting(stems, short):
 	"""pack_while_waiting_replacement's check, read-only: not completed short, nothing
-	still coming by truck, not fully issued, and at least `min_pct`% of its stems issued."""
+	still coming by truck, some but not all of its stems issued."""
 	if not stems or (short or {}).get("short_accepted") or stems["moving"]:
 		return False
-	return stems["issued"] < stems["total"] and stems["pct"] >= min_pct
-
-
-def _pack_waiting_min_pct():
-	"""Production Settings > Pack While Waiting for a Replacement From (%)."""
-	return flt(frappe.get_cached_doc("Production Settings").get("pack_waiting_replacement_pct"))
+	return 0 < stems["issued"] < stems["total"]
 
 
 def _pack_guide_plan(order_pick_list, sales_order):
@@ -4301,6 +4297,69 @@ def _not_here_yet(row, hub):
 	return bool(row.get("awaiting_transfer")) or bool(hub and _row_farm(row) not in ("", hub))
 
 
+_PLACES = ("farm", "trolley", "transit", "arrived", "here")
+
+
+def _row_place(row, hub, submitted):
+	"""Where an unissued, found pick row's bucket is, as Issuing sees it: "here" once Issuing lists it to scan
+	(at the sales farm, and on a draft its own rows on the shelf), else still at a remote farm, on a trolley,
+	on a truck, or off the truck at the sales farm but not shelved."""
+	from upande_packhouse import progressive
+
+	if not _not_here_yet(row, hub) and (submitted or not progressive.waiting_reason(row)):
+		return "here"
+	if row.get("arrived_at") and not cint(row.get("shelved")):
+		return "arrived"
+	if cint(row.get("in_transit")):
+		return "transit"
+	if cint(row.get("loaded_in_trolley")) and not cint(row.get("shelved")):
+		return "trolley"
+	return "farm"
+
+
+def _scheduler_readiness(rows, hub, submitted, progress=None):
+	"""An order's buckets by place, and its stage, on the rules Issuing uses (_not_here_yet, Progressive
+	Issuing's box readiness `progress`). A bucket counts once (by its rows: issued once every row is, else
+	the place of its furthest-behind row). stage: farm / transit / sales_farm / issued; ready = Issuing has
+	a bucket of it to scan now."""
+	by_bucket = {}
+	for r in rows or []:
+		by_bucket.setdefault((r.get("bucket") or r.get("name") or "").upper(), []).append(r)
+	counts = dict.fromkeys((*_PLACES, "issued", "not_found"), 0)
+	for rs in by_bucket.values():
+		if all(cint(r.get("issued")) for r in rs):
+			counts["issued"] += 1
+			continue
+		open_rows = [r for r in rs if not cint(r.get("issued"))]
+		if any(cint(r.get("not_found")) for r in open_rows):
+			counts["not_found"] += 1
+			continue
+		counts[min((_row_place(r, hub, submitted) for r in open_rows), key=_PLACES.index)] += 1
+	total = len(by_bucket)
+	issuable = submitted or bool(progress and progress.get("open"))
+	ready = bool(counts["here"] and issuable)
+	if counts["issued"] and not any(counts[p] for p in _PLACES):
+		stage = "issued"
+	elif ready:
+		stage = "sales_farm"
+	elif counts["farm"] or counts["trolley"]:
+		stage = "farm"
+	elif counts["transit"] or counts["arrived"]:
+		stage = "transit"
+	else:
+		stage = "sales_farm" if counts["here"] else ""
+	return {
+		"stage": stage,
+		"ready": ready,
+		"total": total,
+		"at_sales_farm": counts["here"] + counts["issued"],
+		"buckets": counts,
+		"boxes": {k: progress[k] for k in ("ready", "total", "open")}
+		if progress and progress.get("total")
+		else None,
+	}
+
+
 @frappe.whitelist()
 def getReadySaleOrderItems():
 	try:
@@ -4457,7 +4516,6 @@ def getReadySaleOrderItems():
 		stock_here = _stock_here(opl_names, location) if location else None
 		stems = _issued_stems(opl_names)
 		all_buckets = _all_bucket_counts(opl_names)
-		pack_waiting_pct = _pack_waiting_min_pct()
 		packing_issued = (
 			set(
 				frappe.get_all(
@@ -4516,12 +4574,13 @@ def getReadySaleOrderItems():
 					"coming_buckets": coming["buckets"],
 					"coming_from": sorted(coming["farms"]),
 					"nothing_here": opl.name in on_the_way and opl.name not in opls_with_unissued,
-					"pack_waiting_pct": pack_waiting_pct,
+					# the app read the percentage setting, gone now: 0 keeps older app versions working
+					"pack_waiting_pct": 0,
 					# Already sent to packing with what was issued: packing it, and the rest
 					# is issued here as it is found (nothing marked not found).
 					"pack_issued_now": 1 if opl.name in packing_issued else 0,
 					"pack_waiting": opl.name not in packing_issued
-					and _can_pack_waiting(stems.get(opl.name), shorts.get(opl.name), pack_waiting_pct),
+					and _can_pack_waiting(stems.get(opl.name), shorts.get(opl.name)),
 					# A draft listed here has buckets a farm marked not found: replace them, or
 					# complete the order short (completeOplShort).
 					"draft": 0 if opl.docstatus else 1,
@@ -4928,13 +4987,13 @@ def getSchedulerData():
 				items = frappe.db.sql(
 					f"""
                     SELECT
-                        parent, idx, item_code, item_name,
-                        shelf, bucket, warehouse,
+                        name, parent, idx, item_code, item_name,
+                        shelf, bucket, warehouse, farm, source_warehouse,
                         stem_length, stock_qty, custom_box_id,
                         awaiting_transfer,
                         loaded_in_trolley, trolley_id,
                         in_transit, transit_truck,
-                        shelved, issued,
+                        shelved, issued, not_found, arrived_at,
                         custom_ready_for_packing,
                         sales_order_item,
                         modified
@@ -5024,8 +5083,24 @@ def getSchedulerData():
 		from upande_packhouse.api.transfer_control import opl_hubs
 
 		hubs = opl_hubs([o["name"] for o in opls])
+		# What Issuing has ready of each order, on its own rules: the station's sales farm is "here", and a
+		# draft's boxes as Progressive Issuing reads them
+		from upande_packhouse import progressive
+
+		st_farm = _loading_location((frappe.form_dict.get("station") or "").strip())[1]
+		progress_of = (
+			progressive.readiness_many([o["name"] for o in opls if not cint(o.get("docstatus"))])
+			if progressive.enabled()
+			else {}
+		)
 		for o in opls:
 			o["sales_farm"] = hubs.get(o["name"]) or ""
+			o["readiness"] = _scheduler_readiness(
+				o["locations"],
+				st_farm or o["sales_farm"] or _issue_hub(),
+				cint(o.get("docstatus")) == 1,
+				progress_of.get(o["name"]),
+			)
 		frappe.response["message"] = {"success": True, "data": opls, "date": delivery_date}
 	except Exception as e:
 		frappe.log_error("getSchedulerData error: " + str(e))
@@ -6059,6 +6134,33 @@ def _progressive_msg(opl_name, bucket_id):
 	return progressive.bucket_issuable(opl_name, bucket_id)[1] if progressive.enabled() else ""
 
 
+def _round_issue_to_bundles(bucket_id, sale_order_item, issued_by_variety, shelf_items):
+	"""Round each (variety, length) this scan issues up to its whole bundle, as far as the bucket has stems no
+	other line's unissued pick rows hold."""
+	from upande_packhouse import bundles
+
+	others = defaultdict(float)
+	for item_code, length, qty in frappe.db.sql(
+		"""SELECT p.item_code, IFNULL(p.stem_length, ''), SUM(p.stock_qty)
+		FROM `tabPick List Item` p
+		JOIN `tabOrder Pick List` o ON o.name = p.parent AND p.parenttype = 'Order Pick List' AND o.docstatus < 2
+		WHERE p.bucket = %(bucket)s AND IFNULL(p.issued, 0) = 0 AND IFNULL(p.issued_offline, 0) = 0
+		  AND %(soi)s NOT IN (COALESCE(p.custom_sale_order_item, ''), COALESCE(p.sales_order_item, ''))
+		GROUP BY p.item_code, IFNULL(p.stem_length, '')""",
+		{"bucket": bucket_id, "soi": sale_order_item},
+	):
+		others[(item_code, length or "")] += flt(qty)
+	on_shelf = defaultdict(float)
+	for it in shelf_items:
+		on_shelf[(it.get("variety"), it.get("stem_length") or "")] += flt(it.get("stem_qty"))
+	for key, qty in list(issued_by_variety.items()):
+		bundle = bundles.bundle_stems(key[0])
+		if not bundle or qty <= 0:
+			continue
+		room = on_shelf.get(key, 0) - others.get(key, 0)
+		issued_by_variety[key] = max(qty, min(bundles.rounded(qty, bundle), room))
+
+
 def _issue_bucket_once():
 	try:
 		# Get payload from request
@@ -6356,6 +6458,16 @@ def _issue_bucket_once():
 						bucket_id,
 						as_dict=True,
 					)
+
+					# The issuer takes whole bundles (bundles.py): a line's part bundle off a sales-shelf bucket
+					# is rounded up to the bundle (140 -> 150), from stems no other line holds; the line's
+					# pick list keeps its own stems. A bucket that travelled whole is not rounded.
+					if issued_by_variety and not cint(
+						frappe.db.get_value(
+							"Bucket Allocation Status", {"bucket_id": bucket_id}, "in_transit"
+						)
+					):
+						_round_issue_to_bundles(bucket_id, sale_order_item, issued_by_variety, shelf_items)
 
 					# Draw each key's stems across its rows in turn. Taking the full
 					# issued qty off EVERY matching row emptied a bucket split over
@@ -7140,12 +7252,8 @@ def shelveBucket():
 
 		blocked = third_farm_shelving_block(bucket_id, farm)
 		reason = "wrong_farm" if blocked else reason
-	if not blocked:
-		# a Quality B bucket coming to its sales farm is marked arrived there, never shelved
-		from upande_packhouse.quality_b import shelving_block as quality_b_block
-
-		blocked = quality_b_block(bucket_id, farm)
-		reason = "quality_b" if blocked else reason
+	# a Quality B bucket coming to its sales farm is shelved there like export (its stems come from its farm's
+	# Grade B warehouse, see _grade_b_warehouse); Issuing's Arrived stays for one never shelved
 	if blocked:
 		from upande_packhouse.api import transfer_control as tc
 

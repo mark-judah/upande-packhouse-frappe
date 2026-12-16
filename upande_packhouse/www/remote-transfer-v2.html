@@ -27,6 +27,13 @@ html.ph2-root,html.ph2-root body{overflow-y:visible!important;overflow-x:clip!im
    on the Remote Transfers Scheduler tab. */
 .aph.rt-v2.rt-teams .rt-tabs,.aph.rt-v2.rt-teams .sch-maintabs,.aph.rt-v2.rt-teams #statusBar,
 .aph.rt-v2.rt-teams #distTeams,.aph.rt-v2.rt-teams #panelUnsched{display:none!important}
+/* A tab switch swaps the screen in place: the tabs, date and filters hold still while it cross-fades. */
+.aph.rt-v2 .rt-tabs{view-transition-name:rt-tabs}
+.aph.rt-v2 .rt-date{view-transition-name:rt-date}
+.aph.rt-v2 .rt-kind{view-transition-name:rt-kind}
+.aph.rt-v2 .rt-refresh{view-transition-name:rt-refresh}
+::view-transition-old(rt-tabs),::view-transition-new(rt-tabs),::view-transition-old(rt-date),::view-transition-new(rt-date),
+::view-transition-old(rt-kind),::view-transition-new(rt-kind),::view-transition-old(rt-refresh),::view-transition-new(rt-refresh){animation:none}
 /* A closed side panel waits off the right edge: no shadow showing there. */
 .aph.rt-v2 #tm-root .bp-panel:not(.is-open),.aph.rt-v2 .bs-drawer:not(.on){box-shadow:none}
 </style>
@@ -50,7 +57,7 @@ html.ph2-root,html.ph2-root body{overflow-y:visible!important;overflow-x:clip!im
    (/remote-transfer/<tab>?…) keeps this page's address in step. */
 (function () {
   var PATHS = {{ rt_v2_paths|tojson }}, TAB = {{ rt_tab|tojson }}, GROUP = {{ rt_group|tojson }};
-  var SLUG = { "truck-routes": "routes", "scheduler": "scheduler", "transfer-scheduling": "logistics", "bucket-logistics": "logistics", "bucket-journey": "journey" };
+  var SLUG = { "truck-routes": "routes", "scheduler": "scheduler", "transfer-scheduling": "logistics", "bucket-logistics": "logistics", "bucket-analytics": "analytics", "bucket-journey": "journey" };
   function href(tab, query) {
     var q = new URLSearchParams(query || "");
     q.delete("embed"); q.delete("tab");
@@ -64,7 +71,9 @@ html.ph2-root,html.ph2-root body{overflow-y:visible!important;overflow-x:clip!im
     if (k === "journey") { a.hidden = true; return; }
     if (PATHS[k]) a.setAttribute("href", PATHS[k]);
   });
-  window.rtGoTab = function (tab) { if (PATHS[tab]) location.href = href(tab); };
+  // Another tab opens in place (the dashboard's page swap): the sidebar, tabs and filters stay.
+  function go(url) { if (window.PH && PH.go) PH.go(url); else location.href = url; }
+  window.rtGoTab = function (tab) { if (PATHS[tab]) go(href(tab)); };
   window.rtSwitch = window.rtGoTab;
   window.rtSetUrl = function (pathAndQuery) {
     var p = String(pathAndQuery || "").split("?"), slug = p[0].replace(/\/+$/, "").split("/").pop();
@@ -74,9 +83,14 @@ html.ph2-root,html.ph2-root body{overflow-y:visible!important;overflow-x:clip!im
   // A view on another tab: open it there and run `fn` once it is in (?run=).
   window.rtOpenTab = function (tab, fn) {
     if (!PATHS[tab]) tab = "logistics";
-    location.href = href(tab) + (fn ? "&run=" + encodeURIComponent(fn) : "");
+    go(href(tab) + (fn ? "&run=" + encodeURIComponent(fn) : ""));
   };
   window.rtGroup = GROUP;
+  // Back / forward between tabs: the address keeps its page, so the tab it names is swapped in here.
+  window.addEventListener("popstate", function () {
+    var t = new URLSearchParams(location.search).get("tab") || "logistics";
+    if (PATHS[t] && GROUP !== (t === "routes" || t === "logistics" ? "planner" : t) && window.PH && PH.go) PH.go(location.href, false);
+  });
 })();
 </script>
 {% set rt_part = 'tail' %}{% for t in rt_templates %}{% include t %}

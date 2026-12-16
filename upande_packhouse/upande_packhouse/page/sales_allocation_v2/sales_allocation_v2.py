@@ -6,7 +6,7 @@ import frappe
 from frappe import _
 from frappe.utils import add_days, cint, flt, now_datetime, nowdate
 
-from upande_packhouse import allocation_plan, availability, quality_b, stock_movement
+from upande_packhouse import allocation_plan, availability, bundles, quality_b, stock_movement
 from upande_packhouse.box_groups import box_keys
 from upande_packhouse.packing_guide import resync_submitted_guide
 from upande_packhouse.permissions import ALLOCATORS, guard
@@ -132,7 +132,11 @@ def _get_production_config():
 
 
 def _read_production_config():
-	ps = frappe.get_cached_doc("Production Settings")
+	# Production Settings belongs to upande_quality: without it, allocation runs on defaults
+	try:
+		ps = frappe.get_cached_doc("Production Settings")
+	except (ImportError, frappe.DoesNotExistError):
+		ps = frappe._dict(shelf_locations=[])
 
 	discard_age = flt(ps.discard_age)
 	# exactly as set in Production Settings: 0 means every longer bucket may be downgraded without approval
@@ -1245,7 +1249,44 @@ def _query_shelf_buckets(item_codes, active_farms, discard_age):
 	)
 	rows = [r for r in rows if flt(r["age_days"]) < ages.get(r["item_code"], flt(discard_age))]
 	_hold_orphan_picks(rows)
+	_hold_bundles(rows)
 	return rows
+
+
+# each team's unissued stems of a bucket on its pick lists (a bucket that travels is not bundled)
+TEAM_PICKS_SQL = """
+	SELECT p.bucket, p.item_code, IFNULL(p.stem_length, '') AS stem_length, IFNULL(o.team, '') AS team,
+	       SUM(p.stock_qty) AS qty
+	FROM `tabPick List Item` p
+	JOIN `tabOrder Pick List` o ON o.name = p.parent AND p.parenttype = 'Order Pick List' AND o.docstatus < 2
+	WHERE p.bucket IN %(buckets)s
+	  AND p.creation >= DATE_SUB(CURDATE(), INTERVAL 30 DAY)
+	  AND IFNULL(p.issued, 0) = 0 AND IFNULL(p.issued_offline, 0) = 0
+	GROUP BY p.bucket, p.item_code, IFNULL(p.stem_length, ''), IFNULL(o.team, '')
+"""
+
+
+def _hold_bundles(rows):
+	"""Keep off each bucket's free stems what its teams' pick lists hold past their stems, to each team's next
+	whole bundle (bundles.py): the issuer takes the bundle, so no other team is offered those stems."""
+	buckets = tuple(
+		{r.get("bucket_id") for r in rows if r.get("bucket_id") and not cint(r.get("in_transit"))}
+	)
+	if not buckets:
+		return
+	held = defaultdict(float)
+	for bucket, item, length, _team, qty in frappe.db.sql(TEAM_PICKS_SQL, {"buckets": buckets}):
+		extra = bundles.over(flt(qty), bundles.bundle_stems(item))
+		if extra > 1e-9:
+			held[(str(bucket).upper(), item, length or "")] += extra
+	for r in rows:
+		if cint(r.get("in_transit")):
+			continue
+		qty = held.pop((str(r.get("bucket_id")).upper(), r.get("item_code"), r.get("stem_length") or ""), 0)
+		if qty:
+			free_before = flt(r.get("available_qty"))
+			r["available_qty"] = max(0.0, free_before - qty)
+			r["bundle_held"] = free_before - r["available_qty"]
 
 
 def _hold_orphan_picks(rows):

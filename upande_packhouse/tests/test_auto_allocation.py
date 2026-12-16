@@ -145,8 +145,12 @@ class TestRun(unittest.TestCase):
 		status, doc, day, sched, trips = self._run(release=1)
 		self.assertEqual(status, "Done")
 		self.assertIsNone(day._run_confirm.call_args.kwargs["budget"])
-		sched.auto_schedule.assert_called_once_with(["2026-11-24"])
-		trips.run.assert_called_once()
+		# only the pick list this run made is scheduled, and the trip run does not schedule again
+		args, kwargs = sched.auto_schedule.call_args
+		self.assertEqual(args, (["2026-11-24"],))
+		self.assertTrue(kwargs["only"]({"opl": "OPL-2"}))
+		self.assertFalse(kwargs["only"]({"opl": "OPL-1"}))
+		trips.run.assert_called_once_with(schedule=False)
 		self.assertEqual(
 			(doc.released_orders, doc.pick_lists, doc.scheduled, doc.trips), (2, "OPL-2", 2, "BRT-1")
 		)

@@ -17,6 +17,7 @@ import re
 
 import frappe
 from frappe import _
+from frappe.utils import flt
 
 
 def _uom_factor(uom):
@@ -193,7 +194,10 @@ def _set_order_summary(doc):
 		if not it.item_code:
 			continue
 		boxes = int(it.get("custom_number_of_boxes") or 0)
-		total_stems += _line_packrate(it) * boxes
+		stems = _ordered_stems(it)
+		total_stems += stems
+		if it.meta.has_field("custom_total_stems"):
+			it.custom_total_stems = stems
 
 		group_key = None
 		if it.get("custom_line"):
@@ -209,13 +213,23 @@ def _set_order_summary(doc):
 		total_boxes += boxes
 	doc.custom_total_boxes = total_boxes
 	doc.custom_total_stems = total_stems
+	# the channels (Floriday, Biflorica) set their own ordered stems; any other order gets the tally
+	if doc.meta.has_field("custom_ordered_stems") and not flt(doc.get("custom_ordered_stems")):
+		doc.custom_ordered_stems = total_stems
+
+
+def _ordered_stems(it):
+	"""A line's stems: its quantity in stems (what is billed: a webstore or Quality B line has no boxes, and stems
+	merged into a line later are not in its boxes), else packrate x boxes."""
+	factor = flt(it.get("conversion_factor")) or _uom_factor(it.get("uom")) or 1
+	return flt(it.get("qty")) * factor or _line_stems(it)
 
 
 def sales_order_before_validate(doc, method=None):
 	"""Quantity tally + point the order at the customer's price list, before
 	ERPNext's qty>0 check and its own (length-blind) pricing run."""
-	_set_order_summary(doc)
 	if (doc.get("business_unit") or "") != "Roses":
+		_set_order_summary(doc)
 		return
 	pl = _resolve_price_list(doc)
 	if pl and doc.get("selling_price_list") != pl:
@@ -239,12 +253,19 @@ def sales_order_before_validate(doc, method=None):
 			# correct total -- exactly the "allocated X, needed Y" mismatch this
 			# fixes. Keep it equal to stock_qty on every save, same as qty is.
 			it.custom_ordered_quantity = stems
+	# after the lines' quantities are set from their boxes
+	_set_order_summary(doc)
 
 
 def sales_order_price(doc, method=None):
 	"""Length-aware pricing — runs on validate, AFTER ERPNext's (length-blind) standard
 	pricing, so our per-length rate wins. Item Price is per stem → express per line UOM."""
 	if (doc.get("business_unit") or "") != "Roses":
+		return
+	from upande_packhouse.quality_b import is_quality_b
+
+	# a Quality B order is priced per stem by quality_b._set_price, not per length
+	if is_quality_b(doc):
 		return
 	price_list = _resolve_price_list(doc)
 	if not price_list:

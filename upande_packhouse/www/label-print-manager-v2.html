@@ -14,6 +14,7 @@
 <div class="ph-filters">
   <div class="ph-pills" id="f-type" role="group" aria-label="Label type">
     <button data-value="bunch">Bunch</button>
+    <button data-value="loop">Loop tag</button>
     <button data-value="bucket">Bucket</button>
     <button data-value="shelf">Shelf</button>
     <button data-value="sf_shelf">Sea freight shelf</button>
@@ -178,6 +179,10 @@ button.ll-chip:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 .bx-tool__l{display:flex;flex-wrap:wrap;gap:var(--sp-3);align-items:center;color:var(--ink-3)}
 .bx-tool__r{display:flex;flex-wrap:wrap;gap:var(--sp-2)}
 @media (max-width:1000px){.bx-row{grid-template-columns:28px minmax(0,1fr) auto}.bx-row>:nth-child(3),.bx-row>:nth-child(4){grid-column:2/-1}.bx-body{padding-left:32px}}
+/* a loop tag drawn as the tag: its loop end (teardrop hole and side notches) on the right, the cut end on the left */
+.ll-tag{position:relative;display:inline-block;max-width:100%;filter:drop-shadow(0 1px 2px rgba(0,0,0,.22))}
+.ll-pv__img .ll-tag img{box-shadow:none;border-radius:0;clip-path:polygon(evenodd,0 0,100% 0,100% 100%,0 100%,0 0,94.3% 24.5%,94.3% 73.5%,82.1% 49%,94.3% 24.5%);-webkit-mask:radial-gradient(ellipse 3.3% 29% at 70.5% 0,transparent 96%,#000 100%),radial-gradient(ellipse 3.3% 29% at 70.5% 100%,transparent 96%,#000 100%),radial-gradient(ellipse 3.1% 24.5% at 94.3% 49%,transparent 96%,#000 100%);-webkit-mask-composite:source-in;mask:radial-gradient(ellipse 3.3% 29% at 70.5% 0,transparent 96%,#000 100%),radial-gradient(ellipse 3.3% 29% at 70.5% 100%,transparent 96%,#000 100%),radial-gradient(ellipse 3.1% 24.5% at 94.3% 49%,transparent 96%,#000 100%);mask-composite:intersect}
+.ll-tag::after{content:"";position:absolute;top:0;bottom:0;left:.4%;border-left:1px dashed #8f8c84}
 </style>
 
 <nav class="ph-tabs" id="tabs" role="tablist">
@@ -205,6 +210,11 @@ button.ll-chip:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
       </section>
     </aside>
   </div>
+</div>
+
+<!-- ── Loop tag ─────────────────────────────────────────── -->
+<div id="view-loop" hidden>
+{% include "upande_packhouse/templates/includes/packhouse_v2/loop_tags.html" %}
 </div>
 
 <!-- ── Box labels ─────────────────────────────────────────── -->
@@ -286,6 +296,7 @@ button.ll-chip:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
   const TYPES = ["bunch", "bucket", "shelf", "sf_shelf", "trolley", "staging"];
   const VIEWS = ["print", "reprint", "history"];
   const isBox = () => st.get("t") === "box";
+  const isLoop = () => st.get("t") === "loop";
   const st = PH.state({ t: "bunch", tab: "print", farm: "", hs: "", all: false, bfrom: PH.date.today(), bto: PH.date.add(PH.date.today(), 1), bcust: "", bvar: "", bq: "", bst: "" });
   const clone = (o) => JSON.parse(JSON.stringify(o));
   const uuid = () => (window.crypto && crypto.randomUUID ? crypto.randomUUID() : "k" + Date.now().toString(36) + Math.random().toString(36).slice(2, 12));
@@ -480,7 +491,8 @@ button.ll-chip:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
     hosts().forEach((h) => {
       const img = h.querySelector(".ll-pv__img");
       img.classList.remove("is-busy");
-      img.innerHTML = `<img src="${esc(r.image)}" alt="Preview of a ${esc(tLabel(t))} label, ${r.label_mm[0]} by ${r.label_mm[1]} millimetres">`;
+      const pic = `<img src="${esc(r.image)}" alt="Preview of a ${esc(tLabel(t))} label, ${r.label_mm[0]} by ${r.label_mm[1]} millimetres">`;
+      img.innerHTML = t === "bunch" && /loop tag/i.test(D[t].name || "") ? `<div class="ll-tag">${pic}</div>` : pic;
       h.querySelector(".ll-pv__notes").innerHTML =
         (r.unknown_fields || []).map((f) => `<div class="ph-notice ph-notice--bad">${PH.icon("alert")}<span>Unknown field {${esc(f)}} in the design</span></div>`).join("") +
         (r.warnings || []).map((w) => `<div class="ph-notice ph-notice--warn">${PH.icon("alert")}<span>${esc(w)}</span></div>`).join("");
@@ -1613,19 +1625,21 @@ button.ll-chip:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
   function paintTabs() {
     const v = curTab();
     PH.$$("#tabs .ph-tab").forEach((b) => { b.classList.toggle("is-on", b.dataset.view === v); b.setAttribute("aria-selected", b.dataset.view === v); });
-    PH.$("#tabs").hidden = isBox();
-    VIEWS.forEach((n) => { PH.$("#view-" + n).hidden = isBox() || n !== v; });
+    PH.$("#tabs").hidden = isBox() || isLoop();
+    VIEWS.forEach((n) => { PH.$("#view-" + n).hidden = isBox() || isLoop() || n !== v; });
     PH.$("#view-box").hidden = !isBox();
+    PH.$("#view-loop").hidden = !isLoop();
   }
   function paintSub() {
     if (isBox()) { PH.text("#sub", "Box labels for orders delivering today and tomorrow"); return; }
+    if (isLoop()) { PH.text("#sub", "Karen Roses loop tags, per variety for a farm"); return; }
     const t = curType();
     PH.text("#sub", { print: "Print new " + tLabel(t).toLowerCase() + " labels - codes are reserved once, so a retry can never duplicate", reprint: "Reprint a damaged " + tLabel(t).toLowerCase() + " label - the same code, never a new one", history: "Every batch and reprint, with resume for anything that stopped" }[curTab()]);
   }
   function paintAll(changed) {
     paintTabs(); paintSub();
     if (isBox()) { if (!changed || changed.some((k) => ["t", "bfrom", "bto", "bcust", "bvar", "bq", "bst"].includes(k))) { BX.open.clear(); bxLoad(); } return; }
-    if (!boot) return;
+    if (isLoop() || !boot) return;
     const typeChanged = !changed || changed.includes("t");
     if (typeChanged) { lastPrev = null; paintForm(); paintCtl(); rpPaint(); }
     if (!changed || changed.includes("t") || changed.includes("tab")) { schedulePreview(0); }
@@ -1637,7 +1651,7 @@ button.ll-chip:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
   st.on((s, changed) => paintAll(changed));
 
   PH.skeleton("#form", "rows", 5);
-  PH.onRefresh(() => { if (isBox()) { BX.boxes = {}; return bxLoad(true); } if (!boot) return; if (curTab() === "history") return loadHistory(); return runPreview(); });
+  PH.onRefresh(() => { if (isBox()) { BX.boxes = {}; return bxLoad(true); } if (isLoop() || !boot) return; if (curTab() === "history") return loadHistory(); return runPreview(); });
   PH.ready(() => {
     paintTabs(); paintSub();
     if (isBox()) bxLoad(); else bxGet("orders", bxParams()).then((r) => { BX.data = r; BX.canMark = r.can_mark; const todo = r.totals.boxes - r.totals.printed; const tb = PH.$("#tc-box"); tb.hidden = !(todo > 0); tb.textContent = PH.fmt.num(todo); }).catch(() => {});

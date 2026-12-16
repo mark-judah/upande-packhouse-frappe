@@ -6936,10 +6936,8 @@ def mark_bucket_not_found(pick_list_item, notes=None, report=None):
 			)
 		finally:
 			frappe.flags.not_found_evidence = None
-	# nothing replaces it: each line's allocation of it goes, so its stems are allocated again from another bucket
-	from upande_packhouse import allocation_plan
-
-	allocation_plan.release_not_found([w.name for w in waiting], "not found at the farm")
+	# the allocation stays on the order, shown not found, until a replacement takes its place (the not-found
+	# panel and the reply below suggest them) or the order is completed short
 	# Bucket Watchlist (Bucket Journey v2): watch the bucket until it turns up. Guarded: never raises.
 	try:
 		from upande_packhouse.api.v2 import rt_watchlist
@@ -6951,7 +6949,7 @@ def mark_bucket_not_found(pick_list_item, notes=None, report=None):
 	for opl, farm in orders.items():
 		frappe.get_doc("Order Pick List", opl).add_comment(
 			"Info",
-			"Bucket {0} not found at {1} — no bucket to replace it; left out of the transfer.{2}".format(
+			"Bucket {0} not found at {1}; left out of the transfer until a replacement is chosen.{2}".format(
 				row.bucket or row.name, farm, (" " + notes) if notes else ""
 			),
 		)
@@ -6967,6 +6965,7 @@ def mark_bucket_not_found(pick_list_item, notes=None, report=None):
 	return {
 		"status": "success",
 		"message": "{0} marked not found.".format(row.bucket or "Bucket"),
+		"replacements": _not_found_replacements(row.opl, row.bucket, row.farm),
 		"opl_submitted": submitted,
 		"bucket": row.bucket,
 		"orders": list(orders),
@@ -6974,6 +6973,20 @@ def mark_bucket_not_found(pick_list_item, notes=None, report=None):
 		"trips": trips,
 		"departed": departed,
 	}
+
+
+def _not_found_replacements(opl, bucket, farm):
+	"""Buckets that can stand in for a bucket just marked not found (offline_issue.replacement_options): its own
+	farm's first, then the other farms of its location, each with its farm. Never fails the marking."""
+	if not (opl and bucket):
+		return []
+	try:
+		from upande_packhouse.api.offline_issue import replacement_options
+
+		return (replacement_options(opl, bucket, farm=farm or None, limit=5) or {}).get("candidates") or []
+	except Exception:
+		frappe.clear_last_message()
+		return []
 
 
 def _submit_without_not_found(opls):

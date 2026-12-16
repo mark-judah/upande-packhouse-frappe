@@ -396,6 +396,8 @@
 					const d = new Date();
 					return [PH.date.iso(new Date(d.getFullYear(), d.getMonth(), 1)), t];
 				}
+				case "ytd":
+					return [PH.date.iso(new Date(new Date().getFullYear(), 0, 1)), t];
 				default:
 					return null;
 			}
@@ -403,7 +405,17 @@
 		/** Which preset (if any) a from/to pair matches. */
 		presetOf(from, to, keys) {
 			return (
-				keys || ["today", "yesterday", "tomorrow", "7d", "14d", "30d", "next7", "mtd"]
+				keys || [
+					"today",
+					"yesterday",
+					"tomorrow",
+					"7d",
+					"14d",
+					"30d",
+					"next7",
+					"mtd",
+					"ytd",
+				]
 			).find((k) => {
 				const p = PH.date.preset(k);
 				return p && p[0] === from && p[1] === to;
@@ -580,6 +592,33 @@
 		if (dy) el.style.top = parseFloat(cs.top || 0) + dy + "px";
 	};
 
+	// Frappe 16's calendar (air-datepicker 3) places itself without the hook above: whenever one opens or moves,
+	// pull it back inside the window
+	if (window.MutationObserver && !window._phDatepickerWatch) {
+		window._phDatepickerWatch = true;
+		const fit = (el) => {
+			if (!el || !el.classList || !el.classList.contains("-active-")) return;
+			requestAnimationFrame(() => PH.keepInView(el));
+		};
+		new MutationObserver((muts) => {
+			for (const m of muts) {
+				const el = m.target;
+				if (el.classList && el.classList.contains("air-datepicker")) fit(el);
+				else if (m.addedNodes)
+					m.addedNodes.forEach(
+						(n) =>
+							n.querySelectorAll &&
+							n.querySelectorAll(".air-datepicker").forEach(fit)
+					);
+			}
+		}).observe(document.documentElement, {
+			subtree: true,
+			childList: true,
+			attributes: true,
+			attributeFilter: ["class", "style"],
+		});
+	}
+
 	PH.frappeDate = function (sel) {
 		const input = typeof sel === "string" ? PH.$(sel) : sel;
 		if (!input || input._fdate) return;
@@ -640,7 +679,8 @@
 					const pos = (dp.opts.position || "bottom left").replace("left", "right");
 					if (dp.opts.position !== pos) dp.update({ position: pos });
 				}
-				requestAnimationFrame(() => PH.keepInView(dp.$datepicker[0]));
+				const el = dp.$datepicker && (dp.$datepicker[0] || dp.$datepicker);
+				requestAnimationFrame(() => PH.keepInView(el));
 			};
 		};
 		// Page scripts run before Frappe's web bundle is loaded (it comes last in the page), so wait for it.
@@ -802,6 +842,8 @@
 		const btn = el.firstElementChild,
 			menu = el.lastElementChild;
 		let items = [];
+		// o.labels: {value: label} for values that read differently
+		const label = (v) => (o.labels && o.labels[v]) || v;
 		const picked = () =>
 			String(st.get(key) || "")
 				.split(",")
@@ -812,7 +854,7 @@
 			btn.textContent = !p.length
 				? o.all || "All"
 				: p.length === 1
-				? p[0]
+				? label(p[0])
 				: p.length + " " + (o.plural || "selected");
 			btn.classList.toggle("is-on", p.length > 0);
 			const on = new Set(p);
@@ -825,7 +867,9 @@
 						(v) =>
 							`<label class="ph-ms__opt"><input type="checkbox" value="${PH.esc(
 								v
-							)}"${on.has(v) ? " checked" : ""}><span>${PH.esc(v)}</span></label>`
+							)}"${on.has(v) ? " checked" : ""}><span>${PH.esc(
+								label(v)
+							)}</span></label>`
 					)
 					.join("");
 		};
@@ -1487,8 +1531,8 @@
 				? items
 						.map(
 							(it, i) =>
-								`<div class="ph-ac__item${
-									i === active ? " is-active" : ""
+								`<div class="ph-ac__item${i === active ? " is-active" : ""}${
+									it.cls ? " " + it.cls : ""
 								}" data-i="${i}">${PH.esc(it.label || it.value)}${
 									it.description
 										? `<small>${PH.esc(it.description)}</small>`
@@ -1514,8 +1558,15 @@
 				const r = await o.source(q);
 				if (my !== seq || document.activeElement !== input) return;
 				items = r || [];
-				active = items.length ? 0 : -1;
+				// o.startAt(items): the item an empty box opens on (the list scrolled to it), else the first
+				const at = !q && o.startAt ? o.startAt(items) : 0;
+				active = items.length ? Math.max(0, at) : -1;
 				paint();
+				if (active > 0) {
+					const el = menu && menu.querySelector(".ph-ac__item.is-active");
+					if (el)
+						menu.scrollTop = el.offsetTop - (menu.clientHeight - el.offsetHeight) / 2;
+				}
 			} catch (e) {
 				close();
 			}
@@ -1605,12 +1656,23 @@
 				return Promise.resolve(
 					[...el.options]
 						.filter((op) => !op.disabled)
-						.map((op) => ({ value: op.value, label: op.textContent }))
+						// an option's data-desc shows under it, data-cls marks it (the current week)
+						.map((op) => ({
+							value: op.value,
+							label: op.textContent,
+							description: op.dataset.desc || "",
+							cls: op.dataset.cls || "",
+						}))
 						.filter((it) => words.every((w) => it.label.toLowerCase().includes(w)))
 						.slice(0, 300)
 				);
 			},
 			display: (it) => it.label,
+			// opens on the current option, or on o.startAt() (a value) while nothing is picked
+			startAt: (items) => {
+				const v = desc.get.call(el) || (o.startAt && o.startAt()) || "";
+				return v ? items.findIndex((it) => it.value === v) : 0;
+			},
 			onSelect: (it) => {
 				if (desc.get.call(el) === it.value) return;
 				desc.set.call(el, it.value);
@@ -1796,7 +1858,14 @@
 				stacked: !!o.stacked,
 				grid: { display: false },
 				border: { display: false },
-				ticks: { padding: 6, autoSkip: true, maxRotation: 0 },
+				ticks: o.labelAngle
+					? {
+							padding: 6,
+							autoSkip: false,
+							maxRotation: o.labelAngle,
+							minRotation: o.labelAngle,
+					  }
+					: { padding: 6, autoSkip: true, maxRotation: 0 },
 			};
 			const cfg = {
 				type: isDough ? "doughnut" : isLine ? "line" : "bar",
@@ -2069,17 +2138,56 @@
 		}
 		once();
 	}
+	// A page fetched ahead (pointer over or pressing its sidebar link), used by the click that follows. Kept a short
+	// while only: a page's data comes from its own calls, the page itself is the shell and its scripts.
+	const ahead = new Map();
+	const AHEAD_MS = 15000;
+	let pending = null; // the fetch of the move in progress: a later move cancels it
+	function fetchPage(href, signal) {
+		return fetch(href, { credentials: "same-origin", signal }).then((r) => {
+			if (!r.ok || new URL(r.url).pathname !== new URL(href, location.href).pathname)
+				throw new Error("moved");
+			return r.text();
+		});
+	}
+	function prefetch(href) {
+		const hit = ahead.get(href);
+		if (hit && Date.now() - hit.at < AHEAD_MS) return;
+		const p = fetchPage(href);
+		p.catch(() => ahead.delete(href));
+		ahead.set(href, { at: Date.now(), p });
+	}
+	function pageText(href, signal) {
+		const hit = ahead.get(href);
+		ahead.delete(href);
+		if (hit && Date.now() - hit.at < AHEAD_MS)
+			return hit.p.catch(() => fetchPage(href, signal));
+		return fetchPage(href, signal);
+	}
+	const busy = (on) => {
+		const root = document.querySelector(".ph2");
+		if (root) root.classList.toggle("is-navigating", on);
+	};
 	async function goTo(url, push) {
 		const to = new URL(url, location.href);
 		if (!mayLeave()) return;
 		const seq = ++navSeq;
+		if (pending) pending.abort();
+		const ctl = (pending = new AbortController());
+		// the click shows at once: its sidebar item lit and the progress bar running while the page comes
+		if (to.pathname !== location.pathname) markSidebar(to.pathname);
+		busy(true);
 		let doc;
 		try {
-			const r = await fetch(to.href, { credentials: "same-origin" });
-			if (!r.ok || new URL(r.url).pathname !== to.pathname) throw new Error("moved");
-			doc = new DOMParser().parseFromString(await r.text(), "text/html");
+			doc = new DOMParser().parseFromString(
+				await pageText(to.href, ctl.signal),
+				"text/html"
+			);
 		} catch (e) {
-			if (seq === navSeq) window.location.href = to.href;
+			if (seq === navSeq) {
+				if (e && e.name === "AbortError") return;
+				window.location.href = to.href;
+			}
 			return;
 		}
 		if (seq !== navSeq) return;
@@ -2140,7 +2248,34 @@
 			else if (n.querySelectorAll)
 				for (const s of Array.from(n.querySelectorAll("script"))) await runScript(s);
 		}
+		if (seq === navSeq) {
+			busy(false);
+			pending = null;
+		}
 	}
+	// a sidebar page starts loading when the pointer rests on its link or presses it
+	let hoverTimer = null;
+	const sideLink = (e) => {
+		const a = e.target.closest && e.target.closest("a.ph-side__item, a.ph-side__brand");
+		if (!a) return null;
+		const to = new URL(a.href, location.href);
+		return to.origin === location.origin &&
+			to.pathname.startsWith(BASE) &&
+			to.pathname !== location.pathname
+			? to.href
+			: null;
+	};
+	document.addEventListener("pointerover", (e) => {
+		const href = sideLink(e);
+		clearTimeout(hoverTimer);
+		if (href) hoverTimer = setTimeout(() => prefetch(href), 80);
+	});
+	document.addEventListener("pointerdown", (e) => {
+		const href = sideLink(e);
+		if (href && !e.button) prefetch(href);
+	});
+	/** Open another page of the dashboard in place, as a sidebar click does (a page's own tabs). */
+	PH.go = (url, push) => goTo(url, push !== false);
 	document.addEventListener("click", (e) => {
 		const a = e.target.closest && e.target.closest("a.ph-side__item, a.ph-side__brand");
 		if (

@@ -18,7 +18,7 @@ import frappe
 from upande_packhouse.api.v2.label_print import render
 
 SAMPLE_DESCRIPTION = "Sample design shipped with Upande Packhouse"
-#: the Karen Roses loop tag: QR on the left; variety, farm code and the Karen Roses logo beside it (the Loop Tags page)
+#: the Karen Roses loop tag: QR at the cut end; variety, farm code and the Karen Roses logo beside it (the Loop Tags page)
 LOOP_TAG_TEMPLATE = "Loop tag Karen Roses 200x20"
 CROP = {"x": 0, "y": 0, "w": 1, "h": 1}
 
@@ -62,27 +62,28 @@ def _company_logo(company):
 
 
 def loop_tag_design(logo):
-	"""Laid out along the tag (200 x 25 mm): at the far end the QR, beside it the variety, the farm code and, under
-	them, the logo, right-aligned against the QR. The third line is blank: it keeps the logo's band clear and sizes
-	the two text lines above it. The Loop Tags page turns each page a quarter for the printer (long side as height)."""
+	"""Laid out along the tag (200 x 25 mm) from its cut end: the QR, then the variety, the farm code and, under
+	them, the logo, left-aligned against the QR. The third line is blank: it keeps the logo's band clear and sizes
+	the two text lines above it. The Loop Tags page turns each page three quarters for the printer (long side as
+	height), so the QR prints at the tag's cut end and the text reads from the left with the holes on the right."""
 	return {
 		"page": {"w": 200, "h": 25},
 		"margin": 2,
 		"qr": {"size": 21, "ec": "L"},
 		"layout": {
-			"text_position": "left",
+			"text_position": "right",
 			"gap": 3,
-			"align": "start",
-			"text_align": "right",
-			"group": "end",
+			"align": "center",
+			"text_align": "left",
+			"group": "start",
 			"line_gap": 0.3,
 		},
 		"lines": [
-			{"text": "{variety}", "scale": 1.0, "bold": False, "upper": False, "size": 0},
-			{"text": "{farm_code}", "scale": 1.0, "bold": False, "upper": False, "size": 0},
+			{"text": "{variety}", "scale": 1.35, "bold": False, "upper": False, "size": 0},
+			{"text": "{farm_code}", "scale": 0.75, "bold": False, "upper": False, "size": 0},
 			{"text": " ", "scale": 1.6, "bold": False, "upper": False, "size": 0},
 		],
-		"images": [_image(logo, x=145, y=15.1, w=29, h=8.2)] if logo else [],
+		"images": [_image(logo, x=26, y=15.1, w=29, h=8.2)] if logo else [],
 	}
 
 

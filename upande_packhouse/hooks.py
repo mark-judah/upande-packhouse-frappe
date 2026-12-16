@@ -114,6 +114,7 @@ website_route_rules = [
 	{"from_route": "/remote-transfer/scheduler", "to_route": "remote-transfer"},
 	{"from_route": "/remote-transfer/transfer-scheduling", "to_route": "remote-transfer"},
 	{"from_route": "/remote-transfer/bucket-logistics", "to_route": "remote-transfer"},
+	{"from_route": "/remote-transfer/bucket-analytics", "to_route": "remote-transfer"},
 	{"from_route": "/remote-transfer/bucket-journey", "to_route": "remote-transfer"},
 	# Its old addresses: the page redirects them to /remote-transfer/<tab>.
 	{"from_route": "/remote-transfers", "to_route": "remote-transfer"},
@@ -138,6 +139,7 @@ website_route_rules = [
 	{"from_route": "/packhouse-dashboard-v2/packhouse-downgrades-v2", "to_route": "packhouse-downgrades-v2"},
 	{"from_route": "/packhouse-dashboard-v2/stock-take-v2", "to_route": "stock-take-v2"},
 	{"from_route": "/packhouse-dashboard-v2/bucket-count-v2", "to_route": "bucket-count-v2"},
+	{"from_route": "/packhouse-dashboard-v2/production-vs-sales-v2", "to_route": "production-vs-sales-v2"},
 	{"from_route": "/packhouse-dashboard-v2/shelving-performance-v2", "to_route": "shelving-performance-v2"},
 	{"from_route": "/packhouse-dashboard-v2/bucket-journey-v2", "to_route": "bucket-journey-v2"},
 	{"from_route": "/packhouse-dashboard-v2/stock-visibility-v2", "to_route": "stock-visibility-v2"},
@@ -194,6 +196,21 @@ jinja = {
 webstore_stems_per_bunch = "upande_packhouse.quality_b.stems_per_bunch"
 # ...and only the Quality B stems on the shelves, not the Grade B warehouses' balance
 webstore_stock_qty = "upande_packhouse.quality_b.webstore_stock_qty"
+# ...and a customer's second order for a delivery date is added to the first
+webstore_merge_order = "upande_packhouse.quality_b.merge_into_open_order"
+# ...every customer buys on the Quality B price list, every stem at the Quality B price
+webstore_price_list = "upande_packhouse.quality_b.webstore_price_list"
+webstore_item_price = "upande_packhouse.quality_b.webstore_item_price"
+# ...and the portal shows how far each delivery day's orders are packed
+webstore_packing_progress = "upande_packhouse.api.webstore_portal.packing_progress"
+# the portal's Packing page: each order's varieties and boxes as the packhouse packs them (read only)
+webstore_packing_board = "upande_packhouse.api.webstore_portal.packing_board"
+# Quality B stock is on the shelf only until its discard age + Grade B Discard Age: no delivery after that
+webstore_last_delivery_date = "upande_packhouse.quality_b.webstore_last_delivery_date"
+# orders placed on the webstore are submitted (Production Settings): no quotations from the basket
+webstore_submits_orders = "upande_packhouse.quality_b.webstore_submits_orders"
+# ... in the checkout request, so the buyer sees why when one cannot be submitted
+webstore_submit_order = "upande_packhouse.quality_b.webstore_submit_order"
 
 before_install = "upande_packhouse.install.before_install"
 before_migrate = "upande_packhouse.install.before_migrate"
@@ -278,6 +295,8 @@ override_doctype_class = {  # nosemgrep: override-doctype-class
 # 	}
 # }
 doc_events = {
+	# an approved Discard Request moves stems to Grade B: their varieties show on the webstore
+	"Discard Request": {"on_submit": "upande_packhouse.quality_b.ensure_webstore_products_after_discard"},
 	"Stock Entry": {
 		"validate": [
 			# No legacy custom_farm / custom_business_unit mirror here — Stock
@@ -365,6 +384,7 @@ doc_events = {
 
 scheduler_events = {
 	"daily": [
+		"upande_packhouse.api.v2.production_vs_sales.warm_received",
 		"upande_packhouse.spec.expire_temporary_specs",
 		# A plan for a delivery date that has passed holds nothing.
 		"upande_packhouse.allocation_plan.release_passed_days",
@@ -373,7 +393,10 @@ scheduler_events = {
 	],
 	# Safety net for not-found marks written by a path with no hook (Bucket Watchlist).
 	"hourly": [
+		"upande_packhouse.api.v2.production_vs_sales.warm_current_month",
 		"upande_packhouse.api.v2.rt_watchlist.hourly_sync",
+		# every variety with Quality B stock is listed on the webstore
+		"upande_packhouse.quality_b.ensure_webstore_products",
 		# Stock Visibility and Avails read the bucket cycle index; a migrate empties it, and building it takes
 		# 10-20 seconds that a person would otherwise wait out on the page.
 		"upande_packhouse.api.v2.core.bucket_cycle.warm",

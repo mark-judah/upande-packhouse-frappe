@@ -11,4 +11,6 @@ no_cache = 1
 
 
 def get_context(context):
-	return page_context(context, "stock-visibility", "Stock Visibility")
+	page_context(context, "stock-visibility", "Stock Visibility")
+	context.ph_wide = 1
+	return context

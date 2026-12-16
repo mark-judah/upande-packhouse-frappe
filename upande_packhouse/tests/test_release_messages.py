@@ -109,15 +109,23 @@ class UnitTestReleaseMessages(UnitTestCase):
 	def test_why_strips_html(self):
 		self.assertEqual(day._why(frappe.ValidationError("<b>Overpacked</b>")), "Overpacked")
 
-	def _reason(self, split, allow=1, pct=80):
-		ps = frappe._dict(allow_partial_allocation=allow, partial_allocation_release_percent=pct)
+	def _reason(self, split, allow=1, min_boxes=8):
+		ps = frappe._dict(allow_partial_allocation=allow, partial_allocation_min_boxes=min_boxes)
 		with patch.object(day.frappe, "get_cached_doc", return_value=ps):
 			return day._hold_reason(split, 2, 10)
 
-	def test_held_by_the_release_percentage_says_so_not_no_complete_box(self):
+	def test_held_by_the_release_boxes_says_so_not_no_complete_box(self):
 		why = self._reason(([{"qty": 40}], [], {("mix", "1"): 5}))
-		self.assertIn("7 of 10 boxes would be complete (70%)", why)
-		self.assertIn("release percentage is 80", why)
+		self.assertIn("7 of 10 boxes would be complete", why)
+		self.assertIn("released from 8 boxes", why)
+
+	def test_release_from_boxes(self):
+		ps = frappe._dict(allow_partial_allocation=1, partial_allocation_min_boxes=3)
+		with patch.object(day.frappe, "get_cached_doc", return_value=ps):
+			self.assertFalse(day._release_ok(2, 0, 10))
+			self.assertTrue(day._release_ok(3, 0, 10))
+			# an order of fewer boxes than that goes out from 1 box, as packing starts
+			self.assertTrue(day._release_ok(1, 0, 2))
 
 	def test_held_because_partial_allocation_is_off(self):
 		why = self._reason(([{"qty": 40}], [], {("mix", "1"): 5}), allow=0)
