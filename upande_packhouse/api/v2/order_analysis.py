@@ -456,13 +456,15 @@ def _delivered(orders):
 	"""The boxes of `orders` confirmed delivered (Box Label ticked Delivered), by delivery point -- the box's own,
 	else its order's -- and customer: {boxes, stems, points: [{delivery_point, boxes, stems, orders, customers:
 	[{customer, boxes, stems, orders}]}]}."""
-	out = {"boxes": 0, "stems": 0.0, "points": []}
+	out = {"boxes": 0, "stems": 0.0, "points": [], "first_date": "", "last_date": ""}
 	if not orders:
 		return out
 	rows = frappe.db.sql(
 		"""SELECT COALESCE(NULLIF(bl.delivery_point, ''), NULLIF(so.custom_delivery_point, ''), '') AS point,
 		          COALESCE(NULLIF(bl.customer_name, ''), NULLIF(so.customer_name, ''), bl.customer, '') AS customer,
 		          bl.customer_purchase_order AS sales_order, COUNT(*) AS boxes,
+		          MIN(COALESCE(bl.delivery_date, so.delivery_date)) AS first_date,
+		          MAX(COALESCE(bl.delivery_date, so.delivery_date)) AS last_date,
 		          SUM((SELECT IFNULL(SUM(bi.qty), 0) FROM `tabBox Label Item` bi
 		               WHERE bi.parent = bl.name AND bi.parenttype = 'Box Label')) AS stems
 		   FROM `tabBox Label` bl
@@ -476,8 +478,23 @@ def _delivered(orders):
 	for r in rows:
 		p = points.setdefault(
 			r.point,
-			{"delivery_point": r.point, "boxes": 0, "stems": 0.0, "orders": set(), "customers": {}},
+			{
+				"delivery_point": r.point,
+				"boxes": 0,
+				"stems": 0.0,
+				"orders": set(),
+				"customers": {},
+				"first_date": "",
+				"last_date": "",
+			},
 		)
+		# the delivery dates of what was delivered, at the point and over all of it
+		for x in (p, out):
+			f, t = str(r.first_date or ""), str(r.last_date or "")
+			if f and (not x["first_date"] or f < x["first_date"]):
+				x["first_date"] = f
+			if t > x["last_date"]:
+				x["last_date"] = t
 		c = p["customers"].setdefault(
 			r.customer, {"customer": r.customer, "boxes": 0, "stems": 0.0, "orders": set()}
 		)

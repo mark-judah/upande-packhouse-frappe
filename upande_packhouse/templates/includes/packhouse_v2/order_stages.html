@@ -108,6 +108,7 @@ window.PHStages = (function () {
         <div class="ow-an-top"><span class="ph-kpi__label">Delivered</span><span class="ow-an-pct">${p == null ? "—" : p + "%"}<small>of dispatched</small></span></div>
         <div class="ow-an-big">${n(d.boxes)}<small> / ${n(base.boxes)}</small></div>
         <div class="ow-an-sub">boxes · ${n(d.stems)} stems · ${PH.fmt.plural((d.points || []).length, "delivery point")}</div>
+        ${d.first_date ? `<div class="ow-an-sub">Delivery ${PH.esc(PH.date.label(d.first_date, d.last_date || d.first_date))}</div>` : ""}
         <div class="ow-an-bar"><div style="width:${Math.min(100, p || 0)}%"></div></div>
       </div>`;
     }
