@@ -114,6 +114,7 @@ website_route_rules = [
 	{"from_route": "/remote-transfer/scheduler", "to_route": "remote-transfer"},
 	{"from_route": "/remote-transfer/transfer-scheduling", "to_route": "remote-transfer"},
 	{"from_route": "/remote-transfer/bucket-logistics", "to_route": "remote-transfer"},
+	{"from_route": "/remote-transfer/bucket-analytics", "to_route": "remote-transfer"},
 	{"from_route": "/remote-transfer/bucket-journey", "to_route": "remote-transfer"},
 	# Its old addresses: the page redirects them to /remote-transfer/<tab>.
 	{"from_route": "/remote-transfers", "to_route": "remote-transfer"},

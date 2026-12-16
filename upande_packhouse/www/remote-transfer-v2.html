@@ -50,7 +50,7 @@ html.ph2-root,html.ph2-root body{overflow-y:visible!important;overflow-x:clip!im
    (/remote-transfer/<tab>?…) keeps this page's address in step. */
 (function () {
   var PATHS = {{ rt_v2_paths|tojson }}, TAB = {{ rt_tab|tojson }}, GROUP = {{ rt_group|tojson }};
-  var SLUG = { "truck-routes": "routes", "scheduler": "scheduler", "transfer-scheduling": "logistics", "bucket-logistics": "logistics", "bucket-journey": "journey" };
+  var SLUG = { "truck-routes": "routes", "scheduler": "scheduler", "transfer-scheduling": "logistics", "bucket-logistics": "logistics", "bucket-analytics": "analytics", "bucket-journey": "journey" };
   function href(tab, query) {
     var q = new URLSearchParams(query || "");
     q.delete("embed"); q.delete("tab");

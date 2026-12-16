@@ -1,0 +1,124 @@
+{#- Remote Transfers — Bucket Analytics tab: the buckets requested from the remote farms for the
+    section's delivery date, as they stand when viewed, per variety and per farm
+    (api/remote_transfer/bucket_analytics.py).
+    The shell includes this file once per part, with rt_part =
+    head (styles) | right (top-bar controls) | body | after | tail (scripts). -#}
+{% if rt_part == 'head' %}{% raw %}
+<style>
+.aph .ba{display:flex;flex-direction:column;gap:16px}
+.aph .ba-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.aph .ba-tile{background:#fff;border:1px solid rgba(10,10,10,.08);border-radius:14px;padding:14px 16px}
+.aph .ba-tile b{display:block;font:700 26px var(--sans,'Poppins',system-ui,sans-serif);color:#0a0a0a;letter-spacing:-.01em;font-variant-numeric:tabular-nums}
+.aph .ba-tile span{font:600 10px var(--sans,'Poppins',system-ui,sans-serif);text-transform:uppercase;letter-spacing:.08em;color:#8a8a80}
+.aph .ba-grid{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:16px;align-items:start}
+@media (max-width:960px){.aph .ba-grid{grid-template-columns:minmax(0,1fr)}}
+.aph .ba-card{background:#fff;border:1px solid rgba(10,10,10,.08);border-radius:14px;overflow:hidden}
+.aph .ba-card h3{margin:0;padding:14px 16px 10px;font:600 14px var(--sans,'Poppins',system-ui,sans-serif);color:#0a0a0a;display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.aph .ba-card h3 small{font:500 11px var(--sans,'Poppins',system-ui,sans-serif);color:#8a8a80}
+.aph .ba-wrap{overflow-x:auto}
+.aph .ba-t{width:100%;border-collapse:collapse;font:500 13px var(--sans,'Poppins',system-ui,sans-serif);color:#0a0a0a}
+.aph .ba-t th{font:600 10px var(--sans,'Poppins',system-ui,sans-serif);text-transform:uppercase;letter-spacing:.08em;color:#8a8a80;text-align:left;padding:8px 16px;border-bottom:1px solid rgba(10,10,10,.08);white-space:nowrap}
+.aph .ba-t td{padding:8px 16px;border-bottom:1px solid rgba(10,10,10,.05);white-space:nowrap}
+.aph .ba-t td.f{white-space:normal;color:#5a5a52;font-size:12px}
+.aph .ba-t .n{text-align:right;font-variant-numeric:tabular-nums}
+.aph .ba-t tfoot td{font-weight:700;border-bottom:0;border-top:1px solid rgba(10,10,10,.1)}
+.aph .ba-bar{height:6px;border-radius:3px;background:rgba(10,10,10,.06);min-width:60px;overflow:hidden}
+.aph .ba-bar i{display:block;height:100%;background:#12B76A;border-radius:3px}
+.aph .ba-empty{padding:28px 16px;text-align:center;color:#8a8a80;font:500 13px var(--sans,'Poppins',system-ui,sans-serif)}
+.aph .ba-err{padding:10px 14px;border-radius:10px;background:#fdecea;color:#8a1f11;font:500 13px var(--sans,'Poppins',system-ui,sans-serif)}
+.aph .ba.is-busy{opacity:.6;transition:opacity .15s}
+.aph .ba-asof{font:500 12px var(--sans,'Poppins',system-ui,sans-serif);color:#8a8a80;white-space:nowrap}
+</style>
+{% endraw %}
+{% elif rt_part == 'right' %}{% raw %}
+<span class="ba-asof" id="ba-asof"></span>
+{% endraw %}
+{% elif rt_part == 'body' %}{% raw %}
+<div class="ba" id="ba">
+  <div class="ba-tiles" id="ba-tiles"></div>
+  <div id="ba-err"></div>
+  <div class="ba-grid">
+    <section class="ba-card">
+      <h3>By variety <small id="ba-vmeta"></small></h3>
+      <div class="ba-wrap" id="ba-var"></div>
+    </section>
+    <section class="ba-card">
+      <h3>By farm <small id="ba-fmeta"></small></h3>
+      <div class="ba-wrap" id="ba-farm"></div>
+    </section>
+  </div>
+</div>
+{% endraw %}
+{% elif rt_part == 'tail' %}{% raw %}
+<script>
+(function () {
+  if (!document.getElementById('ba')) return;
+  var METHOD = 'upande_packhouse.api.remote_transfer.bucket_analytics.get_bucket_analytics';
+  var $ = function (id) { return document.getElementById(id); };
+  var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); };
+  var num = function (v) { return (Number(v) || 0).toLocaleString('en-US'); };
+  var seq = 0;
+
+  function day() { return (window.rtDate && window.rtDate.get()) || ''; }
+  function kind() { return (window.rtKind && window.rtKind.get()) || ''; }
+
+  function tiles(t) {
+    $('ba-tiles').innerHTML = [
+      ['Buckets requested', t.buckets], ['Varieties', t.varieties], ['Stems', t.stems], ['Orders', t.orders], ['Farms', t.farms]
+    ].map(function (x) { return '<div class="ba-tile"><b>' + num(x[1]) + '</b><span>' + x[0] + '</span></div>'; }).join('');
+  }
+
+  function table(rows, cols, total) {
+    if (!rows.length) return '<div class="ba-empty">No buckets requested for this delivery date</div>';
+    var max = Math.max.apply(null, rows.map(function (r) { return r.buckets; }).concat([1]));
+    var head = '<tr>' + cols.map(function (c) { return '<th class="' + (c.n ? 'n' : '') + '">' + c.h + '</th>'; }).join('') + '<th></th></tr>';
+    var body = rows.map(function (r) {
+      return '<tr>' + cols.map(function (c) {
+        var v = r[c.k];
+        return '<td class="' + (c.n ? 'n' : '') + (c.f ? ' f' : '') + '">' + (c.n ? num(v) : esc(v || '')) + '</td>';
+      }).join('') + '<td style="width:22%"><div class="ba-bar"><i style="width:' + Math.round(100 * r.buckets / max) + '%"></i></div></td></tr>';
+    }).join('');
+    var foot = '<tr>' + cols.map(function (c, i) {
+      return '<td class="' + (c.n ? 'n' : '') + '">' + (i === 0 ? 'Total' : (c.n && total[c.k] != null ? num(total[c.k]) : '')) + '</td>';
+    }).join('') + '<td></td></tr>';
+    return '<table class="ba-t"><thead>' + head + '</thead><tbody>' + body + '</tbody><tfoot>' + foot + '</tfoot></table>';
+  }
+
+  function paint(d) {
+    var t = d.totals || {};
+    tiles(t);
+    $('ba-var').innerHTML = table(d.varieties || [], [
+      { h: 'Variety', k: 'variety' }, { h: 'Buckets', k: 'buckets', n: 1 }, { h: 'Stems', k: 'stems', n: 1 },
+      { h: 'Orders', k: 'orders', n: 1 }, { h: 'Farms', k: 'farms', f: 1 }
+    ], { buckets: t.buckets, stems: t.stems });
+    $('ba-farm').innerHTML = table(d.farms || [], [
+      { h: 'Farm', k: 'farm' }, { h: 'Buckets', k: 'buckets', n: 1 }, { h: 'Stems', k: 'stems', n: 1 }, { h: 'Varieties', k: 'varieties', n: 1 }
+    ], { buckets: t.buckets, stems: t.stems });
+    $('ba-vmeta').textContent = num((d.varieties || []).length) + ' varieties';
+    $('ba-fmeta').textContent = num((d.farms || []).length) + ' farms';
+    var at = String(d.as_of || '').slice(11, 16);
+    $('ba-asof').textContent = at ? 'As of ' + at : '';
+  }
+
+  function load() {
+    var my = ++seq;
+    $('ba').classList.add('is-busy');
+    return new Promise(function (resolve) {
+      frappe.call({
+        method: METHOD, args: { delivery_date: day(), kind: kind() }, freeze: false,
+        callback: function (r) { if (my === seq) { $('ba-err').innerHTML = ''; paint((r && r.message) || {}); } resolve(); },
+        error: function () { if (my === seq) $('ba-err').innerHTML = '<div class="ba-err">Could not load the requested buckets.</div>'; resolve(); }
+      });
+    }).then(function () { if (my === seq) $('ba').classList.remove('is-busy'); });
+  }
+
+  if (window.rtSetTab) window.rtSetTab('analytics');
+  if (window.rtOnRefresh) window.rtOnRefresh(load);
+  if (window.rtDate) window.rtDate.on(function () { load(); });
+  if (window.rtKind) window.rtKind.on(function () { load(); });
+  function boot(n) { if (window.frappe && frappe.call) { load(); setInterval(load, 60000); } else if ((n || 0) < 80) setTimeout(function () { boot((n || 0) + 1); }, 100); }
+  boot();
+})();
+</script>
+{% endraw %}
+{% endif %}
