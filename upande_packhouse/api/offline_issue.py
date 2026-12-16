@@ -803,9 +803,12 @@ def replace_for_issuing(
 		(new_bucket_id, _anchor.item_code),
 	)
 	new_farm = new_farm[0][0] if new_farm else None
-	# The station's own, or a remote cold store of its location: that one comes on a truck, first in line
-	to_remote = bool(new_farm and new_farm != farm)
-	if to_remote and new_farm not in _remote_farms(farm):
+	# The station's own, or another farm of its location. Anything not at the order's sales farm is requested from
+	# its farm and comes on a truck, first in line -- a replacement at the very farm a transferring bucket went
+	# missing from too
+	hub = sa._order_sales_farm(opl_name)
+	to_remote = bool(new_farm and new_farm != (hub or farm))
+	if new_farm and new_farm != farm and new_farm not in _remote_farms(farm):
 		return _fail(
 			_("Bucket {0} is at {1}, not at {2} or its remote cold stores.").format(
 				new_bucket_id, new_farm, farm
@@ -821,7 +824,7 @@ def replace_for_issuing(
 			reason,
 			notes,
 			keep_old_on_shelf=keep_old,
-			farm=new_farm if to_remote else station,
+			farm=new_farm if new_farm and new_farm != farm else (station or new_farm),
 			to_remote=to_remote,
 		)
 	finally:
@@ -853,10 +856,10 @@ def mark_not_found_for_issuing(
 	notes: str | None = None,
 	farm: str | None = None,
 ):
-	"""`bucket` is not on its shelf at issuing and nothing replaces it: once its shelf is scanned and photographed
-	(not_found_report), its rows on `opl_name` are marked not found -- the order can then be completed short, as
-	for a bucket its farm reported -- and a Bucket Replacement with no new bucket keeps the report and its photo
-	(Open until the bucket turns up; the Bucket Watchlist watches it)."""
+	"""`bucket` is not on its shelf at issuing: once its shelf is scanned and photographed (not_found_report), its
+	rows on `opl_name` are marked not found and a Bucket Replacement with no new bucket keeps the report and its
+	photo (Open until the bucket turns up; the Bucket Watchlist watches it). The allocation stays on the order
+	until a replacement takes its place (`replacements` in the reply) or the order is completed short."""
 	from upande_packhouse.api import bucket_replacement, not_found_report
 
 	try:
@@ -908,21 +911,23 @@ def mark_not_found_for_issuing(
 		)
 	finally:
 		frappe.flags.not_found_evidence = None
-	# nothing replaces it: the line's allocation of it goes, so its stems are allocated again from another bucket
-	from upande_packhouse import allocation_plan
-
-	allocation_plan.release_not_found([r.name for r in rows], "not found at issuing")
 	frappe.get_doc("Order Pick List", opl_name).add_comment(
 		"Info",
-		_("Bucket {0} not found on shelf {1} at issuing: no bucket to replace it.{2}").format(
+		_("Bucket {0} not found on shelf {1} at issuing.{2}").format(
 			bucket, report["scanned_shelf"], (" " + notes) if notes else ""
 		),
 	)
+	try:
+		options = replacement_options(opl_name, bucket, sale_order_item, limit=5, farm=farm)
+	except Exception:
+		frappe.clear_last_message()
+		options = {}
 	return {
 		"success": True,
-		"message": _("{0} marked not found. Complete the order short once the rest is issued.").format(
-			bucket
-		),
+		"message": _(
+			"{0} marked not found. Replace it, or complete the order short once the rest is issued."
+		).format(bucket),
+		"replacements": options.get("candidates") or [],
 	}
 
 

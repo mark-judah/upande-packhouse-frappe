@@ -2759,6 +2759,10 @@ def completeOplShort(opl_name: str, reason: str | None = None):
 	pct = round(100.0 * short_stems / total) if total else 0
 	opl.short_accepted = 1
 	opl.short_stems = short_stems
+	# the not-found buckets' allocations were kept for a replacement: completed short, they are let go
+	from upande_packhouse import allocation_plan
+
+	allocation_plan.release_not_found([r.name for r in missing], "completed short")
 	opl.flags.ignore_permissions = True
 	# The rows are as allocated: a shelf emptied or removed since must not stop it.
 	opl.flags.ignore_links = True
