@@ -80,6 +80,58 @@ def mix_takeovers(removed, added):
 	return out
 
 
+def _allocated(line):
+	"""Why `line` (a Sales Order Item) cannot take another variety: stems allocated, picked, delivered or billed.
+	None when nothing holds it yet."""
+	if flt(line.get("delivered_qty")) or flt(line.get("billed_amt")):
+		return _("it is delivered or billed")
+	if frappe.db.exists(
+		"Bucket Allocations", {"sales_order_item": line.name, "cancelled": ("in", (0, None))}
+	):
+		return _("stems are allocated to it")
+	if frappe.db.sql(
+		"""SELECT 1 FROM `tabPick List Item` pli
+		INNER JOIN `tabOrder Pick List` o ON o.name = pli.parent AND o.docstatus < 2
+		WHERE pli.sales_order_item = %s LIMIT 1""",
+		line.name,
+	):
+		return _("it is on a pick list")
+	return None
+
+
+def variety_swaps(so, items):
+	"""{line: new item} for the dialog rows that keep their line but name another variety. ERPNext's update never
+	changes an existing line's item, so these are swapped here -- only while nothing is allocated to the line."""
+	by_name = {r.name: r for r in so.items}
+	swaps = {}
+	for t in items:
+		line = by_name.get(t.get("docname"))
+		if not line or not t.get("item_code") or t["item_code"] == line.item_code:
+			continue
+		why = _allocated(line)
+		if why:
+			frappe.throw(
+				_("Row {0}: {1} cannot be changed to {2}: {3}. Release it first.").format(
+					line.idx, frappe.bold(line.item_code), frappe.bold(t["item_code"]), why
+				),
+				title=_("Variety already allocated"),
+			)
+		swaps[line.name] = t["item_code"]
+	return swaps
+
+
+def _swap_variety(row, item_code):
+	"""The line now asks for `item_code`; its quantity, UOM, rate, boxes and spec stay as they are."""
+	item = frappe.get_cached_doc("Item", item_code)
+	row.item_code = item.name
+	row.item_name = item.item_name
+	row.description = item.description or item.item_name
+	if row.meta.has_field("item_group"):
+		row.item_group = item.item_group
+	if row.meta.has_field("brand"):
+		row.brand = item.brand
+
+
 def _editable_fields():
 	"""The fields a line takes from the dialog besides ERPNext's own: the order's custom item fields (Specification,
 	stem length, boxes, pack rate, mix, source warehouse ...) and the warehouse -- not read-only, not the system's."""
@@ -102,6 +154,16 @@ def _editable_fields():
 		and not f.read_only
 		and f.fieldname not in SYSTEM
 	}
+
+
+def _rebook_reserved(so, old):
+	"""Reserved stock follows the lines: the new varieties' and the old ones' bins are counted again."""
+	from erpnext.stock.stock_balance import get_reserved_qty, update_bin_qty
+
+	so.update_reserved_qty()
+	for item_code, warehouse in old:
+		if item_code and warehouse:
+			update_bin_qty(item_code, warehouse, {"reserved_qty": get_reserved_qty(item_code, warehouse)})
 
 
 @frappe.whitelist(methods=["POST"])
@@ -136,14 +198,18 @@ def _update_items(sales_order, trans_items):
 	before = {r.name for r in so.items}
 	kept_names = {t.get("docname") for t in items if t.get("docname")}
 	removed = [r.as_dict() for r in so.items if r.name not in kept_names]
+	swaps = variety_swaps(so, items)
+	old_items = {r.name: (r.item_code, r.warehouse) for r in so.items if r.name in swaps}
 
-	# 1. ERPNext's own update: what it allows on a submitted order, on its own fields
-	update_child_qty_rate(
-		"Sales Order",
-		json.dumps([{k: t.get(k) for k in STANDARD if k in t} for t in items], default=str),
-		sales_order,
-		"items",
-	)
+	# 1. ERPNext's own update: what it allows on a submitted order, on its own fields (a swapped line still under
+	#    its old variety: ERPNext leaves an existing line's item alone)
+	standard = []
+	for t in items:
+		row = {k: t.get(k) for k in STANDARD if k in t}
+		if t.get("docname") in swaps:
+			row["item_code"] = old_items[t["docname"]][0]
+		standard.append(row)
+	update_child_qty_rate("Sales Order", json.dumps(standard, default=str), sales_order, "items")
 
 	# 2. each new or changed line gets its other fields; new lines in the dialog's order
 	so = frappe.get_doc("Sales Order", sales_order)
@@ -154,6 +220,10 @@ def _update_items(sales_order, trans_items):
 	pairs += list(zip(added, new_items, strict=False))
 	editable = _editable_fields()
 	touched = set()
+	for row, _t in pairs:
+		if row.name in swaps:
+			_swap_variety(row, swaps[row.name])
+			touched.add(row.name)
 	for row, t in pairs:
 		changed = False
 		for field in editable:
@@ -187,6 +257,8 @@ def _update_items(sales_order, trans_items):
 	so.flags.ignore_validate_update_after_submit = True
 	so.flags.ignore_permissions = True
 	so.save()
+	if swaps:
+		_rebook_reserved(so, old_items.values())
 	# the planning page reads the new lines now, not after its minute of shared reads
 	from upande_packhouse.api.v2 import allocation_playground
 

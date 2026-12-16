@@ -194,7 +194,11 @@ function upande_so_update_items(opts) {
 			});
 			df.change = function () {
 				const row = rows().find((r) => r.name === this.doc.name);
-				if (row && row.item_code) fill_item(row);
+				// another variety on the same line: its name and description follow, the quantities stay
+				if (row && row.item_code) {
+					row.description = "";
+					fill_item(row);
+				}
 			};
 		}
 		if (name === "custom_line") {
