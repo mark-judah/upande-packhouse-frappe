@@ -79,8 +79,8 @@ def loop_tag_design(logo):
 			"line_gap": 0.3,
 		},
 		"lines": [
-			{"text": "{variety}", "scale": 1.0, "bold": False, "upper": False, "size": 0},
-			{"text": "{farm_code}", "scale": 1.0, "bold": False, "upper": False, "size": 0},
+			{"text": "{variety}", "scale": 1.35, "bold": False, "upper": False, "size": 0},
+			{"text": "{farm_code}", "scale": 0.75, "bold": False, "upper": False, "size": 0},
 			{"text": " ", "scale": 1.6, "bold": False, "upper": False, "size": 0},
 		],
 		"images": [_image(logo, x=26, y=15.1, w=29, h=8.2)] if logo else [],
