@@ -161,6 +161,92 @@ def already_issued(reports):
 	return out
 
 
+#: stock entries that discard a bucket's stems
+#: how far before a missing report a discard of the bucket is looked for (a bucket can wait on a request for days)
+DISCARD_LOOKBACK_DAYS = 14
+#: and how far after it: found later in a discard, it was there to discard
+DISCARD_AFTER_DAYS = 3
+DISCARD_ENTRIES = ("Discard", "Coldroom Rejects", "Grade B Transfer")
+
+
+def already_discarded(reports):
+	"""{report name: how the bucket was discarded} for missing reports whose bucket was discarded in the same
+	journey -- the same variety, no harvest of it between the discard and the report (bucket ids are reused): on a
+	submitted Discard Request, scanned out as discarded, or a discard stock entry -- up to DISCARD_LOOKBACK_DAYS
+	before the report or DISCARD_AFTER_DAYS after it. It was not missing: it went to discard.
+
+	`reports`: dicts with name, old_bucket (or bucket), item_code (or variety), reported_at."""
+	reps = [
+		r
+		for r in reports
+		if (r.get("old_bucket") or r.get("bucket")) and r.get("reported_at") and r.get("name")
+	]
+	if not reps:
+		return {}
+	ats = [frappe.utils.get_datetime(r["reported_at"]) for r in reps]
+	lo = min(ats) - timedelta(days=DISCARD_LOOKBACK_DAYS)
+	buckets = sorted({(r.get("old_bucket") or r.get("bucket")).upper() for r in reps})
+	discards, harvests = {}, {}
+	for i in range(0, len(buckets), 1000):
+		chunk = tuple(buckets[i : i + 1000])
+		for x in frappe.db.sql(
+			"""SELECT UPPER(b.bucket_id) AS bucket, b.variety, d.name AS ref, d.creation AS at,
+			       IF(b.discarded = 1, 'Discarded', 'On discard request') AS how
+			FROM `tabDiscard Request Bucket` b
+			JOIN `tabDiscard Request` d ON d.name = b.parent
+			WHERE b.bucket_id IN %(b)s AND (d.docstatus = 1 OR b.discarded = 1) AND d.creation >= %(lo)s""",
+			{"b": chunk, "lo": lo},
+			as_dict=True,
+		):
+			discards.setdefault(x.bucket, []).append(x)
+		for x in frappe.db.sql(
+			"""SELECT UPPER(e.custom_bucket_id) AS bucket, d.item_code AS variety, e.name AS ref,
+			       TIMESTAMP(e.posting_date, e.posting_time) AS at, e.stock_entry_type AS how
+			FROM `tabStock Entry` e
+			JOIN `tabStock Entry Detail` d ON d.parent = e.name
+			WHERE e.docstatus = 1 AND e.stock_entry_type IN %(t)s AND e.custom_bucket_id IN %(b)s
+			  AND e.posting_date >= %(lo)s
+			GROUP BY e.name, d.item_code""",
+			{"b": chunk, "t": DISCARD_ENTRIES, "lo": lo.date()},
+			as_dict=True,
+		):
+			discards.setdefault(x.bucket, []).append(x)
+		for x in frappe.db.sql(
+			"""SELECT UPPER(custom_bucket_id) AS bucket, TIMESTAMP(posting_date, posting_time) AS at
+			FROM `tabStock Entry`
+			WHERE docstatus = 1 AND stock_entry_type = 'Harvesting' AND custom_bucket_id IN %(b)s
+			  AND posting_date >= %(lo)s""",
+			{"b": chunk, "lo": lo.date()},
+			as_dict=True,
+		):
+			harvests.setdefault(x.bucket, []).append(frappe.utils.get_datetime(x.at))
+	out = {}
+	for r, at in zip(reps, ats, strict=True):
+		b = (r.get("old_bucket") or r.get("bucket")).upper()
+		variety = r.get("item_code") or r.get("variety")
+		best = None
+		for x in discards.get(b, []):
+			t = frappe.utils.get_datetime(x.at)
+			if variety and x.variety and x.variety != variety:
+				continue
+			if not (
+				at - timedelta(days=DISCARD_LOOKBACK_DAYS) <= t <= at + timedelta(days=DISCARD_AFTER_DAYS)
+			):
+				continue
+			lo_t, hi_t = min(t, at), max(t, at)
+			if any(lo_t < h <= hi_t for h in harvests.get(b, [])):
+				continue  # harvested in between: another journey of the bucket id
+			if not best or abs((t - at).total_seconds()) < abs(
+				(frappe.utils.get_datetime(best.at) - at).total_seconds()
+			):
+				best = x
+		if best:
+			out[r["name"]] = _("{0} ({1}, {2})").format(
+				best.how, best.ref, frappe.utils.format_datetime(best.at, "dd-MM HH:mm")
+			)
+	return out
+
+
 def issued_text(hit):
 	when = frappe.utils.format_datetime(hit["issued_at"], "dd-MM HH:mm")
 	if hit.get("stems"):

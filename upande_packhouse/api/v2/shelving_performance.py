@@ -213,6 +213,10 @@ def _missing(a, farms):
 	rows = [r for r in rows if farms is None or r.farm in farms]
 	rows = _in_greenhouses(a, rows, "bucket", "reported_at")
 	issued = bucket_replacement.already_issued(rows)
+	# a bucket known to have gone to discard was not missing: it is left out (resolved Discarded, or on a discard
+	# request, scanned out as discarded or posted to a discard entry in the same journey)
+	discarded = bucket_replacement.already_discarded(rows)
+	rows = [r for r in rows if r.status != "Discarded" and r.name not in discarded]
 	# one row per bucket and day: a bucket on several orders is reported by each of them, once
 	out = {}
 	for r in rows:
