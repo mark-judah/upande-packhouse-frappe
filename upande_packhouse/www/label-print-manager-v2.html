@@ -178,6 +178,10 @@ button.ll-chip:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 .bx-tool__l{display:flex;flex-wrap:wrap;gap:var(--sp-3);align-items:center;color:var(--ink-3)}
 .bx-tool__r{display:flex;flex-wrap:wrap;gap:var(--sp-2)}
 @media (max-width:1000px){.bx-row{grid-template-columns:28px minmax(0,1fr) auto}.bx-row>:nth-child(3),.bx-row>:nth-child(4){grid-column:2/-1}.bx-body{padding-left:32px}}
+/* a loop tag drawn as the tag: its loop end (teardrop hole and side notches) on the right, the cut end on the left */
+.ll-tag{position:relative;display:inline-block;max-width:100%;filter:drop-shadow(0 1px 2px rgba(0,0,0,.22))}
+.ll-pv__img .ll-tag img{box-shadow:none;border-radius:0;clip-path:polygon(evenodd,0 0,100% 0,100% 100%,0 100%,0 0,94.3% 24.5%,94.3% 73.5%,82.1% 49%,94.3% 24.5%);-webkit-mask:radial-gradient(ellipse 3.3% 29% at 70.5% 0,transparent 96%,#000 100%),radial-gradient(ellipse 3.3% 29% at 70.5% 100%,transparent 96%,#000 100%),radial-gradient(ellipse 3.1% 24.5% at 94.3% 49%,transparent 96%,#000 100%);-webkit-mask-composite:source-in;mask:radial-gradient(ellipse 3.3% 29% at 70.5% 0,transparent 96%,#000 100%),radial-gradient(ellipse 3.3% 29% at 70.5% 100%,transparent 96%,#000 100%),radial-gradient(ellipse 3.1% 24.5% at 94.3% 49%,transparent 96%,#000 100%);mask-composite:intersect}
+.ll-tag::after{content:"";position:absolute;top:0;bottom:0;left:.4%;border-left:1px dashed #8f8c84}
 </style>
 
 <nav class="ph-tabs" id="tabs" role="tablist">
@@ -480,7 +484,8 @@ button.ll-chip:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
     hosts().forEach((h) => {
       const img = h.querySelector(".ll-pv__img");
       img.classList.remove("is-busy");
-      img.innerHTML = `<img src="${esc(r.image)}" alt="Preview of a ${esc(tLabel(t))} label, ${r.label_mm[0]} by ${r.label_mm[1]} millimetres">`;
+      const pic = `<img src="${esc(r.image)}" alt="Preview of a ${esc(tLabel(t))} label, ${r.label_mm[0]} by ${r.label_mm[1]} millimetres">`;
+      img.innerHTML = t === "bunch" && /loop tag/i.test(D[t].name || "") ? `<div class="ll-tag">${pic}</div>` : pic;
       h.querySelector(".ll-pv__notes").innerHTML =
         (r.unknown_fields || []).map((f) => `<div class="ph-notice ph-notice--bad">${PH.icon("alert")}<span>Unknown field {${esc(f)}} in the design</span></div>`).join("") +
         (r.warnings || []).map((w) => `<div class="ph-notice ph-notice--warn">${PH.icon("alert")}<span>${esc(w)}</span></div>`).join("");
