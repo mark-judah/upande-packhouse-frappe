@@ -35,23 +35,37 @@ from upande_packhouse.api.v2.core import region as region_core
 SUPPLY_DAYS = 7
 
 
-def _kind(order_kind):
-	"""export (every order that is neither of the others), seafreight or qualityb (webstore, Shopping Cart)."""
-	return order_kind if order_kind in ("qualityb", "seafreight") else "export"
+KINDS = ("export", "seafreight", "qualityb")
 
 
-def _orders_of_kind(kind, from_date, to_date):
-	"""The submitted Sales Orders delivering in the range that are of `kind`."""
+def _kinds(order_kind):
+	"""The kinds of order asked for, comma-separated: export (every order that is neither of the others),
+	seafreight, qualityb (webstore, Shopping Cart); "all" is the three. None asked is export."""
+	if str(order_kind or "").strip() == "all":
+		return list(KINDS)
+	asked = {k.strip() for k in str(order_kind or "").split(",")}
+	return [k for k in KINDS if k in asked] or ["export"]
+
+
+def _kind_cond(kinds, alias=""):
+	"""SQL matching a Sales Order of any of `kinds` (a fixed fragment, nothing from the request)."""
+	a = alias + "." if alias else ""
 	sea = (
-		"IFNULL(custom_mode_of_transport, '') = 'Sea Freight'"
+		f"IFNULL({a}custom_mode_of_transport, '') = 'Sea Freight'"
 		if frappe.db.has_column("Sales Order", "custom_mode_of_transport")
 		else "0"
 	)
-	cond = {
-		"qualityb": "IFNULL(order_type, '') = 'Shopping Cart'",
-		"seafreight": f"IFNULL(order_type, '') != 'Shopping Cart' AND {sea}",
-		"export": f"IFNULL(order_type, '') != 'Shopping Cart' AND NOT ({sea})",
-	}[kind]
+	one = {
+		"qualityb": f"IFNULL({a}order_type, '') = 'Shopping Cart'",
+		"seafreight": f"IFNULL({a}order_type, '') != 'Shopping Cart' AND {sea}",
+		"export": f"IFNULL({a}order_type, '') != 'Shopping Cart' AND NOT ({sea})",
+	}
+	return "(" + " OR ".join(f"({one[k]})" for k in kinds) + ")"
+
+
+def _orders_of_kind(kinds, from_date, to_date):
+	"""The submitted Sales Orders delivering in the range that are of any of `kinds`."""
+	cond = _kind_cond(kinds)
 	# the f-string hole is a fixed SQL fragment; values are bound
 	return set(
 		frappe.db.sql_list(  # nosemgrep
@@ -71,14 +85,14 @@ def get_order_analysis(
 	crop: Any = None,
 	order_kind: Any = None,
 ):
-	"""Rows per (variety, length) with demand, planned, allocated and on-shelf stems, plus totals, for one kind of
-	order (`order_kind`): export (default), sea freight or Quality B -- never added together."""
+	"""Rows per (variety, length) with demand, planned, allocated and on-shelf stems, plus totals, for the kinds of
+	order in `order_kind` (comma-separated): export (default), sea freight, Quality B, or "all"."""
 	from_date = from_date or frappe.utils.today()
 	to_date = to_date or from_date
 	if from_date > to_date:
 		from_date, to_date = to_date, from_date
-	kind = _kind(order_kind)
-	in_kind = _orders_of_kind(kind, from_date, to_date)
+	kinds = _kinds(order_kind)
+	in_kind = _orders_of_kind(kinds, from_date, to_date)
 
 	cells = {}
 
@@ -215,7 +229,8 @@ def get_order_analysis(
 		s["oldest_days"] = max(s["oldest_days"], int(age_days or 0))
 
 	ordered_set = set(ordered)
-	if kind == "qualityb":
+	only_qb = kinds == ["qualityb"]
+	if "qualityb" in kinds:
 		# Quality B is sold from the Quality B shelf stock (Grade B and aged buckets), by variety: what the
 		# webstore offers; its lines carry no stem length
 		from upande_packhouse import quality_b
@@ -223,14 +238,15 @@ def get_order_analysis(
 		qb_farms = set(quality_b.quality_b_stock_farms())
 		if scope is None or qb_farms & set(scope):
 			stock_now = quality_b.shelf_stock()
-			for variety, stems in stock_now.items():
+			# with other kinds the shelves below hold these stems already
+			for variety, stems in stock_now.items() if only_qb else ():
 				if frappe.utils.flt(stems) > 0:
 					on_shelf(variety, "", frappe.utils.flt(stems), free=frappe.utils.flt(stems))
 			for (variety, length), c in cells.items():
 				if length == "":
 					c["on_shelf"] += frappe.utils.flt(stock_now.get(variety))
 					c["free"] += frappe.utils.flt(stock_now.get(variety))
-	elif scope != []:
+	if not only_qb and scope != []:
 		from upande_packhouse.upande_packhouse.page.sales_allocation_v2 import sales_allocation_v2 as sa
 
 		rows_now = stock.bucket_rows(farms=scope)
@@ -282,7 +298,7 @@ def get_order_analysis(
 
 	# non-moving also: an ordered variety's free usable stems past what its orders still need (ordered less
 	# allocated), at each length -- a length nobody ordered is all past it
-	if kind != "qualityb":
+	if not only_qb:
 		for c in cells.values():
 			over = c["free"] - c["still_needed"]
 			if over > 0.5:
@@ -353,6 +369,8 @@ def get_order_analysis(
 			)
 		],
 		"harvest_days": _harvest_days(from_date, to_date),
+		# the orders counted: the stage tiles keep to them
+		"orders": sorted(in_kind),
 		"farms": sorted({f for fs in region_core.sites().values() for f in fs}),
 		"colours": avails_mod._colours(sorted(ordered_set | {k[0] for k in non_moving}))
 		if (ordered_set or non_moving)
@@ -575,16 +593,7 @@ def _opening_closing(cell, varieties, farms, day):
 def get_variety_customers(order_kind: Any = None):
 	"""Every customer that has bought each variety, over all submitted orders of `order_kind` (export, sea freight
 	or Quality B): their stems and orders. Services are left out."""
-	sea = (
-		"IFNULL(so.custom_mode_of_transport, '') = 'Sea Freight'"
-		if frappe.db.has_column("Sales Order", "custom_mode_of_transport")
-		else "0"
-	)
-	cond = {
-		"qualityb": "IFNULL(so.order_type, '') = 'Shopping Cart'",
-		"seafreight": f"IFNULL(so.order_type, '') != 'Shopping Cart' AND {sea}",
-		"export": f"IFNULL(so.order_type, '') != 'Shopping Cart' AND NOT ({sea})",
-	}[_kind(order_kind)]
+	cond = _kind_cond(_kinds(order_kind), "so")
 	# the f-string hole is a fixed SQL fragment; nothing is user input
 	rows = frappe.db.sql(  # nosemgrep
 		f"""SELECT soi.item_code AS variety, so.customer,
@@ -621,16 +630,7 @@ def get_variety_customers(order_kind: Any = None):
 def get_customer_variety_history(customer: str, variety: str, order_kind: Any = None):
 	"""One customer's submitted orders of one variety (of `order_kind`), the latest delivery first: delivery date,
 	order, their reference and stems."""
-	sea = (
-		"IFNULL(so.custom_mode_of_transport, '') = 'Sea Freight'"
-		if frappe.db.has_column("Sales Order", "custom_mode_of_transport")
-		else "0"
-	)
-	cond = {
-		"qualityb": "IFNULL(so.order_type, '') = 'Shopping Cart'",
-		"seafreight": f"IFNULL(so.order_type, '') != 'Shopping Cart' AND {sea}",
-		"export": f"IFNULL(so.order_type, '') != 'Shopping Cart' AND NOT ({sea})",
-	}[_kind(order_kind)]
+	cond = _kind_cond(_kinds(order_kind), "so")
 	# the f-string hole is a fixed SQL fragment; values are bound
 	rows = frappe.db.sql(  # nosemgrep
 		f"""SELECT so.delivery_date, so.name AS sales_order, so.po_no, so.status,

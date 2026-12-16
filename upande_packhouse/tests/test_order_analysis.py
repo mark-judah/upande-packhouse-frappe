@@ -182,10 +182,12 @@ class UnitTestOrderAnalysis(UnitTestCase):
 
 class UnitTestOrderKind(UnitTestCase):
 	def test_export_is_every_other_order(self):
-		self.assertEqual(oa._kind(None), "export")
-		self.assertEqual(oa._kind("qualityb"), "qualityb")
-		self.assertEqual(oa._kind("seafreight"), "seafreight")
-		self.assertEqual(oa._kind("anything"), "export")
+		self.assertEqual(oa._kinds(None), ["export"])
+		self.assertEqual(oa._kinds("qualityb"), ["qualityb"])
+		self.assertEqual(oa._kinds("seafreight"), ["seafreight"])
+		self.assertEqual(oa._kinds("anything"), ["export"])
+		self.assertEqual(oa._kinds("qualityb,export"), ["export", "qualityb"])
+		self.assertEqual(oa._kinds("all"), ["export", "seafreight", "qualityb"])
 
 
 class UnitTestOrderAnalysisDays(UnitTestCase):

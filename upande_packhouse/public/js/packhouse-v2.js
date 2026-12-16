@@ -802,6 +802,8 @@
 		const btn = el.firstElementChild,
 			menu = el.lastElementChild;
 		let items = [];
+		// o.labels: {value: label} for values that read differently
+		const label = (v) => (o.labels && o.labels[v]) || v;
 		const picked = () =>
 			String(st.get(key) || "")
 				.split(",")
@@ -812,7 +814,7 @@
 			btn.textContent = !p.length
 				? o.all || "All"
 				: p.length === 1
-				? p[0]
+				? label(p[0])
 				: p.length + " " + (o.plural || "selected");
 			btn.classList.toggle("is-on", p.length > 0);
 			const on = new Set(p);
@@ -825,7 +827,7 @@
 						(v) =>
 							`<label class="ph-ms__opt"><input type="checkbox" value="${PH.esc(
 								v
-							)}"${on.has(v) ? " checked" : ""}><span>${PH.esc(v)}</span></label>`
+							)}"${on.has(v) ? " checked" : ""}><span>${PH.esc(label(v))}</span></label>`
 					)
 					.join("");
 		};
