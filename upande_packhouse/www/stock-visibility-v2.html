@@ -432,6 +432,8 @@ tr[data-lineopen]:hover td{background:var(--tint-2)}
 .sv-dueby .ph-control{width:auto}
 .sv-mx{width:100%;table-layout:fixed;min-width:1240px}
 .sv-mx td{white-space:nowrap}
+.sv-mx th:last-child,.sv-mx td:last-child{padding-right:var(--sp-5)}
+.sv-dueby .ph-fdate input.form-control,.sv-range .ph-fdate input.form-control,.sv-checkbar .ph-fdate input.form-control{width:130px;height:36px;border-radius:var(--r-pill);background:var(--tint);border:0;box-shadow:none;text-align:center;font:500 13px var(--sans);cursor:pointer}
 .sv-mx th{white-space:normal;vertical-align:bottom;line-height:1.2;letter-spacing:.02em;font-size:.8em;padding-left:var(--sp-2);padding-right:var(--sp-2)}
 .sv-mx td.mx-name{overflow:hidden;text-overflow:ellipsis}
 .sv-mx td.mx-name>b{display:inline-block;max-width:calc(100% - 28px);overflow:hidden;text-overflow:ellipsis;vertical-align:middle}
@@ -486,7 +488,7 @@ tr[data-lineopen]:hover td{background:var(--tint-2)}
   <div class="sv-fgrp"><span class="sv-flab">Farm</span><div class="ph-pills" id="f-farm" role="group" aria-label="Farm"><span class="sv-floading">Loading farms…</span></div></div>
   <div class="sv-fgrp"><span class="sv-flab">Stem length</span><div class="ph-pills" id="f-len" role="group" aria-label="Stem length"><span class="sv-floading">Loading lengths…</span></div></div>
   <div class="sv-fgrp"><span class="sv-flab">Rose type</span><div class="ph-pills" id="f-rose" role="group" aria-label="Rose type"><button data-value="all">All roses</button><button data-value="spray">Sprays</button><button data-value="standard">Standards</button></div></div>
-  <div class="sv-fend"><span class="sv-fcount" id="f-count" hidden></span><button type="button" class="ph-link" id="f-clear">Clear filters</button></div>
+  <div class="sv-fend"><span class="sv-fcount" id="f-count" hidden></span><button type="button" class="ph-btn ph-btn--ghost ph-btn--sm" id="f-clear">Clear filters</button></div>
 </div>
 
 
@@ -501,7 +503,7 @@ tr[data-lineopen]:hover td{background:var(--tint-2)}
     <div class="ph-pills" id="o-pre" role="group" aria-label="Delivery date presets">
       <button data-a="0" data-b="0">Today</button><button data-a="1" data-b="1">Tomorrow</button><button data-a="0" data-b="6">Next 7 days</button>
     </div>
-    <button type="button" class="sv-linkbtn" id="o-range-toggle" aria-expanded="false">Range…</button>
+    <button type="button" class="ph-btn ph-btn--ghost ph-btn--sm" id="o-range-toggle" aria-expanded="false">Range</button>
     <span class="sv-range" id="o-range" hidden><input type="date" class="ph-control" id="o-from" aria-label="Delivery from"><span class="ph-muted">to</span><input type="date" class="ph-control" id="o-to" aria-label="Delivery to"></span>
     <select class="ph-select" id="o-cust" aria-label="Customer"><option value="">All customers</option></select>
     <span class="sv-grow"></span>
@@ -654,7 +656,9 @@ tr[data-lineopen]:hover td{background:var(--tint-2)}
   PH.$("#f-q").value = st.get("q");
   PH.pills("#f-sort", st, "sort");
   PH.pills("#o-view", st, "oview");
-  function paintThrough() { const i = PH.$("#f-through"); if (i) i.value = st.get("through"); }
+  function paintThrough() { const i = PH.$("#f-through"); if (i) { i.value = st.get("through"); if (i._showDate) i._showDate(); } }
+  // a Frappe date control is built once Frappe has loaded: run fn when it is there
+  function onDate(input, fn) { let n = 60; const go = () => (input._showDate ? fn() : n-- > 0 && setTimeout(go, 100)); go(); }
   /* farm pills: pick one or several; "All farms" clears */
   const farmSel = () => st.get("farm").split(",").map((s) => s.trim()).filter(Boolean);
   const farmSet = (list) => st.set({ farm: list.join(",") });
@@ -789,7 +793,8 @@ tr[data-lineopen]:hover td{background:var(--tint-2)}
     ]);
     const ftp = PH.$$("#kpis .ph-kpi")[4];
     if (ftp) PH.$(".ph-kpi__value", ftp).classList.add(k.to_allocate <= 0 && free >= 0 ? "is-good" : free < 0 ? "is-bad" : free === 0 ? "is-warn" : "is-good");
-    PH.$("#hero").innerHTML = `<div class="sv-hero__top"><span></span><label class="sv-dueby"><span class="ph-muted">Balance after orders counts orders due by</span><input class="ph-control" type="date" id="f-through" min="${today}" value="${esc(st.get("through"))}" aria-label="Orders due by"></label></div>${flowHtml()}`;
+    PH.$("#hero").innerHTML = `<div class="sv-hero__top"><span></span><label class="sv-dueby"><span class="ph-muted">Orders due by</span><input class="ph-control" type="date" id="f-through" min="${today}" value="${esc(st.get("through"))}" aria-label="Orders due by"></label></div>${flowHtml()}`;
+    { const ft = PH.$("#f-through"); PH.frappeDate(ft); onDate(ft, () => ft._limit && ft._limit(today, "")); }
   }
   PH.$("#hero").addEventListener("change", (e) => { if (e.target.id === "f-through" && e.target.value) st.set({ through: e.target.value < today ? today : e.target.value }); });
   PH.$("#hero").addEventListener("click", (e) => { const g = e.target.closest("[data-focus]"); if (g) st.set({ focus: st.get("focus") === g.dataset.focus ? "" : g.dataset.focus }); });
@@ -1057,7 +1062,7 @@ tr[data-lineopen]:hover td{background:var(--tint-2)}
       <div class="sv-sec">What does the customer want?</div>
       <div class="sv-lines" id="ck-lines" role="group" aria-label="Lines to check"></div>
       <div class="sv-checkbar"><button type="button" class="ph-btn ph-btn--sm" id="ck-add">${PH.icon("plus", 14)} Add a line</button>
-        <label class="ph-field" style="flex-direction:row;align-items:center;gap:var(--sp-2);margin:0"><span class="ph-muted">For delivery on</span><input class="ph-control" type="date" id="ck-date" min="${today}" value="${esc(date)}" style="width:auto"></label></div>
+        <label class="ph-field" style="flex-direction:row;align-items:center;gap:var(--sp-2);margin:0"><span class="ph-muted">For delivery on</span><input class="ph-control" type="date" id="ck-date" value="${esc(date)}" style="width:auto"></label></div>
       <details class="sv-means ph-mt" ${pre && pre.paste ? "open" : ""}><summary>Paste a list from WhatsApp or email</summary>
         <textarea class="ph-control ph-mt" id="ck-paste" rows="5" placeholder="Avalanche 50cm 600&#10;Mnt Fuji, 60, 400&#10;Explorer 70cm x 250" spellcheck="false"></textarea>
         <button type="button" class="ph-btn ph-btn--sm ph-mt" id="ck-parse">Understand the list</button>
@@ -1073,6 +1078,7 @@ tr[data-lineopen]:hover td{background:var(--tint-2)}
         <button type="button" class="ph-iconbtn ph-iconbtn--flat ph-iconbtn--sm" data-del="${i}" aria-label="Remove line ${i + 1}"${rows.length < 2 ? " disabled" : ""}>${PH.icon("trash", 14)}</button></div>`).join("");
     }
     paintLines();
+    { const cd = PH.$("#ck-date", b); PH.frappeDate(cd); onDate(cd, () => { cd._limit(today, ""); cd._showDate(); }); }
     b.addEventListener("input", (e) => { const ln = e.target.closest(".sv-line"); if (ln && e.target.dataset.k) { rows[+ln.dataset.i][e.target.dataset.k] = e.target.value; if (e.target.dataset.k === "variety") { rows[+ln.dataset.i].known = names.indexOf(e.target.value) >= 0 ? true : undefined; ln.classList.remove("is-bad"); } } });
     b.addEventListener("change", (e) => { const ln = e.target.closest(".sv-line"); if (ln && e.target.dataset.k) rows[+ln.dataset.i][e.target.dataset.k] = e.target.value; if (e.target.id === "ck-date") date = e.target.value; });
     b.addEventListener("click", (e) => {
@@ -1119,7 +1125,7 @@ tr[data-lineopen]:hover td{background:var(--tint-2)}
         <div class="sv-checkbar" style="margin-top:0">
           <select class="ph-control" id="vq-len" style="width:auto" aria-label="Length">${lens.map((l) => `<option${l.length === defLen ? " selected" : ""}>${esc(l.length)}</option>`).join("")}</select>
           <input class="ph-control" id="vq-qty" type="number" min="1" placeholder="Stems" style="width:140px" aria-label="Stems">
-          <input class="ph-control" id="vq-date" type="date" min="${today}" value="${esc(st.get("through"))}" style="width:auto" aria-label="For delivery on">
+          <input class="ph-control" id="vq-date" type="date" value="${esc(st.get("through"))}" style="width:auto" aria-label="For delivery on">
           <button type="button" class="ph-btn ph-btn--primary" id="vq-run">Check</button>
           <button type="button" class="ph-btn ph-btn--ghost" id="vq-more">Check several lines</button></div>
         <div class="sv-res" id="vq-res"></div>
@@ -1133,6 +1139,7 @@ tr[data-lineopen]:hover td{background:var(--tint-2)}
         ${d.forecast ? `<div class="sv-sec">Coming from the greenhouses</div><p>${N(d.forecast.this_week)} forecast this week, ${N(d.forecast.next_week)} next. Forecast, not cut: still in the greenhouse, so it can't be promised yet. The forecast has no stem length.</p>` : ""}
         <div class="sv-sec">Farms</div><div class="sv-chips">${d.farms.map((f) => `<span class="ph-badge ph-badge--outline">${esc(f)}</span>`).join("") || '<span class="ph-muted">None</span>'}</div>`;
       PH.kpis("#vk", [{ label: GROUPS.sellable, title: GROUP_HINT.sellable, value: sell, dark: true }, { label: GROUPS.soon, title: GROUP_HINT.soon, value: sumOf(tot, GROUP_STATES.soon) }, { label: GROUPS.committed, title: GROUP_HINT.committed, value: sumOf(tot, GROUP_STATES.committed) }, { label: GROUPS.withheld, title: GROUP_HINT.withheld, value: sumOf(tot, GROUP_STATES.withheld) }, { label: "Still to allocate", title: "Counts the stems that orders due by the chosen date still need.", value: toAlloc }, { label: "Balance after orders", title: GROUP_HINT.ftp, value: atp }]);
+      { const vd = PH.$("#vq-date", b); PH.frappeDate(vd); onDate(vd, () => { vd._limit(today, ""); vd._showDate(); }); }
       const res = PH.$("#vq-res", b);
       const quick = (len) => {
         const L = len || PH.$("#vq-len", b).value, q = +PH.$("#vq-qty", b).value, dt = PH.$("#vq-date", b).value || st.get("through");
@@ -1183,7 +1190,7 @@ tr[data-lineopen]:hover td{background:var(--tint-2)}
     const releasable = orders.filter((o) => o.lines.some((l) => l.releasable)).map((o) => o.sales_order);
     [...relSel].forEach((x) => { if (releasable.indexOf(x) < 0) relSel.delete(x); });
     const selStems = orders.filter((o) => relSel.has(o.sales_order)).reduce((t, o) => t + o.lines.filter((l) => l.releasable).reduce((u, l) => u + l.qty, 0), 0);
-    const bar = r.can_release && releasable.length ? `<div class="sv-selbar"><label class="sv-selall"><input type="checkbox" id="sel-all"${relSel.size && relSel.size === releasable.length ? " checked" : ""}> Select all ${N(releasable.length)} order${releasable.length === 1 ? "" : "s"}</label>${relSel.size ? `<span><b>${N(relSel.size)}</b> selected · <b>${N(selStems)}</b> stems</span><span class="sv-grow"></span><button type="button" class="ph-btn ph-btn--ghost ph-btn--sm" data-sel-clear>Clear</button><button type="button" class="ph-btn ph-btn--primary ph-btn--sm" data-rel-sel>Release ${N(relSel.size)} selected</button>` : '<span class="ph-muted">Tick orders to release them together.</span>'}</div>` : "";
+    const bar = r.can_release && releasable.length ? `<div class="sv-selbar"><label class="sv-selall"><input type="checkbox" id="sel-all"${relSel.size && relSel.size === releasable.length ? " checked" : ""}> Select all ${N(releasable.length)} order${releasable.length === 1 ? "" : "s"}</label>${relSel.size ? `<span><b>${N(relSel.size)}</b> selected · <b>${N(selStems)}</b> stems</span><span class="sv-grow"></span><button type="button" class="ph-btn ph-btn--ghost ph-btn--sm" data-sel-clear>Clear</button><button type="button" class="ph-btn ph-btn--primary ph-btn--sm" data-rel-sel>Release ${N(relSel.size)} selected</button>` : ""}</div>` : "";
     PH.$("#" + P + "-orders").innerHTML = bar + orders.map((o) => `<details class="sv-ord"><summary>
       <span class="sv-selc">${r.can_release && o.lines.some((l) => l.releasable) ? `<input type="checkbox" class="sv-selbox" data-sel="${esc(o.sales_order)}"${relSel.has(o.sales_order) ? " checked" : ""} aria-label="Select ${esc(o.sales_order)}">` : '<span class="sv-selbox-gap"></span>'}<span>${o.sales_order === "No order" ? "<b>No order</b>" : docBtn("Sales Order", o.sales_order)}<span class="sv-sub">${esc(o.so_status || "")}</span></span></span>
       <span class="ph-strong">${esc(o.customer || "")}</span>
@@ -1361,6 +1368,7 @@ tr[data-lineopen]:hover td{background:var(--tint-2)}
     const [a, b] = oRange();
     PH.$("#o-daylbl").textContent = dateLabelOf(a, b);
     PH.$("#o-from").value = a; PH.$("#o-to").value = b;
+    ["#o-from", "#o-to"].forEach((x) => PH.$(x)._showDate && PH.$(x)._showDate());
     PH.$$("#o-pre button").forEach((x) => x.classList.toggle("is-on", PH.date.add(today, +x.dataset.a) === a && PH.date.add(today, +x.dataset.b) === b));
     const rg = PH.$("#o-range"), open = a !== b || rg.dataset.open === "1";
     rg.hidden = !open; PH.$("#o-range-toggle").setAttribute("aria-expanded", String(open));
@@ -1403,7 +1411,7 @@ tr[data-lineopen]:hover td{background:var(--tint-2)}
   const SRC_CLASS = { alloc: "alloc", shelf: "shelf", floor: "floor", cooling: "cooling", harv: "arriving", remote: "remote", longer: "downgrade", fc: "greenhouse" };
   const mxVal = (l, k) => { const a = l.available || {}; return k === "alloc" ? l.allocated : k === "harv" ? (a.arriving || 0) + (a.overdue || 0) : k === "longer" ? l.longer : k === "fc" ? l.forecast : (a[k] || 0); };
   const mxCell = (n, k) => (n > 0 ? `<td class="is-num mx-c src-${SRC_CLASS[k]}"><b>${N(n)}</b></td>` : '<td class="is-num mx-c"><span class="sv-dim">–</span></td>');
-  const mxHead = `<colgroup><col style="width:25%"><col style="width:6.5%"><col style="width:7%">${MX.map(() => '<col style="width:5.5%">').join("")}<col style="width:12%"></colgroup><thead><tr><th>Order · variety · length</th><th class="is-num">Ordered</th><th class="is-num">To allocate</th>${MX.map((m) => `<th class="is-num mx-h" title="${esc(m[2])}">${esc(m[1])}</th>`).join("")}<th>Status</th></tr></thead>`;
+  const mxHead = `<colgroup><col style="width:23%"><col style="width:6.5%"><col style="width:7%">${MX.map(() => '<col style="width:5.5%">').join("")}<col style="width:14%"></colgroup><thead><tr><th>Order · variety · length</th><th class="is-num">Ordered</th><th class="is-num">To allocate</th>${MX.map((m) => `<th class="is-num mx-h" title="${esc(m[2])}">${esc(m[1])}</th>`).join("")}<th>Status</th></tr></thead>`;
   const worst = (xs) => xs.reduce((a, x) => (STATUS_ORDER.indexOf(x) < STATUS_ORDER.indexOf(a) ? x : a), "allocated");
   const segOK = (status) => { const g = st.get("oseg"); return g === "all" || (SEG_STATUS[g] || SEG_STATUS.attn).indexOf(status) >= 0; };
   function lineMatches(l, o, q) { return !q || (o.sales_order + " " + o.customer + " " + l.variety + " " + (l.item_name || "") + " " + l.length).toLowerCase().includes(q); }
@@ -1518,7 +1526,8 @@ tr[data-lineopen]:hover td{background:var(--tint-2)}
   const shiftDays = (dir) => { const [a, b] = oRange(), n = spanDays(a, b); st.set({ ofrom: PH.date.add(a, dir * n), oto: PH.date.add(b, dir * n) }); };
   PH.$("#o-prev").addEventListener("click", () => shiftDays(-1));
   PH.$("#o-next").addEventListener("click", () => shiftDays(1));
-  PH.$("#o-range-toggle").addEventListener("click", () => { const rg = PH.$("#o-range"); rg.dataset.open = rg.hidden ? "1" : "0"; paintDatebar(); if (!rg.hidden) PH.$("#o-from").focus(); });
+  ["#o-from", "#o-to"].forEach((x) => PH.frappeDate(x));
+  PH.$("#o-range-toggle").addEventListener("click", () => { const rg = PH.$("#o-range"); rg.dataset.open = rg.hidden ? "1" : "0"; paintDatebar(); });
   PH.$("#o-pre").addEventListener("click", (e) => { const x = e.target.closest("button[data-a]"); if (x) st.set({ ofrom: PH.date.add(today, +x.dataset.a), oto: PH.date.add(today, +x.dataset.b) }); });
   PH.$("#o-from").addEventListener("change", (e) => { if (!e.target.value) return; const f = e.target.value; st.set({ ofrom: f, oto: st.get("oto") < f ? f : st.get("oto") }); });
   PH.$("#o-to").addEventListener("change", (e) => { if (!e.target.value) return; const t2 = e.target.value; st.set({ oto: t2, ofrom: st.get("ofrom") > t2 ? t2 : st.get("ofrom") }); });
