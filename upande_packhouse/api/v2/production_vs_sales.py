@@ -343,17 +343,40 @@ def _shelved_buckets(item_code, date_from, date_to):
 
 
 def _sold_buckets(item_code, date_from, date_to):
-	"""The buckets picked for the variety's lines on orders delivered in the range (their pick lists)."""
-	return frappe.db.sql(
+	"""The buckets picked for the variety's lines on orders delivered in the range (their pick lists), with whether
+	each was issued and packed. A Farm Pack List row has no bucket, so a pick list's packed stems of the variety go to
+	its issued buckets in pick order: a bucket is packed once those stems cover it."""
+	rows = frappe.db.sql(
 		"""SELECT pli.bucket, so.delivery_date AS date, o.farm, so.name AS sales_order, so.customer_name AS customer,
+			pli.parent AS opl, MIN(pli.idx) AS idx,
 			SUM(pli.stock_qty) AS stems, MAX(IF(pli.issued = 1 OR pli.issued_offline = 1, 1, 0)) AS issued
 		FROM `tabSales Order` so
 		INNER JOIN `tabSales Order Item` soi ON soi.parent = so.name AND soi.item_code = %(item)s
 		INNER JOIN `tabPick List Item` pli ON pli.sales_order_item = soi.name
 		INNER JOIN `tabOrder Pick List` o ON o.name = pli.parent AND o.docstatus < 2
 		WHERE so.docstatus = 1 AND so.delivery_date BETWEEN %(f)s AND %(t)s AND IFNULL(pli.bucket, '') != ''
-		GROUP BY pli.bucket, so.name, o.farm
+		GROUP BY pli.bucket, so.name, pli.parent
 		ORDER BY so.delivery_date DESC, so.name""",
 		{"f": date_from, "t": date_to, "item": item_code},
 		as_dict=True,
 	)
+	opls = tuple({r.opl for r in rows})
+	packed = defaultdict(float)
+	if opls:
+		for opl, stems in frappe.db.sql(
+			"""SELECT fpl.order_pick_list, SUM(fpi.stock_qty)
+			FROM `tabFarm Packlist Item` fpi
+			INNER JOIN `tabFarm Pack List` fpl ON fpl.name = fpi.parent
+			WHERE fpl.docstatus < 2 AND fpl.order_pick_list IN %(o)s AND fpi.item_code = %(item)s
+			GROUP BY fpl.order_pick_list""",
+			{"o": opls, "item": item_code},
+		):
+			packed[opl] += flt(stems)
+	for r in sorted(rows, key=lambda r: (r.opl, -r.issued, r.idx)):
+		left = packed[r.opl]
+		r.packed = 1 if r.issued and left >= flt(r.stems) - 0.5 else 0
+		if r.issued:
+			packed[r.opl] = max(left - flt(r.stems), 0)
+	for r in rows:
+		r.pop("idx", None)
+	return rows

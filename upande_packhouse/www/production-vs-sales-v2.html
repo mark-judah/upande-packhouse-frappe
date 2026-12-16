@@ -11,6 +11,8 @@
   .pvs-var__cls{color:var(--ink-mute);font-size:12px}
   .pvs-var__stems{font-variant-numeric:tabular-nums;min-width:110px;text-align:right}
   .pvs-var__body{padding:0 4px 14px 28px}
+  .pvs-var__body td{white-space:nowrap}
+  .pvs-flts{display:flex;gap:10px;flex-wrap:wrap;padding:0 0 12px}
   .pvs-var__more{color:var(--ink-mute);font-size:12px;padding-top:8px}
 </style>
 {% include "upande_packhouse/templates/includes/packhouse_v2/shell_start.html" %}
@@ -151,14 +153,14 @@
     received: [["bucket", "Bucket"], ["date", "Received"], ["farm", "Farm"], ["entry_type", "Type"], ["stems", "Stems"], ["entry", "Entry"]],
     quarantine: [["bucket", "Bucket"], ["date", "Received"], ["farm", "Farm"], ["stems", "Stems"], ["entry", "Entry"]],
     shelved: [["bucket", "Bucket"], ["date", "Shelved"], ["farm", "Farm"], ["shelf", "Shelf"], ["harvest_date", "Harvested"], ["stems", "Stems"]],
-    sold: [["bucket", "Bucket"], ["date", "Delivery"], ["farm", "Farm"], ["sales_order", "Order"], ["customer", "Customer"], ["stems", "Stems"], ["issued", "Issued"]],
+    sold: [["bucket", "Bucket"], ["date", "Delivery"], ["farm", "Farm"], ["sales_order", "Order"], ["customer", "Customer"], ["stems", "Stems"], ["issued", "Issued"], ["packed", "Packed"]],
   };
   function bucketCell(stage, k, r) {
     const v = r[k];
     if (v == null || v === "") return "—";
     if (k === "stems") return n(v);
     if (k === "date" || k === "harvest_date") return PH.esc(PH.fmt.date(v, true));
-    if (k === "issued") return v ? "Yes" : "No";
+    if (k === "issued" || k === "packed") return v ? "Yes" : "No";
     if (k === "entry") return `<a href="/app/stock-entry/${encodeURIComponent(v)}" target="_blank">${PH.esc(v)}</a>`;
     if (k === "sales_order") return `<a href="/app/sales-order/${encodeURIComponent(v)}" target="_blank">${PH.esc(v)}</a>`;
     if (k === "bucket") return `<a href="/packhouse-dashboard-v2/bucket-journey-v2?bucket=${encodeURIComponent(v)}" target="_blank">${PH.esc(v)}</a>`;
@@ -169,9 +171,31 @@
     const list = rows.filter((r) => r[stage] > 0).sort((a, b) => b[stage] - a[stage]);
     const body = document.createElement("div");
     body.className = "pvs-stage";
-    body.innerHTML = list.length
+    const flt = { issued: "", packed: "" };
+    const pills = (key, label) => `<div class="ph-pills pvs-flt" data-key="${key}" aria-label="${label}">${[["", label + ": all"], ["1", label], ["0", "Not " + label.toLowerCase()]]
+      .map(([v, l]) => `<button type="button" data-value="${v}"${v === "" ? ' class="is-on"' : ""}>${l}</button>`).join("")}</div>`;
+    const bar = stage === "sold" ? `<div class="pvs-flts">${pills("issued", "Issued")}${pills("packed", "Packed")}</div>` : "";
+    body.innerHTML = bar + (list.length
       ? list.map((r, i) => `<details class="pvs-var" data-i="${i}"><summary><span class="pvs-var__name">${PH.esc(r.variety)}</span><span class="pvs-var__cls">${PH.esc(r.class)}</span><span class="pvs-var__stems">${n(r[stage])} stems</span></summary><div class="pvs-var__body"></div></details>`).join("")
-      : '<div class="ph-empty">Nothing at this stage</div>';
+      : '<div class="ph-empty">Nothing at this stage</div>');
+    const passes = (b) => (flt.issued === "" || String(b.issued ? 1 : 0) === flt.issued) && (flt.packed === "" || String(b.packed ? 1 : 0) === flt.packed);
+    const paintBuckets = (d) => {
+      const m = d._buckets, box = d.querySelector(".pvs-var__body");
+      if (!m) return;
+      const shown = m.rows.filter(passes), cols = BUCKET_COLS[stage];
+      if (!shown.length) return PH.set(box, '<div class="ph-empty">No buckets</div>');
+      PH.set(box, `<div class="ph-table-wrap"><table class="ph-table"><thead><tr>${cols.map(([k, l]) => `<th${k === "stems" ? ' class="num"' : ""}>${l}</th>`).join("")}</tr></thead><tbody>${shown
+        .map((b) => `<tr>${cols.map(([k]) => `<td${k === "stems" ? ' class="num"' : ""}>${bucketCell(stage, k, b)}</td>`).join("")}</tr>`)
+        .join("")}</tbody></table></div>${m.truncated ? `<div class="pvs-var__more">First ${m.rows.length} of ${n(m.total)}</div>` : ""}`);
+    };
+    body.addEventListener("click", (e) => {
+      const btn = e.target.closest(".pvs-flt button");
+      if (!btn) return;
+      const grp = btn.parentElement;
+      grp.querySelectorAll("button").forEach((x) => x.classList.toggle("is-on", x === btn));
+      flt[grp.dataset.key] = btn.dataset.value;
+      body.querySelectorAll(".pvs-var").forEach(paintBuckets);
+    });
     body.addEventListener("toggle", (e) => {
       const d = e.target;
       if (!d.open || d.dataset.loaded) return;
@@ -179,13 +203,7 @@
       const r = list[+d.dataset.i], box = d.querySelector(".pvs-var__body");
       PH.set(box, '<div class="ph-skel" style="height:80px"></div>');
       PH.call(BUCKETS, { stage, item_code: r.item_code, date_from: s.from, date_to: s.to })
-        .then((m) => {
-          if (!m.rows.length) return PH.set(box, '<div class="ph-empty">No buckets</div>');
-          const cols = BUCKET_COLS[stage];
-          PH.set(box, `<div class="ph-table-wrap"><table class="ph-table"><thead><tr>${cols.map(([k, l]) => `<th${k === "stems" ? ' class="num"' : ""}>${l}</th>`).join("")}</tr></thead><tbody>${m.rows
-            .map((b) => `<tr>${cols.map(([k]) => `<td${k === "stems" ? ' class="num"' : ""}>${bucketCell(stage, k, b)}</td>`).join("")}</tr>`)
-            .join("")}</tbody></table></div>${m.truncated ? `<div class="pvs-var__more">First ${m.rows.length} of ${n(m.total)}</div>` : ""}`);
-        })
+        .then((m) => { d._buckets = m; paintBuckets(d); })
         .catch((err) => { delete d.dataset.loaded; PH.error(box, err.message); });
     }, true);
     PH.modal({ title: label, sub: PH.date.label(s.from, s.to) + " · " + PH.fmt.plural(list.length, "variety", "varieties"), body, size: "lg", drawer: true });
