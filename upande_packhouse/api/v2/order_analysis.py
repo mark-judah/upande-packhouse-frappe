@@ -371,6 +371,14 @@ def get_order_analysis(
 		"harvest_days": _harvest_days(from_date, to_date),
 		# the orders counted: the stage tiles keep to them
 		"orders": sorted(in_kind),
+		"delivered": _delivered(
+			{
+				r.get("sales_order")
+				for sec in ow.get("sections") or []
+				for r in sec.get("rows") or []
+				if r.get("sales_order") in in_kind
+			}
+		),
 		"farms": sorted({f for fs in region_core.sites().values() for f in fs}),
 		"colours": avails_mod._colours(sorted(ordered_set | {k[0] for k in non_moving}))
 		if (ordered_set or non_moving)
@@ -442,6 +450,55 @@ def _supply(cell, cells, from_date, to_date, region, farm):
 				for f, total in total_by_farm.items()
 				if total > 0 and share_by_farm[f][1] > 0 and share_by_farm[f][0] > 0
 			)
+
+
+def _delivered(orders):
+	"""The boxes of `orders` confirmed delivered (Box Label ticked Delivered), by delivery point -- the box's own,
+	else its order's -- and customer: {boxes, stems, points: [{delivery_point, boxes, stems, orders, customers:
+	[{customer, boxes, stems, orders}]}]}."""
+	out = {"boxes": 0, "stems": 0.0, "points": []}
+	if not orders:
+		return out
+	rows = frappe.db.sql(
+		"""SELECT COALESCE(NULLIF(bl.delivery_point, ''), NULLIF(so.custom_delivery_point, ''), '') AS point,
+		          COALESCE(NULLIF(bl.customer_name, ''), NULLIF(so.customer_name, ''), bl.customer, '') AS customer,
+		          bl.customer_purchase_order AS sales_order, COUNT(*) AS boxes,
+		          SUM((SELECT IFNULL(SUM(bi.qty), 0) FROM `tabBox Label Item` bi
+		               WHERE bi.parent = bl.name AND bi.parenttype = 'Box Label')) AS stems
+		   FROM `tabBox Label` bl
+		   LEFT JOIN `tabSales Order` so ON so.name = bl.customer_purchase_order
+		   WHERE bl.delivered = 1 AND bl.customer_purchase_order IN %(o)s
+		   GROUP BY point, customer, bl.customer_purchase_order""",
+		{"o": tuple(orders)},
+		as_dict=True,
+	)
+	points = {}
+	for r in rows:
+		p = points.setdefault(
+			r.point,
+			{"delivery_point": r.point, "boxes": 0, "stems": 0.0, "orders": set(), "customers": {}},
+		)
+		c = p["customers"].setdefault(
+			r.customer, {"customer": r.customer, "boxes": 0, "stems": 0.0, "orders": set()}
+		)
+		for x in (p, c):
+			x["boxes"] += int(r.boxes or 0)
+			x["stems"] += frappe.utils.flt(r.stems)
+			x["orders"].add(r.sales_order)
+	for p in sorted(points.values(), key=lambda p: (-p["boxes"], p["delivery_point"])):
+		out["boxes"] += p["boxes"]
+		out["stems"] += p["stems"]
+		out["points"].append(
+			{
+				**p,
+				"orders": len(p["orders"]),
+				"customers": [
+					{**c, "orders": len(c["orders"])}
+					for c in sorted(p["customers"].values(), key=lambda c: (-c["boxes"], c["customer"]))
+				],
+			}
+		)
+	return out
 
 
 @frappe.whitelist()

@@ -558,6 +558,27 @@
     body.querySelectorAll("[data-v]").forEach((x) => x.addEventListener("click", () => openVariety(x.dataset.v)));
   }
 
+  // the boxes delivered, by delivery point; a point opens to its customers
+  function openDelivered() {
+    const d = data.delivered, open = new Set();
+    const body = document.createElement("div");
+    const paint = () => PH.set(body, `<div class="ph-table-wrap"><table class="ph-table ph-table--compact oa-pivot">
+      <thead><tr><th>Delivery point</th><th>Customers</th><th>Orders</th><th>Boxes delivered</th><th>Stems</th></tr></thead>
+      <tbody>${d.points.map((p, i) => `<tr class="oa-fold" data-i="${i}"><td><span class="oa-caret">${open.has(i) ? "▾" : "▸"}</span>${PH.esc(p.delivery_point || "No delivery point")}</td><td>${n(p.customers.length)}</td><td>${n(p.orders)}</td><td>${n(p.boxes)}</td><td>${n(p.stems)}</td></tr>`
+        + (open.has(i) ? p.customers.map((c) => `<tr><td><span class="oa-sub">${PH.esc(c.customer || "")}</span></td><td></td><td>${n(c.orders)}</td><td>${n(c.boxes)}</td><td>${n(c.stems)}</td></tr>`).join("") : "")).join("")}</tbody>
+      <tfoot><tr><td>Total · ${PH.fmt.plural(d.points.length, "delivery point")}</td><td></td><td>${n(d.points.reduce((a, p) => a + p.orders, 0))}</td><td>${n(d.boxes)}</td><td>${n(d.stems)}</td></tr></tfoot>
+    </table></div>`);
+    paint();
+    body.addEventListener("click", (e) => {
+      const tr = e.target.closest("tr.oa-fold");
+      if (!tr) return;
+      const i = +tr.dataset.i;
+      open.has(i) ? open.delete(i) : open.add(i);
+      paint();
+    });
+    PH.modal({ title: "Delivered", sub: "Delivery " + PH.date.label(st.get("from"), st.get("to")), size: "lg", drawer: true, body });
+  }
+
   // the order lines that make up the demand
   function openDemand() {
     const q = (st.get("q") || "").toLowerCase();
@@ -602,6 +623,7 @@
       demand: rs.length ? openDemand : null,
       planned: t.planned ? () => openTile("Planned", [["planned", "Planned"]], "planned") : null,
       allocated: t.allocated ? () => openTile("Allocated", [["demand", "Demand"], ["allocated", "Allocated"]], "allocated") : null,
+      delivered: data.delivered && data.delivered.boxes ? openDelivered : null,
     };
     paintStageClicks();
     PH.text("#meta", "Delivery " + PH.date.label(st.get("from"), st.get("to")));
@@ -623,7 +645,7 @@
         if (my !== seq) return;
         const keep = new Set(m.orders || []);
         const rows = ((w && w.sections) || []).reduce((a, sec) => a.concat(sec.rows || []), []).filter((r) => keep.has(r.sales_order));
-        PH.set(PH.$("#oa-stages"), PHStages.html(PHStages.figures(rows), { compact: true }));
+        PH.set(PH.$("#oa-stages"), PHStages.html(PHStages.figures(rows), { compact: true, delivered: m.delivered || { boxes: 0, stems: 0, points: [] } }));
         paintStageClicks();
       })
       .catch((e) => { if (my === seq) PH.error("#oa-stages", e.message, () => load()); });

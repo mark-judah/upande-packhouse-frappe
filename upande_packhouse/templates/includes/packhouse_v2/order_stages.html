@@ -98,7 +98,19 @@ window.PHStages = (function () {
         ${i ? `<div class="ow-an-bar"><div style="width:${Math.min(100, p || 0)}%"></div></div>` : (opts && opts.compact ? "" : `<div class="ow-an-sub ow-an-foot">${n(f.total.orders)} orders · ${n(f.total.lines)} order lines</div>`)}
       </div>`;
     }).join("");
-    return `${total}${tiles}`;
+    // opts.delivered ({boxes, stems, points}): a Delivered card after Dispatched, against the dispatched boxes
+    let delivered = "";
+    if (opts && opts.delivered) {
+      const d = opts.delivered, base = f.dispatched;
+      const p = base.boxes ? share(d.boxes, base.boxes) : null;
+      delivered = `<div class="ph-kpi ow-an-card" data-stage="delivered">
+        <div class="ow-an-top"><span class="ph-kpi__label">Delivered</span><span class="ow-an-pct">${p == null ? "—" : p + "%"}<small>of dispatched</small></span></div>
+        <div class="ow-an-big">${n(d.boxes)}<small> / ${n(base.boxes)}</small></div>
+        <div class="ow-an-sub">boxes · ${n(d.stems)} stems · ${PH.fmt.plural((d.points || []).length, "delivery point")}</div>
+        <div class="ow-an-bar"><div style="width:${Math.min(100, p || 0)}%"></div></div>
+      </div>`;
+    }
+    return `${total}${tiles}${delivered}`;
   }
   return { STEPS, figures, html };
 })();
