@@ -15,9 +15,11 @@ from frappe.utils import cint
 
 def _by_group():
 	"""{item group: stems per bundle} from Production Settings' item group table."""
-	if not frappe.db.exists("DocType", "Production Settings"):
+	try:
+		ps = frappe.get_cached_doc("Production Settings")
+	except (ImportError, frappe.DoesNotExistError):
+		# Production Settings belongs to upande_quality: without it nothing is bundled
 		return {}
-	ps = frappe.get_cached_doc("Production Settings")
 	return {
 		r.item_group: cint(r.get("stems_per_bundle"))
 		for r in ps.get("harvest_item_group_config") or []

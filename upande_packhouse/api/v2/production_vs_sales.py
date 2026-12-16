@@ -36,7 +36,7 @@ RECENT_TTL = 2 * 3600
 
 
 @frappe.whitelist()
-def get_production_vs_sales(date_from=None, date_to=None):
+def get_production_vs_sales(date_from: str | None = None, date_to: str | None = None):
 	date_to = getdate(date_to or nowdate())
 	date_from = getdate(date_from or get_first_day(date_to))
 	if date_from > date_to:
@@ -280,7 +280,7 @@ BUCKET_LIMIT = 500
 
 
 @frappe.whitelist()
-def get_stage_buckets(stage, item_code, date_from, date_to):
+def get_stage_buckets(stage: str, item_code: str, date_from: str, date_to: str):
 	"""One variety's buckets at one stage over the range, as the tiles count them: [{bucket, date, farm, stems, ...}],
 	newest first, at most BUCKET_LIMIT (with the full count)."""
 	date_from, date_to = getdate(date_from), getdate(date_to)

@@ -294,6 +294,7 @@ class IntegrationTestDiscardedToday(UnitTestCase):
 	def test_reads_todays_discards_per_variety_and_length(self):
 		with (
 			patch("frappe.utils.today", return_value="2026-12-16"),
+			patch.object(frappe.db, "has_column", return_value=True),
 			patch.object(
 				frappe.db,
 				"sql",

@@ -19,6 +19,10 @@ def execute():
 			):
 				frappe.db.set_value("Harvest Item Group Config", name, "stems_per_bundle", stems)
 	if frappe.get_meta("Production Settings").has_field("partial_allocation_min_boxes"):
-		if frappe.db.get_value("Production Settings", None, "partial_allocation_min_boxes") in (None, ""):
+		# never set (no Singles row), not 0: get_single_value would read both as 0
+		stored = frappe.db.sql(
+			"SELECT value FROM `tabSingles` WHERE doctype = 'Production Settings' AND field = 'partial_allocation_min_boxes'"
+		)
+		if not stored or stored[0][0] in (None, ""):
 			frappe.db.set_single_value("Production Settings", "partial_allocation_min_boxes", 1)
 	frappe.clear_document_cache("Production Settings", "Production Settings")

@@ -820,7 +820,7 @@ DISCARD_TYPES = ("Discard", "Coldroom Rejects")
 
 def _discarded_today(scope):
 	"""Stems discarded so far today on these farms (None: every farm), per variety and length."""
-	if scope == []:
+	if scope == [] or not frappe.db.has_column("Stock Entry Detail", "custom_stem_length"):
 		return []
 	params = {"types": DISCARD_TYPES, "today": frappe.utils.today()}
 	farm_cond = ""
