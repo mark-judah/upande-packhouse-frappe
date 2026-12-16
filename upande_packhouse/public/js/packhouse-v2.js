@@ -580,6 +580,33 @@
 		if (dy) el.style.top = parseFloat(cs.top || 0) + dy + "px";
 	};
 
+	// Frappe 16's calendar (air-datepicker 3) places itself without the hook above: whenever one opens or moves,
+	// pull it back inside the window
+	if (window.MutationObserver && !window._phDatepickerWatch) {
+		window._phDatepickerWatch = true;
+		const fit = (el) => {
+			if (!el || !el.classList || !el.classList.contains("-active-")) return;
+			requestAnimationFrame(() => PH.keepInView(el));
+		};
+		new MutationObserver((muts) => {
+			for (const m of muts) {
+				const el = m.target;
+				if (el.classList && el.classList.contains("air-datepicker")) fit(el);
+				else if (m.addedNodes)
+					m.addedNodes.forEach(
+						(n) =>
+							n.querySelectorAll &&
+							n.querySelectorAll(".air-datepicker").forEach(fit)
+					);
+			}
+		}).observe(document.documentElement, {
+			subtree: true,
+			childList: true,
+			attributes: true,
+			attributeFilter: ["class", "style"],
+		});
+	}
+
 	PH.frappeDate = function (sel) {
 		const input = typeof sel === "string" ? PH.$(sel) : sel;
 		if (!input || input._fdate) return;
@@ -640,7 +667,8 @@
 					const pos = (dp.opts.position || "bottom left").replace("left", "right");
 					if (dp.opts.position !== pos) dp.update({ position: pos });
 				}
-				requestAnimationFrame(() => PH.keepInView(dp.$datepicker[0]));
+				const el = dp.$datepicker && (dp.$datepicker[0] || dp.$datepicker);
+				requestAnimationFrame(() => PH.keepInView(el));
 			};
 		};
 		// Page scripts run before Frappe's web bundle is loaded (it comes last in the page), so wait for it.
