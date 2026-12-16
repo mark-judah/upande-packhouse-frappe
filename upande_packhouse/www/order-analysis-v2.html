@@ -33,6 +33,7 @@
     <button data-value="tomorrow">Tomorrow</button>
     <button data-value="next7">Next 7 days</button>
   </div>
+  <select class="ph-select" id="f-week" aria-label="Week"><option value="">Week</option></select>
   <label class="ph-daterange" title="Sales Order delivery date">
     <span class="ph-card__meta" style="margin-right:6px">Delivery date</span>
     <input type="date" id="f-from" aria-label="Delivery from"><span class="ph-daterange__sep">→</span><input type="date" id="f-to" aria-label="Delivery to">
@@ -123,6 +124,33 @@
   };
   PH.bindSelect("#f-farm", st, "farm");
   PH.dateRange({ pills: "#f-preset", from: "#f-from", to: "#f-to", state: st });
+  // Week: the weeks of this year (ISO, Monday to Sunday); picking one sets the delivery dates to it
+  const weeks = (() => {
+    const y = new Date().getFullYear(), jan4 = new Date(y, 0, 4);
+    const mon = new Date(y, 0, 4 - ((jan4.getDay() + 6) % 7));
+    const out = [], today = PH.date.today();
+    for (let w = 1; w <= 53; w++) {
+      const from = PH.date.add(PH.date.iso(mon), (w - 1) * 7), to = PH.date.add(from, 6);
+      // a 53rd week only when the year has one (its Thursday still in this year)
+      if (w === 53 && PH.date.parse(PH.date.add(from, 3)).getFullYear() !== y) break;
+      const now = from <= today && today <= to;
+      out.push({ value: from + "|" + to, label: "Week " + w + " · " + PH.fmt.date(from, true) + " – " + PH.fmt.date(to, true) + (now ? " · this week" : "") });
+    }
+    return out;
+  })();
+  const weekSel = PH.$("#f-week");
+  weekSel.insertAdjacentHTML("beforeend", weeks.map((w) => `<option value="${w.value}">${PH.esc(w.label)}</option>`).join(""));
+  weekSel.addEventListener("change", () => {
+    if (!weekSel.value) return;
+    const [from, to] = weekSel.value.split("|");
+    st.set({ from, to });
+  });
+  const paintWeek = () => {
+    const v = st.get("from") + "|" + st.get("to");
+    weekSel.value = weeks.some((w) => w.value === v) ? v : "";
+  };
+  st.on(paintWeek);
+  paintWeek();
   const qEl = PH.$("#f-q");
   qEl.value = st.get("q") || "";
   qEl.addEventListener("input", () => st.set({ q: qEl.value.trim() }));
