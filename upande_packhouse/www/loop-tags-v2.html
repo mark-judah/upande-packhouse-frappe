@@ -125,6 +125,9 @@
 .lt-main__side.is-idle{opacity:.55}
 .lt-main__side.is-idle .lt-btn:disabled{opacity:1;background:#c9c6be;border-color:#c9c6be;color:#fff}
   .lt--shell{max-width:none;margin:0;padding:0}
+.lt-tag{position:relative;display:inline-block;max-width:100%;filter:drop-shadow(0 1px 2px rgba(0,0,0,.22))}
+.lt-tag img{box-shadow:none!important;clip-path:polygon(0 0,38% 0,50% 3.5%,62% 0,100% 0,100% 100%,0 100%);-webkit-mask:radial-gradient(ellipse 20% 2.5% at 0 9%,transparent 96%,#000 100%),radial-gradient(ellipse 20% 2.5% at 100% 9%,transparent 96%,#000 100%);-webkit-mask-composite:source-in;mask:radial-gradient(ellipse 20% 2.5% at 0 9%,transparent 96%,#000 100%),radial-gradient(ellipse 20% 2.5% at 100% 9%,transparent 96%,#000 100%);mask-composite:intersect}
+.lt-tag::after{content:"";position:absolute;left:0;right:0;bottom:.4%;border-top:1px dashed #8f8c84}
 </style>
 
 {% include "upande_packhouse/templates/includes/packhouse_v2/shell_end.html" %}
@@ -247,7 +250,7 @@
       post("preview", { label_type: "bunch", design: d, spec: spec(1) })
         .then(function (m) {
           if (my !== pvSeq) return;
-          turnedImage(m.image).then(function (src) { if (my === pvSeq) $("lt-preview").innerHTML = '<img alt="Loop tag" src="' + src + '">'; });
+          turnedImage(m.image).then(function (src) { if (my === pvSeq) $("lt-preview").innerHTML = '<div class="lt-tag"><img alt="Loop tag" src="' + src + '"></div>'; });
           $("lt-pv-meta").textContent = m.label_mm.slice().reverse().join(" × ") + " mm · QR " + m.qr_mm + " mm";
           $("lt-pv-warn").innerHTML = (m.warnings || []).map(function (w) { return '<div class="lt-warn">' + esc(w) + "</div>"; }).join("");
         })
