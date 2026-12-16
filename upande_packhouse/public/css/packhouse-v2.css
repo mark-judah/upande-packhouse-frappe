@@ -620,3 +620,9 @@ body:has(.ph-overlay){overflow:hidden}
 
 .ph-ss{min-width:180px;max-width:100%;cursor:text;text-overflow:ellipsis}
 .ph-ss:focus{cursor:text}
+
+/* moving to another page: a thin bar runs along the top while it loads, the page under it dims */
+.ph2.is-navigating .ph-topbar::after{content:"";position:absolute;left:0;bottom:-1px;height:2px;width:40%;background:var(--ink);animation:ph-nav 1s ease-in-out infinite}
+.ph2.is-navigating .ph-page{opacity:.55;transition:opacity .15s .1s}
+@keyframes ph-nav{0%{transform:translateX(-100%)}100%{transform:translateX(260%)}}
+@media (prefers-reduced-motion:reduce){.ph2.is-navigating .ph-topbar::after{animation:none;width:100%}}

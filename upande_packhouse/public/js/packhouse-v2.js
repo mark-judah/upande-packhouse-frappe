@@ -2069,17 +2069,52 @@
 		}
 		once();
 	}
+	// A page fetched ahead (pointer over or pressing its sidebar link), used by the click that follows. Kept a short
+	// while only: a page's data comes from its own calls, the page itself is the shell and its scripts.
+	const ahead = new Map();
+	const AHEAD_MS = 15000;
+	let pending = null; // the fetch of the move in progress: a later move cancels it
+	function fetchPage(href, signal) {
+		return fetch(href, { credentials: "same-origin", signal }).then((r) => {
+			if (!r.ok || new URL(r.url).pathname !== new URL(href, location.href).pathname)
+				throw new Error("moved");
+			return r.text();
+		});
+	}
+	function prefetch(href) {
+		const hit = ahead.get(href);
+		if (hit && Date.now() - hit.at < AHEAD_MS) return;
+		const p = fetchPage(href);
+		p.catch(() => ahead.delete(href));
+		ahead.set(href, { at: Date.now(), p });
+	}
+	function pageText(href, signal) {
+		const hit = ahead.get(href);
+		ahead.delete(href);
+		if (hit && Date.now() - hit.at < AHEAD_MS) return hit.p.catch(() => fetchPage(href, signal));
+		return fetchPage(href, signal);
+	}
+	const busy = (on) => {
+		const root = document.querySelector(".ph2");
+		if (root) root.classList.toggle("is-navigating", on);
+	};
 	async function goTo(url, push) {
 		const to = new URL(url, location.href);
 		if (!mayLeave()) return;
 		const seq = ++navSeq;
+		if (pending) pending.abort();
+		const ctl = (pending = new AbortController());
+		// the click shows at once: its sidebar item lit and the progress bar running while the page comes
+		if (to.pathname !== location.pathname) markSidebar(to.pathname);
+		busy(true);
 		let doc;
 		try {
-			const r = await fetch(to.href, { credentials: "same-origin" });
-			if (!r.ok || new URL(r.url).pathname !== to.pathname) throw new Error("moved");
-			doc = new DOMParser().parseFromString(await r.text(), "text/html");
+			doc = new DOMParser().parseFromString(await pageText(to.href, ctl.signal), "text/html");
 		} catch (e) {
-			if (seq === navSeq) window.location.href = to.href;
+			if (seq === navSeq) {
+				if (e && e.name === "AbortError") return;
+				window.location.href = to.href;
+			}
 			return;
 		}
 		if (seq !== navSeq) return;
@@ -2140,7 +2175,30 @@
 			else if (n.querySelectorAll)
 				for (const s of Array.from(n.querySelectorAll("script"))) await runScript(s);
 		}
+		if (seq === navSeq) {
+			busy(false);
+			pending = null;
+		}
 	}
+	// a sidebar page starts loading when the pointer rests on its link or presses it
+	let hoverTimer = null;
+	const sideLink = (e) => {
+		const a = e.target.closest && e.target.closest("a.ph-side__item, a.ph-side__brand");
+		if (!a) return null;
+		const to = new URL(a.href, location.href);
+		return to.origin === location.origin && to.pathname.startsWith(BASE) && to.pathname !== location.pathname
+			? to.href
+			: null;
+	};
+	document.addEventListener("pointerover", (e) => {
+		const href = sideLink(e);
+		clearTimeout(hoverTimer);
+		if (href) hoverTimer = setTimeout(() => prefetch(href), 80);
+	});
+	document.addEventListener("pointerdown", (e) => {
+		const href = sideLink(e);
+		if (href && !e.button) prefetch(href);
+	});
 	/** Open another page of the dashboard in place, as a sidebar click does (a page's own tabs). */
 	PH.go = (url, push) => goTo(url, push !== false);
 	document.addEventListener("click", (e) => {
