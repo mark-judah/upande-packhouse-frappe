@@ -68,6 +68,11 @@ class UnitTestQualityBOrders(UnitTestCase):
 			patch.object(qb.frappe.db, "exists", return_value=True),
 			patch.object(qb.frappe.db, "get_value", return_value=None),
 			patch.object(qb, "_bunch_uom", return_value=("Bunch (10)", 10.0)),
+			patch.object(
+				qb.frappe, "get_cached_doc", return_value=frappe._dict(quality_b_sales_farm="Kapkolia")
+			),
+			patch.object(qb.frappe, "get_meta", return_value=MagicMock()),
+			patch.object(qb, "price_list", return_value=None),
 		):
 			qb.before_validate(doc)
 
@@ -96,7 +101,9 @@ class UnitTestQualityBOrders(UnitTestCase):
 			(webstore.uom, webstore.qty, webstore.conversion_factor, webstore.stock_qty),
 			("Bunch (10)", 3, 10.0, 30),
 		)
-		self.assertAlmostEqual(webstore.rate, 1.5)  # priced per bunch now
+		# every stem at the Quality B price (2 KES), priced per bunch
+		self.assertAlmostEqual(webstore.rate, 20)
+		self.assertAlmostEqual(bunched.rate, 20)
 		self.assertEqual((bunched.uom, bunched.qty, bunched.conversion_factor), ("Bunch (10)", 2, 10.0))
 		self.assertEqual((short.qty, short.stock_qty), (3, 30))
 		self.assertEqual((webstore.custom_packrate, webstore.custom_number_of_boxes), ("30", 1))

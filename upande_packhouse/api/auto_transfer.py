@@ -164,10 +164,7 @@ def _scheduled_portions(today):
 	orders = [
 		o
 		for o in tc.schedule_orders(frappe.utils.add_days(today, 1), frappe.utils.add_days(today, 2))
-		if o.get("schedule")
-		and o.get("farms")
-		and not o.get("quality_b")
-		and str(o.get("delivery_date") or "") > str(today)
+		if o.get("schedule") and o.get("farms") and str(o.get("delivery_date") or "") > str(today)
 	]
 	if not orders:
 		return {}
@@ -614,7 +611,8 @@ def _waiting_by_farm(window=None):
 	waiting = {}
 	default = tc.transfer_hub(required=False)
 	for o in data["orders"]:
-		if not o.get("schedule") or o.get("quality_b"):
+		# Quality B goes on the planned trucks with export (shelved at the sales farm like it)
+		if not o.get("schedule"):
 			continue
 		hub = o.get("sales_farm") or default
 		if not tc.is_sales_farm(hub):
@@ -1045,8 +1043,8 @@ def _open_orders(data):
 		covered[key] = covered.get(key, 0) + n
 	out = []
 	for o in data["orders"]:
-		# Quality B is loaded onto whichever truck collects it: never planned onto a trip
-		if not o.get("schedule") or o.get("quality_b"):
+		# Quality B is planned onto the trips with export (shelved at the sales farm like it)
+		if not o.get("schedule"):
 			continue
 		farms = []
 		for f in o["farms"]:

@@ -35,12 +35,7 @@ def before_validate(doc, method=None):
 	customer when it has no order name, so its pick lists say whose local order they are."""
 	if not is_quality_b(doc):
 		return
-	# Grade B flowers are Roses stock: the order routes as Roses unless its customer says otherwise
-	if not (doc.get("business_unit") or doc.get("custom_business_unit")):
-		unit = frappe.db.get_value("Customer", doc.customer, "custom_business_unit") or "Roses"
-		for field in ("business_unit", "custom_business_unit"):
-			if doc.meta.has_field(field):
-				doc.set(field, unit)
+	_set_accounting(doc)
 	if doc.meta.has_field("custom_delivery_point"):
 		if not frappe.db.exists("Delivery Point", DELIVERY_POINT):
 			frappe.get_doc(
@@ -74,6 +69,7 @@ def before_validate(doc, method=None):
 		line.stock_qty = bunches * factor
 		# what allocation may take for the line: its whole bunches, not the stems before rounding
 		line.custom_ordered_quantity = bunches * factor
+	_set_price(doc)
 	# not boxed for export: a line with no packrate is one pack holding all its stems
 	for line in doc.items:
 		if line.get("custom_mixed_box"):
@@ -87,6 +83,93 @@ def before_validate(doc, method=None):
 			)
 		line.custom_packrate = str(stems)
 		line.custom_number_of_boxes = 1
+
+
+#: Grade B flowers are Roses stock: every Quality B order is booked to the Roses business unit.
+BUSINESS_UNIT = "Roses"
+
+
+#: What a Quality B stem sells for, in the price list's currency (KES), when Production Settings sets none.
+DEFAULT_STEM_PRICE = 2
+DEFAULT_PRICE_LIST = "Standard Selling"
+
+
+def stem_price():
+	"""Production Settings > Quality B Price per Stem: every Quality B stem sells at it (local market)."""
+	return flt(frappe.get_cached_doc("Production Settings").get("quality_b_stem_price")) or DEFAULT_STEM_PRICE
+
+
+def price_list():
+	"""Production Settings > Quality B Price List (a KES list): every webstore customer buys on it."""
+	name = frappe.get_cached_doc("Production Settings").get("quality_b_price_list") or DEFAULT_PRICE_LIST
+	return name if frappe.db.exists("Price List", name) else None
+
+
+def webstore_price_list(user=None):
+	"""upande_webstore's `webstore_price_list` hook: every customer buys Quality B on the same KES list."""
+	return price_list()
+
+
+def webstore_item_price(item_code, qty=None, length=None):
+	"""upande_webstore's `webstore_item_price` hook: a stem's price, the same for every variety."""
+	return stem_price()
+
+
+def _set_price(doc):
+	"""Every line at the Quality B price per stem, in its bunch (a bunch of 10 is 10 stems' price), on the Quality
+	B price list in its currency (KES)."""
+	name = price_list()
+	if name and doc.meta.has_field("selling_price_list"):
+		doc.selling_price_list = name
+		currency = frappe.db.get_value("Price List", name, "currency")
+		if currency:
+			doc.currency = doc.price_list_currency = currency
+			if currency == frappe.get_cached_value("Company", doc.company, "default_currency"):
+				doc.conversion_rate = doc.plc_conversion_rate = 1
+	doc.ignore_pricing_rule = 1
+	price = stem_price()
+	for line in doc.items:
+		if not line.item_code:
+			continue
+		rate = price * (flt(line.conversion_factor) or 1)
+		line.price_list_rate = line.rate = rate
+		line.discount_percentage = line.discount_amount = 0
+		line.margin_rate_or_amount = 0
+
+
+def _set_accounting(doc):
+	"""Business unit Roses, the sales farm that packs it as its farm, and a cost center on every line -- on the
+	header and each line -- so the sale is booked to the right company, farm and cost center."""
+	farm = (
+		frappe.get_cached_doc("Production Settings").get("quality_b_sales_farm")
+		or doc.get(PROCESSING_FIELD)
+		or doc.get("farm")
+		or doc.get("custom_farm")
+	)
+	if not farm:
+		try:
+			farm = next(iter(quality_b_sales_farms()), None)
+		except Exception:
+			farm = None
+	header = {"business_unit": BUSINESS_UNIT, "custom_business_unit": BUSINESS_UNIT}
+	if farm:
+		header.update(farm=farm, custom_farm=farm)
+	for field, value in header.items():
+		if doc.meta.has_field(field):
+			doc.set(field, value)
+	line_meta = frappe.get_meta("Sales Order Item")
+	# a line whose item has no selling cost center (fillers) takes the one the order's other lines are sold from
+	centers = [line.cost_center for line in doc.items if line.get("cost_center")]
+	center = max(set(centers), key=centers.count) if centers else doc.get("cost_center")
+	if doc.meta.has_field("cost_center") and not doc.get("cost_center") and center:
+		doc.cost_center = center
+	for line in doc.items:
+		if line_meta.has_field("business_unit"):
+			line.business_unit = BUSINESS_UNIT
+		if farm and line_meta.has_field("farm") and not line.get("farm"):
+			line.farm = farm
+		if center and not line.get("cost_center"):
+			line.cost_center = center
 
 
 def _bunch_uom(item_code, stock_uom):
@@ -125,10 +208,9 @@ def _bunch_uom(item_code, stock_uom):
 
 
 def stems_per_bunch(item_code):
-	"""Stems in one bunch of `item_code` as a Quality B order packs it -- the webstore's `webstore_stems_per_bunch`
-	hook, so the shop sells in the bunches the pick list will pick."""
-	stock_uom = frappe.db.get_value("Item", item_code, "stock_uom")
-	return cint(_bunch_uom(item_code, stock_uom)[1]) or 1
+	"""The webstore's `webstore_stems_per_bunch` hook: a Quality B buyer orders stems, any number of them -- the
+	order is put in bunches for packing when it is saved (before_validate)."""
+	return 1
 
 
 def _bunch_size(uom):
@@ -202,6 +284,145 @@ def after_insert(doc, method=None):
 	except Exception:
 		# checkout never fails for it: the order stays a draft for the sales team
 		frappe.log_error(f"Quality B order {doc.name} not queued for submit", frappe.get_traceback())
+
+
+def open_order_for(customer, delivery_date, company=None):
+	"""The Quality B order `customer` already has for `delivery_date` that can still take more: not cancelled,
+	closed or delivered. Its newest, when there are several."""
+	filters = {
+		"customer": customer,
+		"delivery_date": delivery_date,
+		"order_type": ORDER_TYPE,
+		"docstatus": ("<", 2),
+		"status": ("not in", ("Closed", "Completed", "On Hold")),
+		"per_delivered": ("<", 0.001),
+	}
+	if company:
+		filters["company"] = company
+	return frappe.db.get_value("Sales Order", filters, "name", order_by="creation desc")
+
+
+def _same_line(line, row):
+	"""The order's line `row` adds to: the same variety (at the same stem length, when the row names one)."""
+	if line.item_code != row.get("item_code"):
+		return False
+	length = row.get("custom_length")
+	return not length or not line.get("custom_length") or line.custom_length == length
+
+
+def _bunches(stems, factor):
+	return -(-cint(stems) // max(1, cint(factor)))
+
+
+def merge_into_open_order(fields):
+	"""upande_webstore's `webstore_merge_order` hook: a Quality B order for a customer and delivery date that
+	already has one is added to it -- a variety it has already gets more stems, a new one a new line -- instead
+	of becoming a second order. Returns the order, or None for a new one."""
+	if (fields.get("order_type") or "") != ORDER_TYPE or not fields.get("customer"):
+		return None
+	name = open_order_for(fields["customer"], fields.get("delivery_date"), fields.get("company"))
+	if not name:
+		return None
+	doc = frappe.get_doc("Sales Order", name)
+	rows = [r for r in fields.get("items") or [] if r.get("item_code") and flt(r.get("qty")) > 0]
+	if not rows:
+		return doc
+	if doc.docstatus == 0:
+		_merge_draft(doc, rows)
+	else:
+		_merge_submitted(doc, rows)
+	doc = frappe.get_doc("Sales Order", name)
+	doc.add_comment(
+		"Info",
+		_("Webstore order added: {0}").format(
+			", ".join("{0} {1} stems".format(r["item_code"], cint(r["qty"])) for r in rows)
+		),
+	)
+	return doc
+
+
+def _merge_draft(doc, rows):
+	for row in rows:
+		line = next((x for x in doc.items if _same_line(x, row)), None)
+		if not line:
+			doc.append("items", dict(row, delivery_date=doc.delivery_date))
+			continue
+		factor = flt(line.conversion_factor) or 1
+		line.qty = flt(line.qty) + _bunches(row["qty"], factor)
+		line.stock_qty = flt(line.qty) * factor
+		line.custom_ordered_quantity = line.stock_qty
+	doc.flags.ignore_permissions = True
+	doc.flags.ignore_mandatory = True
+	doc.save()
+
+
+def _merge_submitted(doc, rows):
+	"""A submitted order takes the stems through Update Items, then gets pick lists for what it added."""
+	from erpnext.accounts.services.child_item_update import update_child_qty_rate
+
+	trans, new = [], []
+	added = defaultdict(float)
+	for row in rows:
+		line = next((x for x in doc.items if _same_line(x, row)), None)
+		if line:
+			added[line.name] += _bunches(row["qty"], flt(line.conversion_factor) or 1)
+		else:
+			new.append(row)
+	for line in doc.items:
+		trans.append(
+			{
+				"docname": line.name,
+				"item_code": line.item_code,
+				"qty": flt(line.qty) + added.get(line.name, 0),
+				# every line at the Quality B price per stem, in its bunch
+				"rate": stem_price() * (flt(line.conversion_factor) or 1),
+				"uom": line.uom,
+				"conversion_factor": flt(line.conversion_factor) or 1,
+				"delivery_date": str(line.delivery_date or doc.delivery_date),
+			}
+		)
+	new_rows = []
+	for row in new:
+		stock_uom = frappe.db.get_value("Item", row["item_code"], "stock_uom")
+		uom, factor = _bunch_uom(row["item_code"], stock_uom)
+		new_rows.append((row, factor))
+		trans.append(
+			{
+				"item_code": row["item_code"],
+				"qty": _bunches(row["qty"], factor),
+				"rate": stem_price() * flt(factor),
+				"uom": uom,
+				"conversion_factor": flt(factor),
+				"delivery_date": str(doc.delivery_date),
+			}
+		)
+	before = {x.name for x in doc.items}
+	update_child_qty_rate("Sales Order", frappe.as_json(trans), doc.name)
+	doc = frappe.get_doc("Sales Order", doc.name)
+	# what Update Items does not carry over from the webstore line: its Grade B warehouse, spec and length
+	keep = ("warehouse", "custom_line", "custom_length", "custom_box_type")
+	for line, (row, factor) in zip([x for x in doc.items if x.name not in before], new_rows, strict=False):
+		values = {k: row[k] for k in keep if row.get(k) and line.meta.has_field(k)}
+		stems = flt(line.qty) * flt(factor)
+		values["custom_ordered_quantity"] = stems
+		if not frappe.db.exists("Packrate", str(cint(stems))):
+			frappe.get_doc({"doctype": "Packrate", "stems_per_box": cint(stems)}).insert(
+				ignore_permissions=True, set_name=str(cint(stems))
+			)
+		values.update(custom_packrate=str(cint(stems)), custom_number_of_boxes=1)
+		values.update(business_unit=BUSINESS_UNIT, farm=doc.get("farm"))
+		frappe.db.set_value(
+			"Sales Order Item", line.name, {k: v for k, v in values.items() if line.meta.has_field(k) and v}
+		)
+	for name in added:
+		stems = frappe.db.get_value("Sales Order Item", name, "stock_qty")
+		frappe.db.set_value("Sales Order Item", name, "custom_ordered_quantity", stems)
+	doc = frappe.get_doc("Sales Order", doc.name)
+	try:
+		make_pick_lists(doc, top_up=True)
+	except Exception:
+		# the stems are on the order: the sales team allocates what Grade B could not cover
+		frappe.log_error(f"Quality B order {doc.name}: added stems not allocated", frappe.get_traceback())
 
 
 def submit_placed_order(sales_order):
@@ -434,6 +655,43 @@ def _read_shelf_stock():
 	return dict(stock)
 
 
+def ensure_webstore_products():
+	"""Every variety with Quality B stock on the shelves gets a published Webstore Product, so the store lists it.
+	Only missing ones are made: a product someone unpublished stays unpublished. Hourly, and after a Discard
+	Request moves stems to Grade B. Returns the varieties added."""
+	if not frappe.db.exists("DocType", "Webstore Product"):
+		return []
+	have = set(frappe.get_all("Webstore Product", pluck="item"))
+	added = []
+	for variety in sorted(v for v, stems in shelf_stock().items() if stems > 0 and v not in have):
+		item = frappe.db.get_value(
+			"Item", variety, ["item_name", "item_group", "disabled", "has_variants"], as_dict=True
+		)
+		if not item or item.disabled or item.has_variants:
+			continue
+		try:
+			frappe.get_doc(
+				{
+					"doctype": "Webstore Product",
+					"item": variety,
+					"web_title": item.item_name or variety,
+					"published": 1,
+					"category": item.item_group,
+				}
+			).insert(ignore_permissions=True)
+			added.append(variety)
+		except Exception:
+			frappe.log_error(f"Quality B: webstore product for {variety} not made", frappe.get_traceback())
+	return added
+
+
+def ensure_webstore_products_after_discard(doc, method=None):
+	"""Discard Request on_submit: its Grade B varieties show on the webstore (in the background)."""
+	frappe.enqueue(
+		"upande_packhouse.quality_b.ensure_webstore_products", queue="short", enqueue_after_commit=True
+	)
+
+
 def webstore_stock_qty(item_code):
 	"""Stems of `item_code` the webstore may sell -- the `webstore_stock_qty` hook: Quality B shelf stock, not the
 	Grade B warehouses' balance."""
@@ -492,8 +750,23 @@ def pick_team(sales_farm, delivery_date):
 	return min(teams, key=lambda t: (load[t], teams.index(t)))
 
 
-def make_pick_lists(doc):
-	"""Allocate the order's lines from Grade B buckets and make its Quality B pick lists."""
+def _allocated(doc):
+	"""Stems already allocated to each of the order's lines (Bucket Allocations not cancelled)."""
+	return {
+		r.sales_order_item: flt(r.qty)
+		for r in frappe.db.sql(
+			"""SELECT ba.sales_order_item, SUM(ba.quantity_allocated) AS qty FROM `tabBucket Allocations` ba
+			JOIN `tabSales Order Item` soi ON soi.name = ba.sales_order_item
+			WHERE soi.parent = %s AND IFNULL(ba.cancelled, 0) = 0 GROUP BY ba.sales_order_item""",
+			doc.name,
+			as_dict=True,
+		)
+	}
+
+
+def make_pick_lists(doc, top_up=False):
+	"""Allocate the order's lines from Grade B buckets and make its Quality B pick lists. `top_up`: stems were
+	added to the order (a second webstore order merged into it) -- only what is not allocated yet is."""
 	from upande_packhouse.upande_packhouse.page.sales_allocation_v2 import sales_allocation_v2 as sa
 
 	sales_farm = _sales_farm(doc)
@@ -517,8 +790,13 @@ def make_pick_lists(doc):
 	aged = aged_stock(farms, doc.delivery_date)
 	teams = {}
 	allocations, sources, short = [], {}, []
+	done = _allocated(doc) if top_up else {}
 	for line in doc.items:
-		need = flt(line.stock_qty) or flt(line.qty) * flt(line.conversion_factor or 1)
+		need = (flt(line.stock_qty) or flt(line.qty) * flt(line.conversion_factor or 1)) - done.get(
+			line.name, 0
+		)
+		if need <= 0:
+			continue
 		# stems go out in whole bunches of the line's bunch size, as on every pick list
 		bunch = max(1, cint(line.conversion_factor or 1))
 		# the team the line is planned for on Allocation Planning, else the least loaded Quality B team
@@ -564,6 +842,8 @@ def make_pick_lists(doc):
 		if need > 0:
 			short.append("{0}: {1} stems short".format(line.item_code, int(need)))
 
+	if not allocations and top_up:
+		return []
 	if not allocations:
 		frappe.throw(
 			_("{0}: no Grade B stock at {1} for any of its lines.").format(doc.name, ", ".join(farms))
@@ -936,10 +1216,10 @@ def replace_row(pick_list_item, new_bucket_id=None, reason=None, notes=None, far
 
 
 # ---- Arriving at the sales farm without a shelf ------------------------------------------------------------
-# A Quality B bucket from a remote farm is never shelved at the sales farm: it is marked arrived (the Issuing
-# screen's Arrived button), which does what shelving there does for an export bucket -- its stems come over to
-# the sales farm's store, its sale posts, its rows leave the transfer, its truck's trip ticks it off -- and it is
-# then issued by scan to be packed.
+# A Quality B bucket from a remote farm is shelved at the sales farm like export. One that comes in without being
+# shelved can still be marked arrived (the Issuing screen's Arrived button), which does what shelving there does --
+# its stems come over to the sales farm's store, its sale posts, its rows leave the transfer, its truck's trip ticks
+# it off -- and it is then issued by scan to be packed.
 
 
 def _coming_rows(opl, hub, bucket=None):

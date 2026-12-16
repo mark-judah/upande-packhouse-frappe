@@ -4297,6 +4297,69 @@ def _not_here_yet(row, hub):
 	return bool(row.get("awaiting_transfer")) or bool(hub and _row_farm(row) not in ("", hub))
 
 
+_PLACES = ("farm", "trolley", "transit", "arrived", "here")
+
+
+def _row_place(row, hub, submitted):
+	"""Where an unissued, found pick row's bucket is, as Issuing sees it: "here" once Issuing lists it to scan
+	(at the sales farm, and on a draft its own rows on the shelf), else still at a remote farm, on a trolley,
+	on a truck, or off the truck at the sales farm but not shelved."""
+	from upande_packhouse import progressive
+
+	if not _not_here_yet(row, hub) and (submitted or not progressive.waiting_reason(row)):
+		return "here"
+	if row.get("arrived_at") and not cint(row.get("shelved")):
+		return "arrived"
+	if cint(row.get("in_transit")):
+		return "transit"
+	if cint(row.get("loaded_in_trolley")) and not cint(row.get("shelved")):
+		return "trolley"
+	return "farm"
+
+
+def _scheduler_readiness(rows, hub, submitted, progress=None):
+	"""An order's buckets by place, and its stage, on the rules Issuing uses (_not_here_yet, Progressive
+	Issuing's box readiness `progress`). A bucket counts once (by its rows: issued once every row is, else
+	the place of its furthest-behind row). stage: farm / transit / sales_farm / issued; ready = Issuing has
+	a bucket of it to scan now."""
+	by_bucket = {}
+	for r in rows or []:
+		by_bucket.setdefault((r.get("bucket") or r.get("name") or "").upper(), []).append(r)
+	counts = dict.fromkeys((*_PLACES, "issued", "not_found"), 0)
+	for rs in by_bucket.values():
+		if all(cint(r.get("issued")) for r in rs):
+			counts["issued"] += 1
+			continue
+		open_rows = [r for r in rs if not cint(r.get("issued"))]
+		if any(cint(r.get("not_found")) for r in open_rows):
+			counts["not_found"] += 1
+			continue
+		counts[min((_row_place(r, hub, submitted) for r in open_rows), key=_PLACES.index)] += 1
+	total = len(by_bucket)
+	issuable = submitted or bool(progress and progress.get("open"))
+	ready = bool(counts["here"] and issuable)
+	if counts["issued"] and not any(counts[p] for p in _PLACES):
+		stage = "issued"
+	elif ready:
+		stage = "sales_farm"
+	elif counts["farm"] or counts["trolley"]:
+		stage = "farm"
+	elif counts["transit"] or counts["arrived"]:
+		stage = "transit"
+	else:
+		stage = "sales_farm" if counts["here"] else ""
+	return {
+		"stage": stage,
+		"ready": ready,
+		"total": total,
+		"at_sales_farm": counts["here"] + counts["issued"],
+		"buckets": counts,
+		"boxes": {k: progress[k] for k in ("ready", "total", "open")}
+		if progress and progress.get("total")
+		else None,
+	}
+
+
 @frappe.whitelist()
 def getReadySaleOrderItems():
 	try:
@@ -4924,13 +4987,13 @@ def getSchedulerData():
 				items = frappe.db.sql(
 					f"""
                     SELECT
-                        parent, idx, item_code, item_name,
-                        shelf, bucket, warehouse,
+                        name, parent, idx, item_code, item_name,
+                        shelf, bucket, warehouse, farm, source_warehouse,
                         stem_length, stock_qty, custom_box_id,
                         awaiting_transfer,
                         loaded_in_trolley, trolley_id,
                         in_transit, transit_truck,
-                        shelved, issued,
+                        shelved, issued, not_found, arrived_at,
                         custom_ready_for_packing,
                         sales_order_item,
                         modified
@@ -5020,8 +5083,24 @@ def getSchedulerData():
 		from upande_packhouse.api.transfer_control import opl_hubs
 
 		hubs = opl_hubs([o["name"] for o in opls])
+		# What Issuing has ready of each order, on its own rules: the station's sales farm is "here", and a
+		# draft's boxes as Progressive Issuing reads them
+		from upande_packhouse import progressive
+
+		st_farm = _loading_location((frappe.form_dict.get("station") or "").strip())[1]
+		progress_of = (
+			progressive.readiness_many([o["name"] for o in opls if not cint(o.get("docstatus"))])
+			if progressive.enabled()
+			else {}
+		)
 		for o in opls:
 			o["sales_farm"] = hubs.get(o["name"]) or ""
+			o["readiness"] = _scheduler_readiness(
+				o["locations"],
+				st_farm or o["sales_farm"] or _issue_hub(),
+				cint(o.get("docstatus")) == 1,
+				progress_of.get(o["name"]),
+			)
 		frappe.response["message"] = {"success": True, "data": opls, "date": delivery_date}
 	except Exception as e:
 		frappe.log_error("getSchedulerData error: " + str(e))
@@ -7173,12 +7252,8 @@ def shelveBucket():
 
 		blocked = third_farm_shelving_block(bucket_id, farm)
 		reason = "wrong_farm" if blocked else reason
-	if not blocked:
-		# a Quality B bucket coming to its sales farm is marked arrived there, never shelved
-		from upande_packhouse.quality_b import shelving_block as quality_b_block
-
-		blocked = quality_b_block(bucket_id, farm)
-		reason = "quality_b" if blocked else reason
+	# a Quality B bucket coming to its sales farm is shelved there like export (its stems come from its farm's
+	# Grade B warehouse, see _grade_b_warehouse); Issuing's Arrived stays for one never shelved
 	if blocked:
 		from upande_packhouse.api import transfer_control as tc
 

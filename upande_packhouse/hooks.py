@@ -195,6 +195,13 @@ jinja = {
 webstore_stems_per_bunch = "upande_packhouse.quality_b.stems_per_bunch"
 # ...and only the Quality B stems on the shelves, not the Grade B warehouses' balance
 webstore_stock_qty = "upande_packhouse.quality_b.webstore_stock_qty"
+# ...and a customer's second order for a delivery date is added to the first
+webstore_merge_order = "upande_packhouse.quality_b.merge_into_open_order"
+# ...every customer buys on the Quality B price list, every stem at the Quality B price
+webstore_price_list = "upande_packhouse.quality_b.webstore_price_list"
+webstore_item_price = "upande_packhouse.quality_b.webstore_item_price"
+# ...and the portal shows how far each delivery day's orders are packed
+webstore_packing_progress = "upande_packhouse.api.webstore_portal.packing_progress"
 
 before_install = "upande_packhouse.install.before_install"
 before_migrate = "upande_packhouse.install.before_migrate"
@@ -279,6 +286,8 @@ override_doctype_class = {  # nosemgrep: override-doctype-class
 # 	}
 # }
 doc_events = {
+	# an approved Discard Request moves stems to Grade B: their varieties show on the webstore
+	"Discard Request": {"on_submit": "upande_packhouse.quality_b.ensure_webstore_products_after_discard"},
 	"Stock Entry": {
 		"validate": [
 			# No legacy custom_farm / custom_business_unit mirror here — Stock
@@ -375,6 +384,8 @@ scheduler_events = {
 	# Safety net for not-found marks written by a path with no hook (Bucket Watchlist).
 	"hourly": [
 		"upande_packhouse.api.v2.rt_watchlist.hourly_sync",
+		# every variety with Quality B stock is listed on the webstore
+		"upande_packhouse.quality_b.ensure_webstore_products",
 		# Stock Visibility and Avails read the bucket cycle index; a migrate empties it, and building it takes
 		# 10-20 seconds that a person would otherwise wait out on the page.
 		"upande_packhouse.api.v2.core.bucket_cycle.warm",

@@ -246,6 +246,11 @@ def sales_order_price(doc, method=None):
 	pricing, so our per-length rate wins. Item Price is per stem → express per line UOM."""
 	if (doc.get("business_unit") or "") != "Roses":
 		return
+	from upande_packhouse.quality_b import is_quality_b
+
+	# a Quality B order is priced per stem by quality_b._set_price, not per length
+	if is_quality_b(doc):
+		return
 	price_list = _resolve_price_list(doc)
 	if not price_list:
 		return
