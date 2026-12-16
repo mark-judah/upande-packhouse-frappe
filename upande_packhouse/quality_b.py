@@ -271,6 +271,12 @@ def quality_b_teams():
 	}
 
 
+def webstore_submits_orders():
+	"""upande_webstore's `webstore_submits_orders` hook: Production Settings > Submit Webstore Orders When Placed --
+	the basket then offers only the order, as one that is submitted."""
+	return bool(cint(frappe.get_cached_doc("Production Settings").get("quality_b_auto_submit")))
+
+
 def after_insert(doc, method=None):
 	"""Sales Order after_insert: a Quality B order placed on the webstore is submitted -- its Grade B buckets
 	allocated, its pick lists made -- when Production Settings > Submit Webstore Orders When Placed is ticked.
