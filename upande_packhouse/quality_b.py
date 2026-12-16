@@ -101,8 +101,13 @@ def stem_price():
 
 def price_list():
 	"""Production Settings > Quality B Price List (a KES list): every webstore customer buys on it."""
+	# asked once per product on a storefront page: kept for the request
+	cached = getattr(frappe.local, "quality_b_price_list", False)
+	if cached is not False:
+		return cached
 	name = frappe.get_cached_doc("Production Settings").get("quality_b_price_list") or DEFAULT_PRICE_LIST
-	return name if frappe.db.exists("Price List", name) else None
+	frappe.local.quality_b_price_list = name if frappe.db.exists("Price List", name) else None
+	return frappe.local.quality_b_price_list
 
 
 def webstore_price_list(user=None):
