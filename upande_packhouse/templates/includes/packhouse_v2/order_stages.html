@@ -16,6 +16,8 @@
 .ow-an-bar{margin-top:auto;height:6px;border-radius:3px;background:rgba(10,10,10,.08);overflow:hidden}
 .ow-an-bar>div{height:100%;border-radius:3px;background:var(--ink)}
 .ow-an-grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px 16px;margin-top:2px}
+.ow-an-grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px 16px;margin-top:2px}
+.ow-an-stat small{display:block;margin-top:2px;font:500 11px var(--sans);color:var(--ink-mute);white-space:nowrap}
 .ow-an-stat span{display:block;font:500 10px var(--sans);letter-spacing:.06em;text-transform:uppercase;color:var(--ink-mute)}
 .ow-an-stat b{display:block;margin-top:2px;font:600 22px var(--sans);color:var(--ink);white-space:nowrap}
 .ow-an-total .ow-an-sub{margin-top:auto;padding-top:10px}
@@ -64,9 +66,15 @@ window.PHStages = (function () {
     out.total = { orders: new Set(all.map((l) => l.so)).size, customers: new Set(all.map((l) => l.customer)).size, lines: all.length };
     return out;
   }
-  function html(f) {
-    const stat = (label, v) => `<div class="ow-an-stat"><span>${label}</span><b>${v}</b></div>`;
-    const total = `<div class="ph-kpi ow-an-card ow-an-total">
+  // opts.compact: the Total orders card on one row -- orders, customers, boxes with their stems (Order Analysis)
+  function html(f, opts) {
+    const stat = (label, v, under) => `<div class="ow-an-stat"><span>${label}</span><b>${v}</b>${under ? `<small>${under}</small>` : ""}</div>`;
+    const total = opts && opts.compact
+      ? `<div class="ph-kpi ow-an-card ow-an-total">
+        <div class="ow-an-top"><span class="ph-kpi__label">Total orders</span></div>
+        <div class="ow-an-grid3">${stat("Orders", n(f.total.orders))}${stat("Customers", n(f.total.customers))}${stat("Boxes", n(f.demand.boxes), n(f.demand.stems) + " stems")}</div>
+      </div>`
+      : `<div class="ph-kpi ow-an-card ow-an-total">
         <div class="ow-an-top"><span class="ph-kpi__label">Total orders</span></div>
         <div class="ow-an-grid2">${stat("Orders", n(f.total.orders))}${stat("Customers", n(f.total.customers))}${stat("Order lines", n(f.total.lines))}${stat("Boxes", n(f.demand.boxes))}</div>
         <div class="ow-an-sub">${n(f.demand.stems)} stems ordered</div>

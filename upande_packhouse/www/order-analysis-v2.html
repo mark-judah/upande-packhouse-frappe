@@ -565,7 +565,7 @@
       .then((w) => {
         if (my !== seq) return;
         const rows = ((w && w.sections) || []).reduce((a, sec) => a.concat(sec.rows || []), []);
-        PH.set(PH.$("#oa-stages"), PHStages.html(PHStages.figures(rows)));
+        PH.set(PH.$("#oa-stages"), PHStages.html(PHStages.figures(rows), { compact: true }));
       })
       .catch((e) => { if (my === seq) PH.error("#oa-stages", e.message, () => load()); });
     return PH.call(API, { from_date: s.from, to_date: s.to, region: s.region, farm: s.farm, order_kind: s.kind })
