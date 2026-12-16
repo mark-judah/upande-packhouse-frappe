@@ -100,7 +100,7 @@ window.PHStages = (function () {
         const pa = p, pt = p == null ? null : 100 - p;
         const half = (label, boxes, stems, pct) => `<div class="ow-an-stat"><span>${label}</span><b>${n(boxes)}<small class="ow-an-of"> ${pct == null ? "—" : pct + "%"}</small></b><small>boxes · ${n(stems)} stems</small></div>`;
         return `<div class="ph-kpi ow-an-card" data-stage="${k}">
-        <div class="ow-an-top"><span class="ph-kpi__label">Allocated</span><span class="ow-an-pct">${n(base.boxes)}<small>${STEPS.find(([x]) => x === prevK)[1].toLowerCase()} boxes</small></span></div>
+        <div class="ow-an-top"><span class="ph-kpi__label">Allocated</span><span class="ow-an-pct">${pa == null ? "—" : pa + "%"}<small>of ${STEPS.find(([x]) => x === prevK)[1].toLowerCase()}</small></span></div>
         <div class="ow-an-grid2 ow-an-split">${half("Allocated", f[k].boxes, f[k].stems, pa)}${half("To allocate", tb, ts, pt)}</div>
         <div class="ow-an-bar"><div style="width:${Math.min(100, pa || 0)}%"></div></div>
       </div>`;
