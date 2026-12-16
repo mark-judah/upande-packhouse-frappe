@@ -258,7 +258,7 @@
     const bySqm = rows.filter((r) => r.revenue_per_sqm != null).sort((a, b) => b.revenue_per_sqm - a.revenue_per_sqm).slice(0, 15);
     if (!bySqm.length) PH.set("#c-sqm", '<div class="ph-empty">No greenhouse area for these varieties</div>');
     else PH.chart("#c-sqm", {
-      type: "bar", labels: bySqm.map((r) => r.variety),
+      type: "bar", labels: bySqm.map((r) => r.variety), labelAngle: 45, yFormat: (v) => "$" + Number(v).toFixed(2),
       series: [{ label: "Revenue / m² (USD)", data: bySqm.map((r) => Math.round(r.revenue_per_sqm * 100) / 100), color: PH.statusColor.good }],
     });
   }
