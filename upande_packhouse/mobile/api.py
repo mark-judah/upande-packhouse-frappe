@@ -4125,8 +4125,12 @@ def _issued_cap_error(opl_name, packed, incoming):
 	"""Why packing `incoming` more stems on `opl_name` (with `packed` already on it) is
 	refused, or None: an order sent to packing before all of it was issued (Pack While
 	Waiting) packs only the full boxes its issued buckets fill (_issued_full_boxes); one
-	sent before it was fully allocated (Allow Partial Packing) packs complete boxes only."""
-	cap = _issued_stems([opl_name]).get(opl_name)
+	sent before it was fully allocated (Allow Partial Packing) packs complete boxes only. A mixed box or
+	bunch split over several pick lists of the order counts them all: what is issued and packed on each."""
+	siblings = _mix_siblings(opl_name)
+	if len(siblings) > 1:
+		packed = flt(packed) + _packed_on([o for o in siblings if o != opl_name])
+	cap = _mix_cap(siblings)
 	# a straight pick list with every stem issued is in the packer's hands, whatever the allocation rows
 	# say (a mixed box or bunch still waits for its other lines)
 	if (
@@ -4150,6 +4154,58 @@ def _issued_cap_error(opl_name, packed, incoming):
 	).format(int(min(stems, cap["issued"])), boxes)
 
 
+def _mix_siblings(opl_name):
+	"""`opl_name` and every other live pick list of its order in the same mix (or bunch) group: one mixed box or
+	bunch whose lines were released on more than one pick list. Just `opl_name` for a straight pick list."""
+	opl = frappe.db.get_value(
+		"Order Pick List", opl_name, ["sales_order", "mix_group", "bunch_group"], as_dict=True
+	)
+	if not opl or not opl.sales_order or not (opl.mix_group or opl.bunch_group):
+		return [opl_name]
+	field = "mix_group" if opl.mix_group else "bunch_group"
+	others = frappe.get_all(
+		"Order Pick List",
+		filters={
+			"sales_order": opl.sales_order,
+			field: opl.mix_group or opl.bunch_group,
+			"docstatus": ["!=", 2],
+			"name": ["!=", opl_name],
+		},
+		pluck="name",
+		order_by="name",
+	)
+	return [opl_name, *others]
+
+
+def _mix_cap(opl_names):
+	"""_issued_stems of the pick lists together: {issued, total, ...} summed, or None when none has bucket rows."""
+	caps = [c for c in _issued_stems(opl_names).values() if c]
+	if not caps:
+		return None
+	issued = sum(c["issued"] for c in caps)
+	total = sum(c["total"] for c in caps)
+	return {
+		"issued": issued,
+		"total": total,
+		"pct": round(100.0 * issued / total) if total else 0,
+		"moving": sum(c["moving"] for c in caps),
+	}
+
+
+def _packed_on(opl_names):
+	"""Stems packed on the pick lists' Farm Pack Lists."""
+	if not opl_names:
+		return 0.0
+	return flt(
+		frappe.db.sql(
+			"""SELECT SUM(i.stock_qty) FROM `tabFarm Packlist Item` i
+			JOIN `tabFarm Pack List` f ON f.name = i.parent
+			WHERE f.order_pick_list IN %(o)s AND f.docstatus < 2""",
+			{"o": tuple(opl_names)},
+		)[0][0]
+	)
+
+
 def _issued_full_boxes(opl_name):
 	"""(boxes, stems) of `opl_name` that may be packed from what is issued: per order line, the full
 	boxes (its pack rate) its issued stems fill, and all of it once the line's buckets on this pick list
@@ -4165,9 +4221,14 @@ def _issued_full_boxes(opl_name):
 	if not opl:
 		return 0, 0.0
 	on_pick = {}
+	# a mixed box or bunch split over several pick lists of the order: the rows of them all
 	for r in frappe.get_all(
 		"Pick List Item",
-		filters={"parent": opl_name, "parenttype": "Order Pick List", "bucket": ["is", "set"]},
+		filters={
+			"parent": ["in", _mix_siblings(opl_name)],
+			"parenttype": "Order Pick List",
+			"bucket": ["is", "set"],
+		},
 		fields=["sales_order_item", "stock_qty", "issued", "not_found"],
 	):
 		if not r.sales_order_item or cint(r.not_found):
