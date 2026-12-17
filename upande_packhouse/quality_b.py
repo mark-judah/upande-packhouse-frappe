@@ -44,9 +44,8 @@ def before_validate(doc, method=None):
 		doc.custom_delivery_point = DELIVERY_POINT
 	if doc.meta.has_field("custom_order_name") and not doc.get("custom_order_name"):
 		doc.custom_order_name = "QB {0}".format(doc.customer_name or doc.customer or "")
-	# picked and packed in bunches, like every export order: each line in its item's bunch unit (Bunch (10) =
-	# 10 stems), its stems rounded up to whole bunches, priced per bunch -- a line the webstore made has no
-	# unit yet, so its quantity is stems
+	# sold in the stems the customer ordered, never rounded to bunches: each line in the item's stock unit (stems),
+	# priced per stem -- a line changed on the desk to a bunch unit goes back to its stems
 	for line in doc.items:
 		if not line.item_code:
 			continue
@@ -57,18 +56,16 @@ def before_validate(doc, method=None):
 		else:
 			old_factor = 1
 			stems = flt(line.qty)
-		uom, factor = _bunch_uom(line.item_code, stock_uom)
-		bunches = -(-cint(stems) // cint(factor)) if factor > 1 else stems
 		for field in ("rate", "price_list_rate"):
 			if flt(line.get(field)):
-				setattr(line, field, flt(line.get(field)) / old_factor * factor)
+				setattr(line, field, flt(line.get(field)) / old_factor)
 		line.stock_uom = stock_uom
-		line.uom = uom
-		line.conversion_factor = factor
-		line.qty = bunches
-		line.stock_qty = bunches * factor
-		# what allocation may take for the line: its whole bunches, not the stems before rounding
-		line.custom_ordered_quantity = bunches * factor
+		line.uom = stock_uom
+		line.conversion_factor = 1
+		line.qty = stems
+		line.stock_qty = stems
+		# what allocation may take for the line: the stems ordered
+		line.custom_ordered_quantity = stems
 	_set_price(doc)
 	# not boxed for export: a line with no packrate is one pack holding all its stems
 	for line in doc.items:
@@ -239,7 +236,7 @@ def on_submit(doc, method=None):
 	choose_sales_farm(doc)
 	make_pick_lists(doc)
 	# the webstore sells from shelf_stock: what this order took is gone
-	frappe.cache.delete_value(SHELF_STOCK_KEY)
+	forget_shelf_stock()
 
 
 #: The location whose sales farms pack Quality B orders (Kapkolia and the farms trucking to it). Karen is left out
@@ -398,14 +395,14 @@ def _merge_submitted(doc, rows):
 		)
 	new_rows = []
 	for row in new:
-		stock_uom = frappe.db.get_value("Item", row["item_code"], "stock_uom")
-		uom, factor = _bunch_uom(row["item_code"], stock_uom)
+		uom = frappe.db.get_value("Item", row["item_code"], "stock_uom")
+		factor = 1
 		new_rows.append((row, factor))
 		trans.append(
 			{
 				"item_code": row["item_code"],
 				"qty": _bunches(row["qty"], factor),
-				"rate": stem_price() * flt(factor),
+				"rate": stem_price(),
 				"uom": uom,
 				"conversion_factor": flt(factor),
 				"delivery_date": str(doc.delivery_date),
@@ -675,6 +672,19 @@ def shelf_stock(delivery_date=None):
 			if left >= days:
 				stock[variety] += stems
 	return dict(stock)
+
+
+def forget_shelf_stock(doc=None, method=None):
+	"""The webstore's stock is read afresh: an order, a hold, a shelf or a discard changed it. Cleared now and again
+	once the change is committed, so a storefront page read in between cannot keep the old figure for a minute."""
+	frappe.local.quality_b_shelf_stock = None
+	frappe.cache.delete_value(SHELF_STOCK_KEY)
+	frappe.db.after_commit.add(_drop_shelf_stock_cache)
+
+
+def _drop_shelf_stock_cache():
+	frappe.local.quality_b_shelf_stock = None
+	frappe.cache.delete_value(SHELF_STOCK_KEY)
 
 
 def shelf_life_stock():
