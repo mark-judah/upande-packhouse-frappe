@@ -418,8 +418,16 @@ class TestRelease(IntegrationTestCase):
 		out = st.transfers(q=r.bucket_id)
 		self.assertIn(r.sales_order, {o["sales_order"] for o in out["orders"]})
 		plan = st.release_plan(kind="transfers")
+		# a transfer on its way is released once shelved at the sales farm, not now
 		self.assertEqual(
-			plan["lines"], len({(x.sales_order_item, x.bucket_id, x.length or "") for x in rows})
+			plan["lines"],
+			len(
+				{
+					(x.sales_order_item, x.bucket_id, x.length or "")
+					for x in rows
+					if x.state not in st.ON_ITS_WAY
+				}
+			),
 		)
 
 	def test_release_needs_confirmation_and_a_sales_role(self):
