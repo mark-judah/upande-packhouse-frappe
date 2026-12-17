@@ -60,7 +60,9 @@ def loop_tag_logo():
 	if frappe.db.exists("File", {"file_url": url}):
 		return url
 	path = frappe.get_app_path("upande_packhouse", "public", "images", LOOP_TAG_LOGO_FILE)
-	with open(path, "rb") as fh:
+	with open(
+		path, "rb"
+	) as fh:  # nosemgrep: frappe-security-file-traversal -- the app's own image, a fixed path
 		content = fh.read()
 	doc = frappe.get_doc(
 		{"doctype": "File", "file_name": LOOP_TAG_LOGO_FILE, "is_private": 0, "content": content}
