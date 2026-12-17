@@ -299,17 +299,24 @@ def _match(receipts, shelvings, elsewhere=None):
 		any_farm[s.bucket_id.upper()].append(s)
 	for v in list(logs.values()) + list(any_farm.values()):
 		v.sort(key=lambda s: s.shelved_on)
-	nxt = {}
+	nxt, prev = {}, {}
 	by_key = defaultdict(list)
+	by_bucket = defaultdict(list)
 	harvests = defaultdict(list)  # bucket -> receipt times from a harvest, at any farm: a new cycle each
 	for r in receipts:
 		by_key[(r["bucket"].upper(), r["farm"])].append(r)
+		by_bucket[r["bucket"].upper()].append(r)
 		if r.get("source") == "Receiving":
 			harvests[r["bucket"].upper()].append(r["at"])
 	for v in by_key.values():
 		v.sort(key=lambda r: r["at"])
 		for i, r in enumerate(v):
 			nxt[id(r)] = v[i + 1]["at"] if i + 1 < len(v) else None
+	for v in by_bucket.values():
+		# the bucket's receipt before this one, at any farm
+		v.sort(key=lambda r: r["at"])
+		for i, r in enumerate(v):
+			prev[id(r)] = v[i - 1]["at"] if i else None
 	for r in receipts:
 		end = r["at"] + WINDOW
 		if nxt[id(r)] and nxt[id(r)] < end:
@@ -319,6 +326,18 @@ def _match(receipts, shelvings, elsewhere=None):
 			(s for s in logs.get((key, r["farm"]), []) if r["at"] - EARLY <= s.shelved_on < end),
 			None,
 		)
+		since = prev[id(r)] or (r["at"] - WINDOW if r.get("source") == "Remote Transfers" else None)
+		if not r["shelving"] and since:
+			# shelved here before its arrival was posted (a truck's arrival leg posted only when the bucket was
+			# issued): a shelving in this cold room since the bucket's receipt before this one, shelved at once
+			r["shelving"] = next(
+				(
+					s
+					for s in reversed(logs.get((key, r["farm"]), []))
+					if since < s.shelved_on < r["at"] - EARLY
+				),
+				None,
+			)
 		r["shelved_at"] = None
 		if r["shelving"]:
 			r["minutes"] = max(int((r["shelving"].shelved_on - r["at"]).total_seconds() // 60), 0)
