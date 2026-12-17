@@ -36,3 +36,4 @@ upande_packhouse.patches.seed_airport_trucks
 upande_packhouse.patches.quality_b_team
 upande_packhouse.patches.bundle_stems_defaults
 upande_packhouse.patches.loop_tag_readable_logo
+upande_packhouse.patches.whole_total_stems

@@ -15,7 +15,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint, flt
 
-from upande_packhouse import stock_movement
+from upande_packhouse import shelving_fill, stock_movement
 from upande_packhouse.item_groups import crop_name, hs_code, packing_groups
 from upande_packhouse.packing_guide import _group_key as _packing_guide_group_key
 
@@ -3032,7 +3032,7 @@ def fetchLoadingData():
 					boxes_by_group.setdefault(group, set()).add(row.box_number)
 				boxes_allocated = sum(len(nums) for nums in boxes_by_group.values())
 			else:
-				total_stems = int(opl.custom_total_stems or 0)
+				total_stems = round(flt(opl.custom_total_stems))
 				packrate_data = frappe.get_all(
 					"Pick List Item", filters={"parent": opl_name}, fields=["packrate"], limit_page_length=1
 				)
@@ -6161,6 +6161,38 @@ def _round_issue_to_bundles(bucket_id, sale_order_item, issued_by_variety, shelf
 		issued_by_variety[key] = max(qty, min(bundles.rounded(qty, bundle), room))
 
 
+def _bucket_farm(bucket_id):
+	"""The farm a bucket is at: its allocation record's, else its latest receipt's cold store's."""
+	farm = frappe.db.get_value("Bucket Allocation Status", {"bucket_id": bucket_id}, "farm")
+	if not farm:
+		store = frappe.db.sql(
+			"""SELECT sed.t_warehouse FROM `tabStock Entry` se JOIN `tabStock Entry Detail` sed ON sed.parent = se.name
+			WHERE se.custom_bucket_id = %s AND se.docstatus = 1 AND se.stock_entry_type IN ('Receiving', 'Late Receipt')
+			ORDER BY se.creation DESC LIMIT 1""",
+			bucket_id,
+		)
+		farm = store[0][0].split(" ", 1)[0] if store and store[0][0] else ""
+	return farm or "its farm"
+
+
+def _issue_over_fill(bucket_id, sale_order_item, opl_name):
+	"""shelving_fill.over_issue for the stems this scan would issue: the line's unissued pick rows of the bucket."""
+	wanted = {}
+	for item_code, qty in frappe.db.sql(
+		"""SELECT item_code, SUM(stock_qty) FROM `tabPick List Item`
+		WHERE bucket = %(bucket)s AND parenttype = 'Order Pick List' AND IFNULL(issued, 0) = 0
+		  AND %(soi)s IN (COALESCE(custom_sale_order_item, ''), COALESCE(sales_order_item, ''))
+		  AND (%(opl)s IS NULL OR parent = %(opl)s OR parent IN (
+				SELECT name FROM `tabOrder Pick List` WHERE docstatus = 1
+			))
+		GROUP BY item_code""",
+		{"bucket": bucket_id, "soi": sale_order_item, "opl": opl_name or None},
+	):
+		if item_code:
+			wanted[item_code] = flt(qty)
+	return shelving_fill.over_issue(bucket_id, wanted) if wanted else None
+
+
 def _issue_bucket_once():
 	try:
 		# Get payload from request
@@ -6249,7 +6281,7 @@ def _issue_bucket_once():
 			from upande_packhouse.quality_b import is_quality_b_opl
 
 			frappe.response.message = (
-				f"Bucket {bucket_id} is waiting for transfer from {waiting[0][0] or 'its farm'}. "
+				f"Bucket {bucket_id} is waiting for transfer from {waiting[0][0] or _bucket_farm(bucket_id)}. "
 				+ (
 					"Mark it arrived, then scan it."
 					if is_quality_b_opl(opl_name)
@@ -6260,7 +6292,7 @@ def _issue_bucket_once():
 			frappe.response.data = {
 				"status": "waiting_transfer",
 				"bucket_id": bucket_id,
-				"farm": waiting[0][0],
+				"farm": waiting[0][0] or _bucket_farm(bucket_id),
 			}
 		else:
 			# -------------------------------
@@ -6348,6 +6380,11 @@ def _issue_bucket_once():
 						"requested_issued_to": sale_order_item,
 						"status": "already_issued",
 					}
+				elif over := _issue_over_fill(bucket_id, sale_order_item, opl_name):
+					# stems already issued or discarded: shelved again from an old receipt, they are not in the bucket
+					frappe.response.message = over
+					frappe.response.http_status_code = 409
+					frappe.response.data = {"bucket_id": bucket_id, "status": "nothing_left"}
 				else:
 					# -------------------------------
 					# Issue bucket (update Stock Entry)
@@ -7210,6 +7247,14 @@ def shelveBucket():
 		}
 		return
 
+	# What is still in the bucket: each variety at each length it was received at, less what left it since
+	fill = [
+		r for r in shelving_fill.fill_rows(bucket_id, receiving_doc) if r["qty"] > shelving_fill.TOLERANCE
+	]
+	if not fill:
+		_fail("nothing_left", shelving_fill.nothing_left_message(bucket_id, receiving_doc))
+		return
+
 	# A shelf belongs to its farm: shelving onto it counts at THAT farm, whatever the
 	# app is set to; the correction is recorded. Except a bucket already on its way
 	# from the app's own (remote) farm: the person is still there, so a sales-farm
@@ -7290,7 +7335,7 @@ def shelveBucket():
 		frappe.log_error("Record planned load on arrival failed", frappe.get_traceback())
 	_shelve_update_transit_status(bucket_id, shelf_id, farm, result)
 
-	# ── SHELVE: one Shelf Item per received variety ──────────────────────────
+	# ── SHELVE: one Shelf Item per variety and stem length still in the bucket ──
 	stem_length = receiving_doc.get("custom_stem_length")
 	variety = receiving_doc.items[0].item_code if receiving_doc.items else None
 	origin_greenhouse = receiving_doc.items[0].s_warehouse if receiving_doc.items else None
@@ -7298,22 +7343,10 @@ def shelveBucket():
 		shelf_doc.farm = farm
 	total_qty = 0
 	new_items = []
-	# A Receiving entry can carry several rows for the SAME variety (one per
-	# Harvesting scan of the bucket). Shelving must still produce ONE Shelf
-	# Item per variety: every availability read joins Bucket Allocation Status
-	# per row, so two rows for one variety would each have the whole allocation
-	# subtracted and the allocation page would show negative stock.
-	merged = {}
-	for ri in receiving_doc.items:
-		key = ri.item_code
-		if key not in merged:
-			merged[key] = {
-				"item_code": ri.item_code,
-				"qty": 0,
-				"s_warehouse": ri.s_warehouse,
-				"t_warehouse": ri.t_warehouse,
-			}
-		merged[key]["qty"] += ri.qty or 0
+	# A Receiving entry carries a row per Harvesting scan: one Shelf Item per variety
+	# and length (fill_rows merges them), as every availability read joins Bucket
+	# Allocation Status per row.
+	merged = {(r["item_code"], r["stem_length"]): r for r in fill}
 	# Same stock rule as createShelvingEntry: shelving at the farm the route lands on
 	# (Kapkolia) posts the Remote Transfers leg and the shelf row gets that warehouse;
 	# shelving at the bucket's own remote farm moves nothing.
@@ -7327,7 +7360,7 @@ def shelveBucket():
 			source_warehouse=_grade_b_warehouse(bucket_id, ri["item_code"]) or ri["t_warehouse"],
 			business_unit="Roses",
 			farm=farm,
-			stem_length=stem_length,
+			stem_length=ri["stem_length"] or stem_length,
 		)
 		ri["t_warehouse"] = arrival["warehouse"]
 		at_arrival = at_arrival or arrival.get("at_arrival", False)
@@ -7336,7 +7369,7 @@ def shelveBucket():
 		new_item.bucket_id = bucket_id
 		new_item.variety = ri["item_code"]
 		new_item.date_added = frappe.utils.now_datetime()
-		new_item.stem_length = stem_length
+		new_item.stem_length = ri["stem_length"] or stem_length
 		new_item.stem_qty = ri["qty"]
 		new_item.greenhouse = ri["s_warehouse"]
 		new_item.warehouse = ri["t_warehouse"]

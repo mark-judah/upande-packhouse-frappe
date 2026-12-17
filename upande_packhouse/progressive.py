@@ -31,6 +31,8 @@ ROW_FIELDS = (
 	"not_found",
 	"issued",
 	"arrived_at",
+	"farm",
+	"source_warehouse",
 )
 
 
@@ -55,7 +57,8 @@ def waiting_reason(row):
 	if cint(row.get("loaded_in_trolley")) and not cint(row.get("shelved")):
 		return _("loaded, not shelved")
 	if cint(row.get("awaiting_transfer")):
-		return _("awaiting transfer")
+		farm = row.get("farm") or (row.get("source_warehouse") or "").split(" ", 1)[0]
+		return _("awaiting transfer from {0}").format(farm) if farm else _("awaiting transfer")
 	return ""
 
 
