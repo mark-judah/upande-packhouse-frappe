@@ -31,6 +31,27 @@ class TestShelvingMatch(TestCase):
 		)
 		self.assertEqual(r["minutes"], 40)
 
+	def test_shelved_before_its_truck_arrival_was_posted(self):
+		# Q5ZWOC: received at Torongo, shelved at Kapkolia 09:59, its arrival leg posted only at the issue, 11:31
+		origin = receipt("Q5ZWOC", "Torongo", T0)
+		arrival = dict(
+			receipt("Q5ZWOC", "Kapkolia", T0 + timedelta(hours=3, minutes=31)), source="Remote Transfers"
+		)
+		sp._match([origin, arrival], [shelving("Q5ZWOC", "Kapkolia", T0 + timedelta(hours=1, minutes=59))])
+		self.assertIsNotNone(arrival["shelving"])
+		self.assertEqual(arrival["minutes"], 0)
+
+	def test_a_truck_arrival_whose_origin_receipt_is_out_of_range(self):
+		arrival = dict(receipt("Q5ZWOC", "Kapkolia", T0 + timedelta(hours=3)), source="Remote Transfers")
+		sp._match([arrival], [shelving("Q5ZWOC", "Kapkolia", T0 + timedelta(hours=1))])
+		self.assertEqual(arrival["minutes"], 0)
+
+	def test_never_a_shelving_from_before_its_previous_receipt(self):
+		first = receipt("B1", "Kapkolia", T0)
+		second = receipt("B1", "Kapkolia", T0 + timedelta(days=1))
+		sp._match([first, second], [shelving("B1", "Kapkolia", T0 - timedelta(hours=2))])
+		self.assertIsNone(second["shelving"])
+
 	def test_scan_just_before_the_receipt_counts_as_on_time(self):
 		r = receipt("B1", "Kapkolia", T0)
 		sp._match([r], [shelving("B1", "Kapkolia", T0 - timedelta(minutes=10))])

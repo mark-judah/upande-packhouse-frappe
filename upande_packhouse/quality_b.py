@@ -1543,7 +1543,9 @@ def release_export_stock(sales_order: str, confirm: int = 0):
 		total = frappe.db.sql(
 			"SELECT COALESCE(SUM(stock_qty), 0) FROM `tabPick List Item` WHERE parent = %s", opl
 		)[0][0]
-		frappe.db.set_value("Order Pick List", opl, "custom_total_stems", total, update_modified=False)
+		frappe.db.set_value(
+			"Order Pick List", opl, "custom_total_stems", str(round(flt(total))), update_modified=False
+		)
 		frappe.get_doc("Order Pick List", opl).add_comment(
 			"Info", f"Export buckets given back: their rows moved to {opl}{DETACHED}."
 		)

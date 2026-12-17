@@ -57,3 +57,38 @@ class UnitTestCompleteShortReleases(UnitTestCase):
 			out = api.completeOplShort("OPL-1")
 		self.assertTrue(out["success"])
 		release.assert_called_once_with(["R1"], "completed short")
+
+
+class UnitTestNotFoundNeverBackToAllocation(UnitTestCase):
+	"""Completing short lets the missing bucket's allocation go; the order line is never allocated again."""
+
+	def test_the_line_stays_as_it_is(self):
+		from upande_packhouse import allocation_plan
+
+		row = frappe._dict(
+			name="R1",
+			parent="OPL-1",
+			bucket="W",
+			item_code="Wham",
+			stem_length="52cm",
+			stock_qty=100,
+			sales_order_item="SOI-1",
+		)
+		bas = MagicMock(bucket_allocations=[frappe._dict(sales_order_item="SOI-1", cancelled=0, issued=0)])
+		bas.flags = frappe._dict()
+		with (
+			patch.object(allocation_plan.frappe, "get_all", side_effect=[[row], ["BAS-W"]]),
+			patch.object(allocation_plan.frappe, "get_doc", return_value=bas),
+			patch.object(allocation_plan.frappe.db, "set_value") as set_value,
+			patch.object(allocation_plan.frappe.db, "get_value", return_value="SO-1"),
+			patch.object(allocation_plan, "resync_fulfilment") as resync,
+			patch(
+				"upande_packhouse.upande_packhouse.page.sales_allocation.sales_allocation.recompute_bas_quantities",
+				return_value=True,
+			),
+			patch("upande_packhouse.allocation_log.log"),
+		):
+			allocation_plan.release_not_found(["R1"], "completed short")
+		self.assertEqual(bas.bucket_allocations[0].cancelled, 1)
+		set_value.assert_not_called()
+		resync.assert_not_called()

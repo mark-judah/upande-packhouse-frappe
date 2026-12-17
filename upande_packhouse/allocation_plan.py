@@ -1129,10 +1129,9 @@ def _confirm_line(doc, row, main):
 
 
 def release_not_found(pick_rows, why="Not found"):
-	"""Pick rows just reported not found with nothing replacing them: their line's unissued allocation of the
-	bucket (at any length) is cancelled, the line is no longer fully allocated and its plan's fulfilment is
-	recounted, so the stems show as still to allocate and the next allocation takes another bucket. The rows
-	stay on the pick list, marked not found; a replacement found later repoints them as before. Returns the
+	"""Pick rows of an order completed short without their not-found buckets: the line's unissued allocation of
+	each bucket (at any length) is cancelled, so the missing bucket is held for nothing if it turns up. The line
+	never goes back to allocation: a not-found bucket is replaced, or the order goes short by it. Returns the
 	lines released."""
 	if not pick_rows:
 		return []
@@ -1165,13 +1164,11 @@ def release_not_found(pick_rows, why="Not found"):
 				bas.save(ignore_permissions=True)
 		lines.setdefault(r.sales_order_item, []).append(r)
 	for soi, rs in lines.items():
-		frappe.db.set_value("Sales Order Item", soi, "custom_fully_allocated", 0, update_modified=False)
-		resync_fulfilment(soi)
 		from upande_packhouse.allocation_log import log
 
 		log(
 			"Bucket unallocated",
-			"{0}: {1} stems of {2} released ({3}), to allocate again".format(
+			"{0}: {1} stems of {2} released ({3}), the order goes short by them".format(
 				rs[0].item_code,
 				int(sum(flt(r.stock_qty) for r in rs)),
 				", ".join(sorted({r.bucket for r in rs})),

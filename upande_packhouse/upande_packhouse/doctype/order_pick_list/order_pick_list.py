@@ -4,11 +4,13 @@
 import frappe
 from frappe import _
 from frappe.model.document import Document
+from frappe.utils import flt
 
 
 class OrderPickList(Document):
 	def validate(self):
 		self.total_boxes = count_boxes(self)
+		self.custom_total_stems = whole_stems(self.get("custom_total_stems"))
 		# a Quality B order's pick list is Quality B from the start: it packs as it comes, no full-box gates
 		if (
 			not self.get("quality_b")
@@ -16,6 +18,9 @@ class OrderPickList(Document):
 			and frappe.db.get_value("Sales Order", self.sales_order, "order_type") == "Shopping Cart"
 		):
 			self.quality_b = 1
+
+	def before_update_after_submit(self):
+		self.custom_total_stems = whole_stems(self.get("custom_total_stems"))
 
 	def before_submit(self):
 		# Doctype-level backstop: every programmatic path that submits an OPL
@@ -86,3 +91,10 @@ def count_boxes(opl):
 	if not boxes:
 		boxes = {r.custom_box_id for r in opl.get("table_ytkc") or [] if r.custom_box_id}
 	return len(boxes)
+
+
+def whole_stems(value):
+	"""Total Stems is a text field: always a whole number ("260"), never "260.000000000"."""
+	if value in (None, ""):
+		return value
+	return str(round(flt(value)))

@@ -167,7 +167,8 @@ def drop_allocation_and_pick_rows(sales_order_item, bucket_id):
 		_reindex_opl_rows(opl)
 		frappe.db.sql(
 			"UPDATE `tabOrder Pick List` SET custom_total_stems = "
-			"(SELECT COALESCE(SUM(stock_qty), 0) FROM `tabPick List Item` WHERE parent = %(o)s), modified = NOW() "
+			"(SELECT CAST(ROUND(COALESCE(SUM(stock_qty), 0)) AS CHAR) FROM `tabPick List Item` WHERE parent = %(o)s), "
+			"modified = NOW() "
 			"WHERE name = %(o)s",
 			{"o": opl},
 		)

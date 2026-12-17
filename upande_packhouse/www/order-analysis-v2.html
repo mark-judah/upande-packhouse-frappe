@@ -41,6 +41,7 @@
   <div class="ph-card__head">
     <div class="ph-pills" id="f-view" aria-label="View">
       <button data-value="variety">By variety</button>
+      <button data-value="top">Top ordered</button>
       <button data-value="length">By stem length</button>
       <button data-value="opl">By OPL</button>
       <button data-value="customers">By customer</button>
@@ -56,6 +57,11 @@
   .oa-v{display:inline-flex;align-items:center;gap:var(--sp-2)}
   .oa-dot{width:10px;height:10px;border-radius:50%;border:1px solid var(--hairline-2);flex:none}
   .oa-short{color:var(--bad);font-weight:600}
+  .oa-top td:nth-child(3){min-width:180px}
+  .oa-topbar{display:inline-block;vertical-align:middle;width:90px;height:8px;margin-right:var(--sp-2);border-radius:4px;background:var(--hairline);overflow:hidden}
+  .oa-topbar span{display:block;height:100%;background:var(--accent)}
+  .oa-tls{white-space:normal}
+  .oa-tl{display:inline-block;margin-right:var(--sp-3);white-space:nowrap}
   .oa-pivot .oa-g{border-left:1px solid var(--hairline-2)}
   .oa-pivot .oa-lh{text-align:center}
   .oa-pivot .oa-none{color:var(--ink-3)}
@@ -272,13 +278,14 @@
   paintWeek();
   // the table's own pick: a variety (By variety), a stem length (By stem length), a customer (By OPL, By customer),
   // from what the table holds
-  const PICK = { variety: ["q", "All varieties"], length: ["len", "All lengths"], opl: ["cust", "All customers"], customers: ["cust", "All customers"] };
+  const PICK = { variety: ["q", "All varieties"], length: ["len", "All lengths"], top: ["len", "All lengths"], opl: ["cust", "All customers"], customers: ["cust", "All customers"] };
   const pickEl = PH.$("#t-pick");
   const lenSort = (a, b) => (parseInt(String(a).replace(/\D/g, ""), 10) || 0) - (parseInt(String(b).replace(/\D/g, ""), 10) || 0);
   function pickItems(view) {
     if (!data) return [];
     if (view === "variety") return [...new Set(data.rows.map((r) => r.variety).filter(Boolean))].sort();
     if (view === "length") return [...new Set(data.rows.map((r) => r.length).filter(Boolean))].sort(lenSort);
+    if (view === "top") return [...new Set((data.order_lines || []).map((l) => l.length).filter(Boolean))].sort(lenSort);
     if (view === "opl") return [...new Set((data.opls || []).map((o) => o.customer).filter(Boolean))].sort();
     return [...new Set((custCache[st.get("kind") || ""] || []).flatMap((v) => v.customers.map((c) => c.customer)).filter(Boolean))].sort();
   }
@@ -395,6 +402,43 @@
       <thead><tr>${supplyHead("Variety")}</tr></thead>
       <tbody>${body}</tbody>
       <tfoot>${supplyRow("Total", total)}</tfoot>
+    </table></div>`);
+    el.querySelectorAll("tr[data-v]").forEach((tr) => tr.addEventListener("click", () => openVariety(tr.dataset.v)));
+  }
+
+  // every order line's ordered stems, whatever is allocated, issued or delivered of it, per variety, most first;
+  // a stem length picked keeps to its lines
+  function topOrdered() {
+    const len = st.get("len") || "";
+    const by = new Map();
+    ((data && data.order_lines) || []).filter((l) => !len || (l.length || "") === len).forEach((l) => {
+      const v = by.get(l.variety) || { variety: l.variety, stems: 0, lines: 0, orders: new Set(), customers: new Set(), lengths: new Map() };
+      v.stems += l.stems || 0;
+      v.lines += 1;
+      if (l.sales_order) v.orders.add(l.sales_order);
+      if (l.customer) v.customers.add(l.customer);
+      v.lengths.set(l.length || "", (v.lengths.get(l.length || "") || 0) + (l.stems || 0));
+      by.set(l.variety, v);
+    });
+    const total = [...by.values()].reduce((a, v) => a + v.stems, 0);
+    return [...by.values()].filter((v) => v.stems > 0).sort((a, b) => b.stems - a.stems || a.variety.localeCompare(b.variety)).map((v, i) => ({
+      rank: i + 1, variety: v.variety, stems: v.stems, share: total ? (v.stems / total) * 100 : 0, lines: v.lines, orders: v.orders.size, customers: v.customers.size,
+      lengths: [...v.lengths.entries()].sort((a, b) => b[1] - a[1]).map(([length, stems]) => ({ length, stems })),
+    }));
+  }
+  function renderTop() {
+    const el = PH.$("#t-view");
+    const list = topOrdered();
+    if (!list.length) return PH.empty(el, "No orders", "Nothing ordered for these dates.");
+    const top = list[0].stems || 1;
+    const lens = (v) => v.lengths.map((x) => `<span class="oa-tl"><span class="oa-len">${PH.esc(x.length || "No length")}</span> ${n(x.stems)}</span>`).join("");
+    const sum = (k) => list.reduce((a, v) => a + v[k], 0);
+    PH.set(el, `<div class="ph-table-wrap"><table class="ph-table ph-table--compact oa-pivot oa-top">
+      <thead><tr><th>#</th><th>Variety</th><th>Ordered stems</th><th>Share</th><th>Orders</th><th>Customers</th><th>Lines</th><th>Stem lengths</th></tr></thead>
+      <tbody>${list.map((v) => `<tr data-v="${PH.esc(v.variety)}"><td>${v.rank}</td><td><span class="oa-v">${dot(v.variety)}${PH.esc(v.variety || "—")}</span></td>`
+        + `<td><span class="oa-topbar"><span style="width:${((v.stems / top) * 100).toFixed(1)}%"></span></span><b>${n(v.stems)}</b></td>`
+        + `<td>${v.share.toFixed(1)}%</td><td>${n(v.orders)}</td><td>${n(v.customers)}</td><td>${n(v.lines)}</td><td class="oa-tls">${lens(v)}</td></tr>`).join("")}</tbody>
+      <tfoot><tr><td colspan="2">Total · ${PH.fmt.plural(list.length, "variety", "varieties")}</td><td>${n(sum("stems"))}</td><td>100%</td><td>${n(new Set((data.order_lines || []).filter((l) => !st.get("len") || (l.length || "") === st.get("len")).map((l) => l.sales_order)).size)}</td><td></td><td>${n(sum("lines"))}</td><td></td></tr></tfoot>
     </table></div>`);
     el.querySelectorAll("tr[data-v]").forEach((tr) => tr.addEventListener("click", () => openVariety(tr.dataset.v)));
   }
@@ -590,6 +634,7 @@
   function renderView() {
     const v = st.get("view");
     if (v === "length") renderLength();
+    else if (v === "top") renderTop();
     else if (v === "opl") renderOpl();
     else if (v === "customers") renderCustomers();
     else renderVariety();
@@ -1048,6 +1093,11 @@
       const out = [];
       customersByVariety().forEach((v) => v.customers.forEach((c) => out.push({ variety: v.variety, customer: c.customer, orders: c.orders, stems: c.stems, variety_stems: v.stems })));
       return PH.csv("order_analysis_" + (s.kind || "all").replace(/,/g, "-") + "_customers_all_time.csv", out, ["variety", "customer", "orders", "stems", "variety_stems"].map((key) => ({ key, label: key })));
+    }
+    if (s.view === "top") {
+      return PH.csv("order_analysis_" + (s.kind || "all").replace(/,/g, "-") + "_top_ordered" + (s.len ? "_" + s.len : "") + "_" + s.from + "_" + s.to + ".csv",
+        topOrdered().map((v) => ({ ...v, share: v.share.toFixed(1), lengths: v.lengths.map((x) => (x.length || "No length") + " " + Math.round(x.stems)).join("; ") })),
+        ["rank", "variety", "stems", "share", "orders", "customers", "lines", "lengths"].map((key) => ({ key, label: key })));
     }
     if (s.view === "opl") {
       return PH.csv(name, (data.opls || []).map((o) => ({ ...o, opl: o.opl || "Not on a pick list", processing: PH.date.add(o.delivery_date, -1), ordered: o.demand })),

@@ -429,6 +429,8 @@ scheduler_events = {
 		# A new day starts clean: every trip of an earlier day is closed at midnight (dispatched ones received,
 		# ones that never left closed, buckets left on a truck kept as anomalies). New day, new trucks, new requests.
 		"0 0 * * *": ["upande_packhouse.api.remote_transfer.transfer_scheduling.close_previous_day_trips"],
+		# Export buckets still held on their order's delivery day are released back to their shelves (not Quality B).
+		"30 23 * * *": ["upande_packhouse.nightly_release.run"],
 		"*/5 * * * *": [
 			# Automatic Allocation's Run Times (Production Settings > Allocation Planning): no-op unless enabled.
 			"upande_packhouse.api.auto_allocation.tick",
