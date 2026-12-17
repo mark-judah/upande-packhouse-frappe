@@ -3520,6 +3520,55 @@ def _v2_rules(location=None):
 	}
 
 
+def _stems_per_line(allocations):
+	out = defaultdict(float)
+	for a in allocations:
+		out[a.get("sales_order_item")] += flt(a.get("qty"))
+	return out
+
+
+def _trimmed_to_whole_bunches(so_doc, allocations, sent):
+	"""The lines that fitting to boxes or complete mixed boxes cut below what was sent: each is floored to whole
+	bunches of its unit (stems already on its pick lists counted), the stems off its last (youngest) buckets,
+	which stay free on their shelves. Lines sent as they are keep what was sent. Returns (allocations, notes)."""
+	lines = {i.name: i for i in so_doc.items}
+	now = _stems_per_line(allocations)
+	cut = {}
+	for soi, qty in now.items():
+		line = lines.get(soi)
+		size = (flt(line.conversion_factor) if line else 0) or 1
+		if size <= 1 or qty >= sent.get(soi, 0) - 1e-6:
+			continue
+		placed = flt(_cumulative_allocated_stems(soi))
+		whole = int((placed + qty) / size + 1e-9) * size - placed
+		if qty - whole > 1e-6:
+			cut[soi] = max(0.0, qty - whole)
+	if not cut:
+		return allocations, []
+	notes = [
+		_("{0}: {1} stems left on the shelf to keep whole bunches of {2}.").format(
+			lines[soi].item_code,
+			int(extra) if extra == int(extra) else extra,
+			int(lines[soi].conversion_factor),
+		)
+		for soi, extra in cut.items()
+	]
+	out = []
+	for a in reversed(allocations):
+		soi = a.get("sales_order_item")
+		extra = cut.get(soi, 0)
+		if extra > 1e-6:
+			take_off = min(extra, flt(a.get("qty")))
+			cut[soi] = extra - take_off
+			left = flt(a.get("qty")) - take_off
+			if left <= 1e-6:
+				continue
+			a = {**a, "qty": left}
+		out.append(a)
+	out.reverse()
+	return out, notes
+
+
 def _check_whole_bunches(so_doc, allocations):
 	"""A line is allocated in whole bunches of its unit. A bunch takes its stems from as many buckets as it
 	needs (oldest first, FIFO), so it is the line's total that is checked, not each bucket's share. Stems
@@ -3914,6 +3963,7 @@ def _allocate_stock_with_buckets_impl(sales_order, allocations, location, teams=
 	allocations, fit_notes = _drop_owned_remote(sales_order, allocations, sales_shelf_farm)
 
 	so_doc = frappe.get_doc("Sales Order", sales_order)
+	sent = _stems_per_line(allocations)
 	# Never allocate more than a line's boxes hold: fit it here, before anything is
 	# written, instead of failing as "Overpacked" once the pick list is built.
 	allocations, box_notes = _fit_allocations_to_boxes(so_doc, allocations)
@@ -3923,6 +3973,9 @@ def _allocate_stock_with_buckets_impl(sales_order, allocations, location, teams=
 		allocations, mix_notes = _whole_mix_boxes(so_doc, allocations)
 		fit_notes += mix_notes
 	business_unit = stock_movement.business_unit_of(so_doc)
+	# a line the fitting above cut is cut to whole bunches: the page sent whole bunches, the cut must keep them
+	allocations, bunch_notes = _trimmed_to_whole_bunches(so_doc, allocations, sent)
+	fit_notes += bunch_notes
 	_check_whole_bunches(so_doc, allocations)
 
 	# ── Validate against confirmed stems ──
