@@ -54,24 +54,43 @@ def fill_rows(bucket_id, receiving_doc, default_length=None):
 	return list(rows.values())
 
 
+_LEFT_SINCE = """SELECT sed.item_code,
+	COALESCE(NULLIF(sed.custom_stem_length, ''), NULLIF(se.custom_stem_length, ''), soi.custom_length, ''),
+	SUM(sed.qty)
+FROM `tabStock Entry` se
+JOIN `tabStock Entry Detail` sed ON sed.parent = se.name
+LEFT JOIN `tabSales Order Item` soi ON soi.name = se.custom_issued_to
+WHERE se.docstatus = 1
+  AND se.stock_entry_type IN %(types)s
+  AND se.creation >= %(since)s
+  AND (sed.custom_bucket_id = %(b)s
+       OR (IFNULL(sed.custom_bucket_id, '') = '' AND se.custom_bucket_id = %(b)s))
+GROUP BY 1, 2"""
+
+# a site whose Stock Entry rows carry no length of their own (its custom field is not installed)
+_LEFT_SINCE_NO_ROW_LENGTH = """SELECT sed.item_code,
+	COALESCE(NULLIF(se.custom_stem_length, ''), soi.custom_length, ''),
+	SUM(sed.qty)
+FROM `tabStock Entry` se
+JOIN `tabStock Entry Detail` sed ON sed.parent = se.name
+LEFT JOIN `tabSales Order Item` soi ON soi.name = se.custom_issued_to
+WHERE se.docstatus = 1
+  AND se.stock_entry_type IN %(types)s
+  AND se.creation >= %(since)s
+  AND (sed.custom_bucket_id = %(b)s
+       OR (IFNULL(sed.custom_bucket_id, '') = '' AND se.custom_bucket_id = %(b)s))
+GROUP BY 1, 2"""
+
+
 def left_since(bucket_id, since):
 	"""[(item_code, stem_length, stems)] that left `bucket_id` since `since`: a row's own length, else its order
 	line's length, else blank (unknown)."""
-	return frappe.db.sql(
-		"""SELECT sed.item_code,
-		          COALESCE(NULLIF(sed.custom_stem_length, ''), NULLIF(se.custom_stem_length, ''), soi.custom_length, ''),
-		          SUM(sed.qty)
-		FROM `tabStock Entry` se
-		JOIN `tabStock Entry Detail` sed ON sed.parent = se.name
-		LEFT JOIN `tabSales Order Item` soi ON soi.name = se.custom_issued_to
-		WHERE se.docstatus = 1
-		  AND se.stock_entry_type IN %(types)s
-		  AND se.creation >= %(since)s
-		  AND (sed.custom_bucket_id = %(b)s
-		       OR (IFNULL(sed.custom_bucket_id, '') = '' AND se.custom_bucket_id = %(b)s))
-		GROUP BY 1, 2""",
-		{"b": bucket_id, "since": since, "types": LEFT_THE_BUCKET},
+	query = (
+		_LEFT_SINCE
+		if frappe.db.has_column("Stock Entry Detail", "custom_stem_length")
+		else _LEFT_SINCE_NO_ROW_LENGTH
 	)
+	return frappe.db.sql(query, {"b": bucket_id, "since": since, "types": LEFT_THE_BUCKET})
 
 
 def _take(rows, item_code, length, qty):

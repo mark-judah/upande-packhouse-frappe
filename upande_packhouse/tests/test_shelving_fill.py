@@ -104,7 +104,10 @@ class TestFillRows(UnitTestCase):
 
 class TestLeftSince(UnitTestCase):
 	def test_counts_only_what_left_the_bucket_since_the_receipt(self):
-		with patch.object(shelving_fill.frappe.db, "sql", return_value=[]) as sql:
+		with (
+			patch.object(type(shelving_fill.frappe.local.db), "has_column", return_value=True),
+			patch.object(shelving_fill.frappe.db, "sql", return_value=[]) as sql,
+		):
 			shelving_fill.left_since("TCE79V", "2026-12-13 14:17:05")
 		query, values = sql.call_args[0]
 		self.assertIn("se.creation >= %(since)s", query)
