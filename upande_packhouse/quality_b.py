@@ -239,7 +239,7 @@ def on_submit(doc, method=None):
 	choose_sales_farm(doc)
 	make_pick_lists(doc)
 	# the webstore sells from shelf_stock: what this order took is gone
-	frappe.cache.delete_value(SHELF_STOCK_KEY)
+	forget_shelf_stock()
 
 
 #: The location whose sales farms pack Quality B orders (Kapkolia and the farms trucking to it). Karen is left out
@@ -675,6 +675,19 @@ def shelf_stock(delivery_date=None):
 			if left >= days:
 				stock[variety] += stems
 	return dict(stock)
+
+
+def forget_shelf_stock(doc=None, method=None):
+	"""The webstore's stock is read afresh: an order, a hold, a shelf or a discard changed it. Cleared now and again
+	once the change is committed, so a storefront page read in between cannot keep the old figure for a minute."""
+	frappe.local.quality_b_shelf_stock = None
+	frappe.cache.delete_value(SHELF_STOCK_KEY)
+	frappe.db.after_commit.add(_drop_shelf_stock_cache)
+
+
+def _drop_shelf_stock_cache():
+	frappe.local.quality_b_shelf_stock = None
+	frappe.cache.delete_value(SHELF_STOCK_KEY)
 
 
 def shelf_life_stock():

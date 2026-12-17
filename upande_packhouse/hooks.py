@@ -296,7 +296,20 @@ override_doctype_class = {  # nosemgrep: override-doctype-class
 # }
 doc_events = {
 	# an approved Discard Request moves stems to Grade B: their varieties show on the webstore
-	"Discard Request": {"on_submit": "upande_packhouse.quality_b.ensure_webstore_products_after_discard"},
+	"Discard Request": {
+		"on_submit": [
+			"upande_packhouse.quality_b.ensure_webstore_products_after_discard",
+			# the webstore's stock is read afresh
+			"upande_packhouse.quality_b.forget_shelf_stock",
+		]
+	},
+	# a hold made, released or issued, or a shelf changed: the webstore's Quality B stock is read afresh
+	"Bucket Allocation Status": {
+		"after_insert": "upande_packhouse.quality_b.forget_shelf_stock",
+		"on_update": "upande_packhouse.quality_b.forget_shelf_stock",
+		"on_trash": "upande_packhouse.quality_b.forget_shelf_stock",
+	},
+	"Shelf": {"on_update": "upande_packhouse.quality_b.forget_shelf_stock"},
 	"Stock Entry": {
 		"validate": [
 			# No legacy custom_farm / custom_business_unit mirror here — Stock
@@ -327,9 +340,14 @@ doc_events = {
 		# ...and, placed on the webstore, is submitted (Production Settings > Submit Webstore Orders When Placed).
 		"after_insert": "upande_packhouse.quality_b.after_insert",
 		# A cancelled or changed line gives back what the allocation plan held for it.
-		"on_cancel": "upande_packhouse.allocation_plan.release_changed_lines",
+		"on_cancel": [
+			"upande_packhouse.allocation_plan.release_changed_lines",
+			# what the order held is free again: the webstore's stock is read afresh
+			"upande_packhouse.quality_b.forget_shelf_stock",
+		],
 		"on_update_after_submit": [
 			"upande_packhouse.allocation_plan.release_changed_lines",
+			"upande_packhouse.quality_b.forget_shelf_stock",
 			"upande_packhouse.upande_packhouse.doctype.order_pick_list.order_pick_list.sync_delivery_date",
 		],
 		"on_update": "upande_packhouse.upande_packhouse.doctype.order_pick_list.order_pick_list.sync_delivery_date",
