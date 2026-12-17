@@ -1489,6 +1489,28 @@ def _blocked_pairs(soi_names):
 	return out
 
 
+ON_ITS_WAY = ("On the road", "On a trolley or truck")
+ON_ITS_WAY_SKIP = "On its way: released once it is shelved at the sales farm"
+
+
+def release_group(g, kind=None):
+	"""Release one releasable group (see _release_groups): a bucket marked in transit with no order just loses the
+	mark; any other comes off its order (stale_release.release_detached). Returns {"success", "message"}."""
+	if not g["sales_order_item"]:
+		_clear_in_transit(g)
+		return {"success": True}
+	from upande_packhouse.stale_release import release_detached
+
+	# issued allocations are never stale (_allocations drops them): only unissued holds come here
+	return release_detached(
+		g["sales_order_item"],
+		g["bucket_id"],
+		g["stem_length"],
+		(TRANSFER_LABEL if kind == "transfers" else STALE_LABEL).get(g["reason"], g["reason"]),
+		transfer=kind == "transfers",
+	)
+
+
 def _clear_in_transit(g):
 	"""A bucket is marked in transit but nothing is allocated to it: the mark is all there is to release."""
 	frappe.db.sql(
@@ -1545,6 +1567,10 @@ def _release_groups(a, sales_order=None, items=None, skip=None, sales_orders=Non
 		if x.issued:  # its stems have left the bucket: never released
 			continue
 		why = _release_block(x, blocked)
+		if transfers_ and not why and x.get("state") in ON_ITS_WAY:
+			# on a trolley, truck or the road: it goes on to the sales farm and is released there once shelved,
+			# as a stale allocation on that shelf -- released now, it would travel with nothing expecting it
+			why = ON_ITS_WAY_SKIP
 		if x.reason not in releasable or why:
 			k = why or "Cannot be released"
 			skipped[k]["stems"] += x.qty
@@ -1673,8 +1699,6 @@ def release_stale(
 		frappe.throw(_("You need a sales role to release allocations."), frappe.PermissionError)
 	if not cint(confirm):
 		frappe.throw(_("Confirm the release first."))
-	from upande_packhouse.stale_release import release_detached
-
 	a = _args(dict(region=region, farm=farm, length=length, rose=rose, q=q))
 	groups, _skipped = _release_groups(
 		a,
@@ -1693,18 +1717,7 @@ def release_stale(
 			break  # out of time for this request: the caller asks again for the rest
 		handled += 1
 		try:
-			res = {"success": True}
-			if not g["sales_order_item"]:  # a bucket marked in transit with no order: just clear the mark
-				_clear_in_transit(g)
-			else:
-				# issued allocations are never stale (_allocations drops them): only unissued holds come here
-				res = release_detached(
-					g["sales_order_item"],
-					g["bucket_id"],
-					g["stem_length"],
-					(TRANSFER_LABEL if kind == "transfers" else STALE_LABEL).get(g["reason"], g["reason"]),
-					transfer=kind == "transfers",
-				)
+			res = release_group(g, kind)
 		except Exception as e:  # the allocator rolls its own failures back; keep going with the next line
 			res = {"success": False, "message": str(e)}
 		if res.get("success"):
