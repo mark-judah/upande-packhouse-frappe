@@ -85,6 +85,15 @@ GROUP BY 1, 2"""
 def left_since(bucket_id, since):
 	"""[(item_code, stem_length, stems)] that left `bucket_id` since `since`: a row's own length, else its order
 	line's length, else blank (unknown)."""
+	needed = (
+		("Stock Entry", "custom_bucket_id"),
+		("Stock Entry", "custom_stem_length"),
+		("Stock Entry", "custom_issued_to"),
+		("Stock Entry Detail", "custom_bucket_id"),
+		("Sales Order Item", "custom_length"),
+	)
+	if not all(frappe.db.has_column(dt, col) for dt, col in needed):
+		return []  # a site without the bucket fields records nothing leaving a bucket
 	query = (
 		_LEFT_SINCE
 		if frappe.db.has_column("Stock Entry Detail", "custom_stem_length")
