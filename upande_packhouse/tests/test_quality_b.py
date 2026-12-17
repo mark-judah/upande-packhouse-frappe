@@ -9,7 +9,7 @@ from frappe.tests import UnitTestCase
 from upande_packhouse import quality_b as qb
 
 # Quality B orders (order type Shopping Cart): a local sale of Grade B flowers. They get their own delivery point,
-# need none of the export fields, are sold in whole bunches of the variety's bunch, and their pick lists are shared out
+# need none of the export fields, are sold in the stems ordered, and their pick lists are shared out
 # among the Quality B teams. The database is mocked.
 
 
@@ -89,25 +89,25 @@ class UnitTestQualityBOrders(UnitTestCase):
 		self.assertIsNone(doc.data["custom_delivery_point"])
 		self.assertEqual(doc.items[0].uom, "Bunch (10)")
 
-	def test_lines_are_sold_in_whole_bunches_and_packed_whole(self):
+	def test_lines_keep_the_stems_ordered_and_are_packed_whole(self):
 		webstore = _line(
 			"Moonwalk", 30, rate=0.15
 		)  # made by the webstore: no unit yet, the quantity is stems
 		bunched = _line("Fuchsiana", 2, uom="Bunch (10)", factor=10, stock_qty=20)  # changed on the desk
-		short = _line("Aqua", 25)  # not a whole bunch: rounded up
-		doc = _order([webstore, bunched, short])
+		odd = _line("Aqua", 25)  # not a whole bunch: kept at 25
+		doc = _order([webstore, bunched, odd])
 		self._validate(doc)
 		self.assertEqual(
 			(webstore.uom, webstore.qty, webstore.conversion_factor, webstore.stock_qty),
-			("Bunch (10)", 3, 10.0, 30),
+			("Stems", 30, 1, 30),
 		)
-		# every stem at the Quality B price (2 KES), priced per bunch
-		self.assertAlmostEqual(webstore.rate, 20)
-		self.assertAlmostEqual(bunched.rate, 20)
-		self.assertEqual((bunched.uom, bunched.qty, bunched.conversion_factor), ("Bunch (10)", 2, 10.0))
-		self.assertEqual((short.qty, short.stock_qty), (3, 30))
+		# every stem at the Quality B price (2 KES)
+		self.assertAlmostEqual(webstore.rate, 2)
+		self.assertAlmostEqual(bunched.rate, 2)
+		self.assertEqual((bunched.uom, bunched.qty, bunched.conversion_factor), ("Stems", 20, 1))
+		self.assertEqual((odd.qty, odd.stock_qty, odd.custom_ordered_quantity), (25, 25, 25))
 		self.assertEqual((webstore.custom_packrate, webstore.custom_number_of_boxes), ("30", 1))
-		self.assertEqual(bunched.custom_packrate, "20")
+		self.assertEqual((odd.custom_packrate, bunched.custom_packrate), ("25", "20"))
 
 	def test_a_line_takes_the_bunch_its_item_is_sold_in(self):
 		# SAL-ORD-2026-05401: Yelloween sells in Bunch (10) but its Item lists Bunch (7) first
