@@ -409,7 +409,20 @@ def _merge_submitted(doc, rows):
 			}
 		)
 	before = {x.name for x in doc.items}
-	update_child_qty_rate("Sales Order", frappe.as_json(trans), doc.name)
+	# Update Items takes a new line's warehouse from the order's Set Source Warehouse or the item's default, never
+	# from the line sent: a Quality B variety has neither, so the order gets its Grade B warehouse while it runs
+	held = None
+	if new_rows and not doc.get("set_warehouse"):
+		held = next((r.get("warehouse") for r, _f in new_rows if r.get("warehouse")), None) or next(
+			(x.warehouse for x in doc.items if x.get("warehouse")), None
+		)
+	if held:
+		frappe.db.set_value("Sales Order", doc.name, "set_warehouse", held, update_modified=False)
+	try:
+		update_child_qty_rate("Sales Order", frappe.as_json(trans), doc.name)
+	finally:
+		if held:
+			frappe.db.set_value("Sales Order", doc.name, "set_warehouse", None, update_modified=False)
 	doc = frappe.get_doc("Sales Order", doc.name)
 	# what Update Items does not carry over from the webstore line: its Grade B warehouse, spec and length
 	keep = ("warehouse", "custom_line", "custom_length", "custom_box_type")
