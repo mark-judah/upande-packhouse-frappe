@@ -297,161 +297,12 @@ def after_insert(doc, method=None):
 		frappe.log_error(f"Quality B order {doc.name} not queued for submit", frappe.get_traceback())
 
 
-def open_order_for(customer, delivery_date, company=None):
-	"""The Quality B order `customer` already has for `delivery_date` that can still take more: not cancelled,
-	closed or delivered. Its newest, when there are several."""
-	filters = {
-		"customer": customer,
-		"delivery_date": delivery_date,
-		"order_type": ORDER_TYPE,
-		"docstatus": ("<", 2),
-		"status": ("not in", ("Closed", "Completed", "On Hold")),
-		"per_delivered": ("<", 0.001),
-	}
-	if company:
-		filters["company"] = company
-	return frappe.db.get_value("Sales Order", filters, "name", order_by="creation desc")
-
-
-def _same_line(line, row):
-	"""The order's line `row` adds to: the same variety (at the same stem length, when the row names one)."""
-	if line.item_code != row.get("item_code"):
-		return False
-	length = row.get("custom_length")
-	return not length or not line.get("custom_length") or line.custom_length == length
-
-
-def _bunches(stems, factor):
-	return -(-cint(stems) // max(1, cint(factor)))
-
-
 def merge_into_open_order(fields):
-	"""upande_webstore's `webstore_merge_order` hook: a Quality B order for a customer and delivery date that
-	already has one is added to it -- a variety it has already gets more stems, a new one a new line -- instead
-	of becoming a second order. Returns the order, or None for a new one."""
-	if (fields.get("order_type") or "") != ORDER_TYPE or not fields.get("customer"):
-		return None
-	assert_fresh_for(fields.get("items") or [], fields.get("delivery_date"))
-	name = open_order_for(fields["customer"], fields.get("delivery_date"), fields.get("company"))
-	if not name:
-		return None
-	doc = frappe.get_doc("Sales Order", name)
-	rows = [r for r in fields.get("items") or [] if r.get("item_code") and flt(r.get("qty")) > 0]
-	if not rows:
-		return doc
-	if doc.docstatus == 0:
-		_merge_draft(doc, rows)
-	else:
-		_merge_submitted(doc, rows)
-	doc = frappe.get_doc("Sales Order", name)
-	doc.add_comment(
-		"Info",
-		_("Webstore order added: {0}").format(
-			", ".join("{0} {1} stems".format(r["item_code"], cint(r["qty"])) for r in rows)
-		),
-	)
-	return doc
-
-
-def _merge_draft(doc, rows):
-	for row in rows:
-		line = next((x for x in doc.items if _same_line(x, row)), None)
-		if not line:
-			doc.append("items", dict(row, delivery_date=doc.delivery_date))
-			continue
-		factor = flt(line.conversion_factor) or 1
-		line.qty = flt(line.qty) + _bunches(row["qty"], factor)
-		line.stock_qty = flt(line.qty) * factor
-		line.custom_ordered_quantity = line.stock_qty
-	doc.flags.ignore_permissions = True
-	doc.flags.ignore_mandatory = True
-	doc.save()
-
-
-def _merge_submitted(doc, rows):
-	"""A submitted order takes the stems through Update Items, then gets pick lists for what it added."""
-	# the path every ERPNext 16 has (newer ones re-export it from erpnext.accounts.services)
-	from erpnext.controllers.accounts_controller import update_child_qty_rate
-
-	trans, new = [], []
-	added = defaultdict(float)
-	for row in rows:
-		line = next((x for x in doc.items if _same_line(x, row)), None)
-		if line:
-			added[line.name] += _bunches(row["qty"], flt(line.conversion_factor) or 1)
-		else:
-			new.append(row)
-	for line in doc.items:
-		trans.append(
-			{
-				"docname": line.name,
-				"item_code": line.item_code,
-				"qty": flt(line.qty) + added.get(line.name, 0),
-				# every line at the Quality B price per stem, in its bunch
-				"rate": stem_price() * (flt(line.conversion_factor) or 1),
-				"uom": line.uom,
-				"conversion_factor": flt(line.conversion_factor) or 1,
-				"delivery_date": str(line.delivery_date or doc.delivery_date),
-			}
-		)
-	new_rows = []
-	for row in new:
-		uom = frappe.db.get_value("Item", row["item_code"], "stock_uom")
-		factor = 1
-		new_rows.append((row, factor))
-		trans.append(
-			{
-				"item_code": row["item_code"],
-				"qty": _bunches(row["qty"], factor),
-				"rate": stem_price(),
-				"uom": uom,
-				"conversion_factor": flt(factor),
-				"delivery_date": str(doc.delivery_date),
-				# newer ERPNext 16 takes a new line's warehouse from here; older ones from Set Source Warehouse below
-				**({"warehouse": row["warehouse"]} if row.get("warehouse") else {}),
-			}
-		)
-	before = {x.name for x in doc.items}
-	# Update Items takes a new line's warehouse from the order's Set Source Warehouse or the item's default, never
-	# from the line sent: a Quality B variety has neither, so the order gets its Grade B warehouse while it runs
-	held = None
-	if new_rows and not doc.get("set_warehouse"):
-		held = next((r.get("warehouse") for r, _f in new_rows if r.get("warehouse")), None) or next(
-			(x.warehouse for x in doc.items if x.get("warehouse")), None
-		)
-	if held:
-		frappe.db.set_value("Sales Order", doc.name, "set_warehouse", held, update_modified=False)
-	try:
-		update_child_qty_rate("Sales Order", frappe.as_json(trans), doc.name)
-	finally:
-		if held:
-			frappe.db.set_value("Sales Order", doc.name, "set_warehouse", None, update_modified=False)
-	doc = frappe.get_doc("Sales Order", doc.name)
-	# what Update Items does not carry over from the webstore line: its Grade B warehouse, spec and length
-	keep = ("warehouse", "custom_line", "custom_length", "custom_box_type")
-	for line, (row, factor) in zip([x for x in doc.items if x.name not in before], new_rows, strict=False):
-		values = {k: row[k] for k in keep if row.get(k) and line.meta.has_field(k)}
-		stems = flt(line.qty) * flt(factor)
-		values["custom_ordered_quantity"] = stems
-		if not frappe.db.exists("Packrate", str(cint(stems))):
-			frappe.get_doc({"doctype": "Packrate", "stems_per_box": cint(stems)}).insert(
-				ignore_permissions=True, set_name=str(cint(stems))
-			)
-		values.update(custom_packrate=str(cint(stems)), custom_number_of_boxes=1)
-		values.update(business_unit=BUSINESS_UNIT, farm=doc.get("farm"))
-		frappe.db.set_value(
-			"Sales Order Item", line.name, {k: v for k, v in values.items() if line.meta.has_field(k) and v}
-		)
-	for name in added:
-		stems = frappe.db.get_value("Sales Order Item", name, "stock_qty")
-		frappe.db.set_value("Sales Order Item", name, "custom_ordered_quantity", stems)
-	doc = frappe.get_doc("Sales Order", doc.name)
-	_store_stem_totals(doc)
-	try:
-		make_pick_lists(doc, top_up=True)
-	except Exception:
-		# the stems are on the order: the sales team allocates what Grade B could not cover
-		frappe.log_error(f"Quality B order {doc.name}: added stems not allocated", frappe.get_traceback())
+	"""upande_webstore's `webstore_merge_order` hook: every webstore checkout is its own Quality B order, never
+	added to one the customer already has for the day. Only checks the basket is still fresh on its delivery date."""
+	if (fields.get("order_type") or "") == ORDER_TYPE and fields.get("customer"):
+		assert_fresh_for(fields.get("items") or [], fields.get("delivery_date"))
+	return None
 
 
 def webstore_submit_order(sales_order):
@@ -470,20 +321,6 @@ def webstore_submit_order(sales_order):
 		frappe.log_error(f"Quality B order {sales_order} not submitted", frappe.get_traceback())
 		frappe.clear_messages()
 		return frappe.utils.strip_html(str(e)) or _("The order could not be submitted.")
-
-
-def _store_stem_totals(doc):
-	"""Update Items saves the order without our before_validate: its stem totals are written here."""
-	from upande_packhouse.sales_order_engine import _set_order_summary
-
-	doc.custom_ordered_stems = 0 if doc.meta.has_field("custom_ordered_stems") else None
-	_set_order_summary(doc)
-	for line in doc.items:
-		if line.meta.has_field("custom_total_stems"):
-			line.db_set("custom_total_stems", line.custom_total_stems, update_modified=False)
-	for f in ("custom_total_stems", "custom_total_boxes", "custom_ordered_stems"):
-		if doc.meta.has_field(f):
-			doc.db_set(f, doc.get(f), update_modified=False)
 
 
 def submit_placed_order(sales_order):
