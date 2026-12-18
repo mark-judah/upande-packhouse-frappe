@@ -196,6 +196,7 @@ jinja = {
 webstore_stems_per_bunch = "upande_packhouse.quality_b.stems_per_bunch"
 # ...and only the Quality B stems on the shelves, not the Grade B warehouses' balance
 webstore_stock_qty = "upande_packhouse.quality_b.webstore_stock_qty"
+webstore_stock_on_date = "upande_packhouse.quality_b.webstore_stock_on_date"
 # ...and a customer's second order for a delivery date is added to the first
 webstore_merge_order = "upande_packhouse.quality_b.merge_into_open_order"
 # ...every customer buys on the Quality B price list, every stem at the Quality B price

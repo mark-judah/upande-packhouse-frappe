@@ -833,6 +833,12 @@ def webstore_stock_qty(item_code):
 	return flt(shelf_stock(_earliest_webstore_date()).get(item_code))
 
 
+def webstore_stock_on_date(item_code, delivery_date):
+	"""The `webstore_stock_on_date` hook: stems of `item_code` still fresh on `delivery_date`, so checkout cuts a
+	basket to what its delivery date can take and the order submits."""
+	return flt(shelf_stock(delivery_date).get(item_code))
+
+
 def _earliest_webstore_date():
 	"""The first delivery date the webstore offers: the store shows what is still fresh then."""
 	try:
