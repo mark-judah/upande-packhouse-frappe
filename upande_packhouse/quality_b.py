@@ -407,6 +407,8 @@ def _merge_submitted(doc, rows):
 				"uom": uom,
 				"conversion_factor": flt(factor),
 				"delivery_date": str(doc.delivery_date),
+				# newer ERPNext 16 takes a new line's warehouse from here; older ones from Set Source Warehouse below
+				**({"warehouse": row["warehouse"]} if row.get("warehouse") else {}),
 			}
 		)
 	before = {x.name for x in doc.items}
