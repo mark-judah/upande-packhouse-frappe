@@ -666,13 +666,13 @@
     const add = (t, x) => COLS.forEach(([c, , agg]) => (t[c] = agg === "max" ? Math.max(t[c] || 0, x[c] || 0) : (t[c] || 0) + (x[c] || 0)));
     const fmt = (c, v) => (COLS.find(([k]) => k === c)[2] === "max" ? (v ? v + " days" : "") : v ? n(v) : "");
     const f = { loc: "", farm: "", variety: "", age: "" };
-    // age bands, days since harvest: under the variety's discard age, its Quality B days, past both
+    // age bands, days since harvest: export (under the variety's discard age), its Quality B days, discard (past both)
     const D = (data && data.discard_age) || 6, G = (data && data.grade_b_discard_age) || 0;
     const days = (from, to) => (from === to ? from + " days" : from + "–" + to + " days");
     const AGES = [
-      ["fresh", "Under discard age · " + days(0, D - 1), -1e9, -1],
+      ["fresh", "Export · " + days(0, D - 1), -1e9, -1],
       ["qb", "Quality B · " + days(D, D + G), 0, G],
-      ["past", "Past Quality B · " + (D + G + 1) + "+ days", G + 1, 1e9],
+      ["past", "Discard · " + (D + G + 1) + "+ days", G + 1, 1e9],
     ];
     const ageOf = (x) => (x.age || 0) - (((data && data.discard_ages) || {})[x.variety] || D);
     const inAge = (x) => { const a = AGES.find(([k]) => k === f.age); return !a || (ageOf(x) >= a[2] && ageOf(x) <= a[3]); };
