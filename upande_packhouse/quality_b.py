@@ -370,7 +370,8 @@ def _merge_draft(doc, rows):
 
 def _merge_submitted(doc, rows):
 	"""A submitted order takes the stems through Update Items, then gets pick lists for what it added."""
-	from erpnext.accounts.services.child_item_update import update_child_qty_rate
+	# the path every ERPNext 16 has (newer ones re-export it from erpnext.accounts.services)
+	from erpnext.controllers.accounts_controller import update_child_qty_rate
 
 	trans, new = [], []
 	added = defaultdict(float)
@@ -406,10 +407,25 @@ def _merge_submitted(doc, rows):
 				"uom": uom,
 				"conversion_factor": flt(factor),
 				"delivery_date": str(doc.delivery_date),
+				# newer ERPNext 16 takes a new line's warehouse from here; older ones from Set Source Warehouse below
+				**({"warehouse": row["warehouse"]} if row.get("warehouse") else {}),
 			}
 		)
 	before = {x.name for x in doc.items}
-	update_child_qty_rate("Sales Order", frappe.as_json(trans), doc.name)
+	# Update Items takes a new line's warehouse from the order's Set Source Warehouse or the item's default, never
+	# from the line sent: a Quality B variety has neither, so the order gets its Grade B warehouse while it runs
+	held = None
+	if new_rows and not doc.get("set_warehouse"):
+		held = next((r.get("warehouse") for r, _f in new_rows if r.get("warehouse")), None) or next(
+			(x.warehouse for x in doc.items if x.get("warehouse")), None
+		)
+	if held:
+		frappe.db.set_value("Sales Order", doc.name, "set_warehouse", held, update_modified=False)
+	try:
+		update_child_qty_rate("Sales Order", frappe.as_json(trans), doc.name)
+	finally:
+		if held:
+			frappe.db.set_value("Sales Order", doc.name, "set_warehouse", None, update_modified=False)
 	doc = frappe.get_doc("Sales Order", doc.name)
 	# what Update Items does not carry over from the webstore line: its Grade B warehouse, spec and length
 	keep = ("warehouse", "custom_line", "custom_length", "custom_box_type")
@@ -815,6 +831,12 @@ def webstore_stock_qty(item_code):
 	"""Stems of `item_code` the webstore may sell -- the `webstore_stock_qty` hook: Quality B shelf stock, not the
 	Grade B warehouses' balance."""
 	return flt(shelf_stock(_earliest_webstore_date()).get(item_code))
+
+
+def webstore_stock_on_date(item_code, delivery_date):
+	"""The `webstore_stock_on_date` hook: stems of `item_code` still fresh on `delivery_date`, so checkout cuts a
+	basket to what its delivery date can take and the order submits."""
+	return flt(shelf_stock(delivery_date).get(item_code))
 
 
 def _earliest_webstore_date():
