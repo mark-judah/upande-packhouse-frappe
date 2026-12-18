@@ -323,20 +323,6 @@ def webstore_submit_order(sales_order):
 		return frappe.utils.strip_html(str(e)) or _("The order could not be submitted.")
 
 
-def _store_stem_totals(doc):
-	"""Update Items saves the order without our before_validate: its stem totals are written here."""
-	from upande_packhouse.sales_order_engine import _set_order_summary
-
-	doc.custom_ordered_stems = 0 if doc.meta.has_field("custom_ordered_stems") else None
-	_set_order_summary(doc)
-	for line in doc.items:
-		if line.meta.has_field("custom_total_stems"):
-			line.db_set("custom_total_stems", line.custom_total_stems, update_modified=False)
-	for f in ("custom_total_stems", "custom_total_boxes", "custom_ordered_stems"):
-		if doc.meta.has_field(f):
-			doc.db_set(f, doc.get(f), update_modified=False)
-
-
 def submit_placed_order(sales_order):
 	"""Submit a webstore Quality B order; one that can't be submitted stays a draft for the sales team."""
 	doc = frappe.get_doc("Sales Order", sales_order)
