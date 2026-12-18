@@ -370,7 +370,8 @@ def _merge_draft(doc, rows):
 
 def _merge_submitted(doc, rows):
 	"""A submitted order takes the stems through Update Items, then gets pick lists for what it added."""
-	from erpnext.accounts.services.child_item_update import update_child_qty_rate
+	# the path every ERPNext 16 has (newer ones re-export it from erpnext.accounts.services)
+	from erpnext.controllers.accounts_controller import update_child_qty_rate
 
 	trans, new = [], []
 	added = defaultdict(float)
