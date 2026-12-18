@@ -15,8 +15,8 @@ def _order(lines, **header):
 
 
 class UnitTestQualityBMerge(UnitTestCase):
-	"""A customer's second Quality B order for a delivery date is added to the first; every Quality B order is
-	booked to Roses at its sales farm with a cost center on each line."""
+	"""Every webstore checkout is its own Quality B order; every Quality B order is booked to Roses at its sales
+	farm with a cost center on each line."""
 
 	def setUp(self):
 		if "upande_quality" not in frappe.get_installed_apps():
@@ -46,28 +46,11 @@ class UnitTestQualityBMerge(UnitTestCase):
 			self.assertEqual(line.get("business_unit"), "Roses")
 			self.assertEqual(line.get("farm"), "Kapkolia")
 
-	def test_same_line_is_the_variety_at_its_length(self):
-		line = frappe._dict(item_code="Moonwalk", custom_length="50")
-		self.assertTrue(qb._same_line(line, {"item_code": "Moonwalk"}))
-		self.assertTrue(qb._same_line(line, {"item_code": "Moonwalk", "custom_length": "50"}))
-		self.assertFalse(qb._same_line(line, {"item_code": "Moonwalk", "custom_length": "60"}))
-		self.assertFalse(qb._same_line(line, {"item_code": "Athena"}))
-
-	def test_draft_adds_stems_to_its_variety_and_new_varieties_as_lines(self):
-		doc = _order([{"item_code": "Moonwalk", "qty": 10, "conversion_factor": 10, "stock_qty": 100}])
-		with patch.object(type(doc), "save") as save:
-			qb._merge_draft(doc, [{"item_code": "Moonwalk", "qty": 55}, {"item_code": "Athena", "qty": 30}])
-		save.assert_called_once()
-		moon = doc.items[0]
-		# 55 stems are 6 bunches of 10: whole bunches, rounded up
-		self.assertEqual(moon.qty, 16)
-		self.assertEqual(moon.stock_qty, 160)
-		self.assertEqual(moon.custom_ordered_quantity, 160)
-		self.assertEqual([x.item_code for x in doc.items], ["Moonwalk", "Athena"])
-
-	def test_merge_only_into_this_customers_order_for_the_day(self):
+	def test_every_checkout_is_its_own_order(self):
 		fields = {"order_type": qb.ORDER_TYPE, "customer": "C1", "delivery_date": "2026-12-22", "items": []}
-		with patch.object(qb, "open_order_for", return_value=None) as find:
+		with patch.object(qb, "assert_fresh_for") as fresh:
 			self.assertIsNone(qb.merge_into_open_order(fields))
-		find.assert_called_once_with("C1", "2026-12-22", None)
-		self.assertIsNone(qb.merge_into_open_order(dict(fields, order_type="Sales")))
+		fresh.assert_called_once_with([], "2026-12-22")
+		with patch.object(qb, "assert_fresh_for") as fresh:
+			self.assertIsNone(qb.merge_into_open_order(dict(fields, order_type="Sales")))
+		fresh.assert_not_called()
