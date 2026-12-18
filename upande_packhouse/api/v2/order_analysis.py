@@ -259,10 +259,16 @@ def get_order_analysis(
 				"past_allocation_age": 0.0,
 				"buckets": 0,
 				"oldest_days": 0,
+				# the buckets of each state, for its own drill-down
+				"sellable_buckets": 0,
+				"past_discard_buckets": 0,
+				"discard_request_buckets": 0,
+				"past_allocation_age_buckets": 0,
 			},
 		)
 		s["stems"] += stems
 		s[state] += stems
+		s[state + "_buckets"] += 1
 		if state == "sellable":
 			s["free"] += free
 		s["buckets"] += 1

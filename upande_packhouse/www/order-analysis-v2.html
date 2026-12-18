@@ -659,9 +659,10 @@
   // every variety and length on the shelves, split by what it can be; its own Location and Cold store (the shelf's
   // farm) filters narrow this list only
   // cols: [key, label, "sum" | "max", always shown]; rows carry farm and age
+  // rowsKey: the data's rows by that name, or the rows themselves
   function openFiltered(title, rowsKey, COLS) {
     const q = (st.get("q") || "").toLowerCase();
-    const all = ((data && data[rowsKey]) || []).filter((x) => !q || (x.variety || "").toLowerCase() === q);
+    const all = (Array.isArray(rowsKey) ? rowsKey : (data && data[rowsKey]) || []).filter((x) => !q || (x.variety || "").toLowerCase() === q);
     const add = (t, x) => COLS.forEach(([c, , agg]) => (t[c] = agg === "max" ? Math.max(t[c] || 0, x[c] || 0) : (t[c] || 0) + (x[c] || 0)));
     const fmt = (c, v) => (COLS.find(([k]) => k === c)[2] === "max" ? (v ? v + " days" : "") : v ? n(v) : "");
     const f = { loc: "", farm: "", variety: "", age: "" };
@@ -730,6 +731,10 @@
   }
   const openShelf = () => openFiltered("On shelf", "shelf_farms", SHELF_COLS.map(([k, l]) => [k, l, "sum", k === "stems" || k === "sellable"]));
   const NM_COLS = [["stems", "Stems", "sum", true], ["buckets", "Buckets", "sum", true], ["oldest_days", "Oldest", "max", true]];
+  // a part of the shelf stock (sellable, past discard age) with the On shelf filters: its own stems and buckets per farm and age
+  const openPart = (title, k) => openFiltered(title,
+    stockList("shelf_farms").filter((x) => x[k] > 0).map((x) => ({ ...x, stems: x[k], buckets: x[k + "_buckets"] || 0, oldest_days: x.age || 0 })),
+    k === "sellable" ? [NM_COLS[0], ["free", "Free", "sum", true], ...NM_COLS.slice(1)] : NM_COLS);
   function openStock(title, list) {
     const by = new Map();
     list.forEach((x) => by.set(x.variety, (by.get(x.variety) || []).concat([x])));
@@ -1016,7 +1021,7 @@
     const part = (label, k) => {
       const list = shelfPart(k);
       const v = sumOf(list, "stems");
-      return { label, value: n(v), unit: "stems · " + vcount(list), onClick: () => openStock(label, list) };
+      return { label, value: n(v), unit: "stems · " + vcount(list), onClick: () => openPart(label, k) };
     };
     const mx = shortMixes();
     PH.kpis("#kpis", [
