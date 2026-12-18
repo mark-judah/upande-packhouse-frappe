@@ -665,9 +665,16 @@
     const add = (t, x) => COLS.forEach(([c, , agg]) => (t[c] = agg === "max" ? Math.max(t[c] || 0, x[c] || 0) : (t[c] || 0) + (x[c] || 0)));
     const fmt = (c, v) => (COLS.find(([k]) => k === c)[2] === "max" ? (v ? v + " days" : "") : v ? n(v) : "");
     const f = { loc: "", farm: "", variety: "", age: "" };
-    // age bands, days since harvest
-    const AGES = [["0-2", "0–2 days", 0, 2], ["3-4", "3–4 days", 3, 4], ["5-6", "5–6 days", 5, 6], ["7+", "7 days and older", 7, 1e9]];
-    const inAge = (d) => { const a = AGES.find(([k]) => k === f.age); return !a || (d >= a[2] && d <= a[3]); };
+    // age bands, days since harvest: under the variety's discard age, its Quality B days, past both
+    const D = (data && data.discard_age) || 6, G = (data && data.grade_b_discard_age) || 0;
+    const days = (from, to) => (from === to ? from + " days" : from + "–" + to + " days");
+    const AGES = [
+      ["fresh", "Under discard age · " + days(0, D - 1), -1e9, -1],
+      ["qb", "Quality B · " + days(D, D + G), 0, G],
+      ["past", "Past Quality B · " + (D + G + 1) + "+ days", G + 1, 1e9],
+    ];
+    const ageOf = (x) => (x.age || 0) - (((data && data.discard_ages) || {})[x.variety] || D);
+    const inAge = (x) => { const a = AGES.find(([k]) => k === f.age); return !a || (ageOf(x) >= a[2] && ageOf(x) <= a[3]); };
     let open = null; // the one variety unfolded
     const body = document.createElement("div");
     body.innerHTML = `<div class="ph-filters oa-mfilters">
@@ -684,7 +691,7 @@
       farmSel.innerHTML = `<option value="">All cold stores</option>` + farms.map((x) => `<option value="${PH.esc(x)}">${PH.esc(x)}</option>`).join("");
       farmSel.value = f.farm;
       // the rows of the farms in view, added up per variety and length
-      const inPlace = all.filter((x) => (f.farm ? x.farm === f.farm : inLoc(x.farm)) && inAge(x.age || 0));
+      const inPlace = all.filter((x) => (f.farm ? x.farm === f.farm : inLoc(x.farm)) && inAge(x));
       const varieties = [...new Set(inPlace.map((x) => x.variety))].sort();
       if (f.variety && !varieties.includes(f.variety)) f.variety = "";
       varSel.innerHTML = `<option value="">All varieties</option>` + varieties.map((x) => `<option value="${PH.esc(x)}">${PH.esc(x)}</option>`).join("");

@@ -430,6 +430,7 @@ def get_order_analysis(
 		"shelf": sorted(shelf.values(), key=lambda n: (-n["stems"], n["variety"], _length_key(n["length"]))),
 		"shelf_farms": list(shelf_farms.values()),
 		"non_moving_farms": list(non_moving_farms.values()),
+		**_age_bands({c["variety"] for c in (*shelf_farms.values(), *non_moving_farms.values())}),
 		"discarded": _discarded_today(scope),
 		"opls": [
 			{**o, "varieties": len(o["varieties"]), "orders": len(o["orders"])}
@@ -452,6 +453,22 @@ def get_order_analysis(
 		"colours": avails_mod._colours(sorted(ordered_set | {k[0] for k in non_moving}))
 		if (ordered_set or non_moving)
 		else {},
+	}
+
+
+def _age_bands(varieties):
+	"""Each variety's discard age and Production Settings' Grade B discard age: the drill-downs' age filter
+	splits the shelves into under the discard age, its Quality B days, and past both."""
+	from upande_packhouse.upande_packhouse.page.sales_allocation_v2 import sales_allocation_v2 as sa
+
+	default = frappe.utils.flt(sa._get_production_config()["discard_age"]) or 6
+	grade_b = frappe.db.sql(
+		"SELECT value FROM tabSingles WHERE doctype = 'Production Settings' AND field = 'grade_b_discard_age'"
+	)
+	return {
+		"discard_age": default,
+		"grade_b_discard_age": frappe.utils.cint(grade_b[0][0]) if grade_b and grade_b[0][0] else 0,
+		"discard_ages": sa.variety_discard_ages(varieties, default) if varieties else {},
 	}
 
 
