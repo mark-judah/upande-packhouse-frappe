@@ -6260,14 +6260,26 @@ def _log_untaken_issue(
 			"left untaken: " + repr({k: v for k, v in left_to_take.items() if v}),
 			"pick rows:",
 			*(
-				f"  {p.get('name')} {p.get('parent')} {p.get('item_code')!r} {p.get('stem_length')!r} "
-				f"{flt(p.get('stock_qty')):g} issued_before={p.get('issued')}"
+				"  {} {} {!r} {!r} {:g} issued_before={}".format(
+					p.get("name"),
+					p.get("parent"),
+					p.get("item_code"),
+					p.get("stem_length"),
+					flt(p.get("stock_qty")),
+					p.get("issued"),
+				)
 				for p in pick_list_items
 			),
 			"shelf rows:",
 			*(
-				f"  {r.get('name')} {r.get('parent')} {r.get('variety')!r} {r.get('stem_length')!r} "
-				f"{flt(r.get('stem_qty')):g} taken={flt(taken_by_row.get(r.get('name'))):g}"
+				"  {} {} {!r} {!r} {:g} taken={:g}".format(
+					r.get("name"),
+					r.get("parent"),
+					r.get("variety"),
+					r.get("stem_length"),
+					flt(r.get("stem_qty")),
+					flt(taken_by_row.get(r.get("name"))),
+				)
 				for r in shelf_items
 			),
 		]
