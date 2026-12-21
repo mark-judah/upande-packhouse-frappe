@@ -434,6 +434,21 @@ class UnitTestQualityBBoxes(UnitTestCase):
 		line.custom_packrate, line.name = "250", "soi-1"
 		self.assertEqual(self._boxes(line, before=frappe._dict(items=[old])), ("250", 3))
 
+	def test_update_after_submit_leaves_unchanged_lines_as_they_were_boxed(self):
+		# a submitted order's other field changed: its lines are already on pick lists, boxed as they were
+		old = _line("Moonwalk", 2975, stock_qty=2975)
+		old.custom_packrate, old.custom_number_of_boxes, old.name = "2975", 1, "soi-1"
+		line = _line("Moonwalk", 2975, stock_qty=2975)
+		line.custom_packrate, line.custom_number_of_boxes, line.name = "2975", 1, "soi-1"
+		doc = _order([line])
+		doc.get_doc_before_save = lambda: frappe._dict(items=[old])
+		with (
+			patch.object(qb.frappe.db, "exists", return_value=True),
+			patch.object(qb, "_webstore_box_rate", return_value=1000),
+		):
+			qb.before_update_after_submit(doc)
+		self.assertEqual((line.custom_packrate, line.custom_number_of_boxes), ("2975", 1))
+
 	def test_update_after_submit_boxes_it_too(self):
 		line = _line("Moonwalk", 1000, stock_qty=1000)
 		line.custom_packrate = "250"

@@ -17,7 +17,7 @@ from collections import defaultdict
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, cint, date_diff, flt, getdate, nowdate
+from frappe.utils import add_days, cint, cstr, date_diff, flt, getdate, nowdate
 
 ORDER_TYPE = "Shopping Cart"
 
@@ -74,7 +74,8 @@ def before_update_after_submit(doc, method=None):
 	"""Sales Order before_update_after_submit: a Quality B line's pack rate changed on the submitted order is boxed
 	the same way."""
 	if is_quality_b(doc):
-		_set_boxes(doc)
+		# only the lines whose pack rate was changed: the rest are already on their pick lists as boxed
+		_set_boxes(doc, changed_only=True)
 
 
 def _webstore_box_rate():
@@ -88,7 +89,7 @@ def _webstore_box_rate():
 		return 0
 
 
-def _set_boxes(doc):
+def _set_boxes(doc, changed_only=False):
 	"""Each Quality B line in boxes of the order's own pack rate (the line's Packrate, else the webstore's Pack Rate,
 	else Webstore Settings' default box), as many as its stems need -- the last one part full. A pack rate as big as
 	the line is one pack holding all its stems. A pack rate that was only the line's own stems (set here when it had
@@ -104,6 +105,8 @@ def _set_boxes(doc):
 			continue
 		rate = cint(line.get("custom_packrate")) or cint(flt(line.get("custom_pack_rate")))
 		old = was.get(line.name)
+		if changed_only and old and cstr(old.get("custom_packrate")) == cstr(line.get("custom_packrate")):
+			continue
 		if (
 			old
 			and rate
