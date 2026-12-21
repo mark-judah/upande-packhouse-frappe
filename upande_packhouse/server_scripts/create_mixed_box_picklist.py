@@ -693,7 +693,9 @@ def _generate_flat_locations(
 			"stock_uom": stock_uom,
 			"uom": sales_uom,
 			"qty": stems / conversion_factor,
-			"stem_length": alloc.get("stem_length") or so_item.custom_length,
+			"stem_length": alloc_entry.get("stem_length")
+			or alloc.get("stem_length")
+			or so_item.custom_length,
 			"stock_qty": stems,
 			"conversion_factor": conversion_factor,
 			"source_warehouse": alloc_entry.get("warehouse") or "",
@@ -764,6 +766,8 @@ def _generate_box_locations_with_splitting(
 					"bucket_id": current_bucket["bucket_id"],
 					"stems": take,
 					"warehouse": current_bucket.get("warehouse") or current_bucket.get("s_warehouse") or "",
+					# each bucket at its own allocated length, not the line's first bucket's
+					"stem_length": current_bucket.get("stem_length"),
 					"downgrade_reason": current_bucket.get("downgrade_reason", ""),
 					"available_exact_stems": current_bucket.get("available_exact_stems", 0),
 					"_shelf_farm": current_bucket.get("_shelf_farm") or shelf_farm,
@@ -789,7 +793,9 @@ def _generate_box_locations_with_splitting(
 				"stock_uom": stock_uom,
 				"uom": sales_uom,
 				"qty": contrib["stems"] / conversion_factor,
-				"stem_length": alloc.get("stem_length") or so_item.custom_length,
+				"stem_length": contrib.get("stem_length")
+				or alloc.get("stem_length")
+				or so_item.custom_length,
 				"stock_qty": contrib["stems"],
 				"conversion_factor": conversion_factor,
 				"source_warehouse": contrib["warehouse"],

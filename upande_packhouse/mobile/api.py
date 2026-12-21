@@ -6222,6 +6222,54 @@ def _round_issue_to_bundles(bucket_id, sale_order_item, issued_by_variety, shelf
 		issued_by_variety[key] = max(qty, min(bundles.rounded(qty, bundle), room))
 
 
+def _log_untaken_issue(
+	bucket_id,
+	sale_order_item,
+	opl_name,
+	pick_list_items,
+	issued_by_variety,
+	left_to_take,
+	shelf_items,
+	taken_by_row,
+):
+	"""An Error Log when this scan took fewer stems off the shelf than it issued. Never fails the scan."""
+	try:
+		issued = sum(flt(q) for q in issued_by_variety.values())
+		taken = sum(flt(q) for q in taken_by_row.values())
+		if issued <= QTY_TOLERANCE_ISSUE or taken + QTY_TOLERANCE_ISSUE >= issued:
+			return
+		# only when the shelf still lists stems of an issued variety: a bucket issued with no shelf row is not this
+		varieties = {k[0] for k, q in issued_by_variety.items() if flt(q) > QTY_TOLERANCE_ISSUE}
+		if not any(
+			r.get("variety") in varieties
+			and flt(r.get("stem_qty")) - flt(taken_by_row.get(r.get("name"))) > QTY_TOLERANCE_ISSUE
+			for r in shelf_items
+		):
+			return
+		lines = [
+			f"bucket={bucket_id} soi={sale_order_item} opl={opl_name} issued={issued:g} taken={taken:g}",
+			"to take: " + repr(dict(issued_by_variety)),
+			"left untaken: " + repr({k: v for k, v in left_to_take.items() if v}),
+			"pick rows:",
+			*(
+				f"  {p.get('name')} {p.get('parent')} {p.get('item_code')!r} {p.get('stem_length')!r} "
+				f"{flt(p.get('stock_qty')):g} issued_before={p.get('issued')}"
+				for p in pick_list_items
+			),
+			"shelf rows:",
+			*(
+				f"  {r.get('name')} {r.get('parent')} {r.get('variety')!r} {r.get('stem_length')!r} "
+				f"{flt(r.get('stem_qty')):g} taken={flt(taken_by_row.get(r.get('name'))):g}"
+				for r in shelf_items
+			),
+		]
+		frappe.log_error(title="Issue: stems not taken off the shelf", message="\n".join(lines))
+	except LOCK_ERRORS:
+		raise
+	except Exception:
+		pass
+
+
 def _bucket_farm(bucket_id):
 	"""The farm a bucket is at: its allocation record's, else its latest receipt's cold store's."""
 	farm = frappe.db.get_value("Bucket Allocation Status", {"bucket_id": bucket_id}, "farm")
@@ -6723,6 +6771,19 @@ def _issue_bucket_once():
 						removed_from_shelf.append(item.parent)
 						# Touch parent shelf to refresh UI/modified time
 						frappe.db.set_value("Shelf", item.parent, "modified", frappe.utils.now())
+
+					# A scan that issues stems but takes fewer off the shelf leaves them listed there though gone:
+					# record what it saw, to find out why.
+					_log_untaken_issue(
+						bucket_id,
+						sale_order_item,
+						opl_name,
+						pick_list_items,
+						issued_by_variety,
+						left_to_take,
+						shelf_items,
+						taken_by_row,
+					)
 
 					# -------------------------------
 					# SETTLE THE ALLOCATION
