@@ -378,6 +378,10 @@ MOVED_AS = {
 	"Grade B Transfer": "Discarded",
 	"Harvesting": "Harvested again",
 }
+#: quarantine's own entries: a bucket accepted back from quarantine waits for a shelf again
+QUARANTINE_ENTRIES = ("Receiving Quarantined", "Quarantine Accept")
+#: a bucket rejected at receipt: never to be shelved, left out of the shelved %
+REJECT_ENTRIES = ("Quarantine Rejects", "Coldroom Rejects")
 
 
 def _still_waiting(rows, moved=None):
@@ -407,6 +411,14 @@ def _still_waiting(rows, moved=None):
 	for r in rows:
 		k = r["bucket"].upper()
 		after = [(at, t) for at, t in entries.get(k, []) if at > r["at"] + OWN_LEGS]
+		rejected = next(((at, t) for at, t in after if t in REJECT_ENTRIES), None)
+		if rejected:
+			r["rejected"] = True
+			if moved is not None:
+				moved.append(dict(r, moved_as="Rejected", moved_at=rejected[0]))
+			continue
+		if after and after[-1][1] == "Quarantine Accept" and all(t in QUARANTINE_ENTRIES for _at, t in after):
+			after = []  # accepted back: waiting for a shelf, or on one
 		if after:
 			# its first stock entry since the receipt says where it went (the shelf it is on now may hold a later fill)
 			if moved is not None:
@@ -445,13 +457,17 @@ def _summary(rs, target):
 	# shelved at another farm: shelved, but not timed (its time includes the trip there)
 	elsewhere = sum(1 for r in rs if r.get("shelved_at"))
 	shelved = len(done) + elsewhere
+	# a bucket rejected at receipt is never shelved: left out of the percentages
+	rejected = sum(1 for r in rs if r.get("rejected"))
+	to_shelve = len(rs) - rejected
 	return {
 		"received": len(rs),
+		"rejected": rejected,
 		"shelved": shelved,
-		"shelved_pct": _pct(shelved, len(rs)),
+		"shelved_pct": _pct(shelved, to_shelve),
 		"shelved_elsewhere": elsewhere,
 		"on_time": sum(1 for m in done if m <= target),
-		"on_time_pct": _pct(sum(1 for m in done if m <= target), len(rs) - elsewhere),
+		"on_time_pct": _pct(sum(1 for m in done if m <= target), to_shelve - elsewhere),
 		"median_minutes": _quantile(done, 0.5),
 		"p90_minutes": _quantile(done, 0.9),
 	}

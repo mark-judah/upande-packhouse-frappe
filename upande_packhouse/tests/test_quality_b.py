@@ -388,9 +388,14 @@ class UnitTestQualityBBoxes(UnitTestCase):
 	def _boxes(self, line, before=None):
 		doc = _order([line])
 		doc.get_doc_before_save = lambda: before
-		with patch.object(qb.frappe.db, "exists", return_value=True):
+		with (
+			patch.object(qb.frappe.db, "exists", return_value=True),
+			patch.object(qb, "_webstore_box_rate", return_value=self.default_rate),
+		):
 			qb._set_boxes(doc)
 		return line.custom_packrate, line.custom_number_of_boxes
+
+	default_rate = 0
 
 	def test_the_orders_pack_rate_gives_its_boxes(self):
 		line = _line("Moonwalk", 2975, stock_qty=2975)
@@ -401,6 +406,11 @@ class UnitTestQualityBBoxes(UnitTestCase):
 		line = _line("Moonwalk", 600, stock_qty=600)
 		line.custom_pack_rate = 200.0
 		self.assertEqual(self._boxes(line), ("200", 3))
+
+	def test_no_pack_rate_takes_the_webstore_default_box(self):
+		self.default_rate = 1000
+		self.assertEqual(self._boxes(_line("Moonwalk", 2975, stock_qty=2975)), ("1000", 3))
+		self.assertEqual(self._boxes(_line("Aqua", 400, stock_qty=400)), ("400", 1))
 
 	def test_no_pack_rate_is_one_pack_of_all_its_stems(self):
 		self.assertEqual(self._boxes(_line("Moonwalk", 300, stock_qty=300)), ("300", 1))
@@ -429,6 +439,9 @@ class UnitTestQualityBBoxes(UnitTestCase):
 		line.custom_packrate = "250"
 		doc = _order([line])
 		doc.get_doc_before_save = lambda: None
-		with patch.object(qb.frappe.db, "exists", return_value=True):
+		with (
+			patch.object(qb.frappe.db, "exists", return_value=True),
+			patch.object(qb, "_webstore_box_rate", return_value=0),
+		):
 			qb.before_update_after_submit(doc)
 		self.assertEqual(line.custom_number_of_boxes, 4)

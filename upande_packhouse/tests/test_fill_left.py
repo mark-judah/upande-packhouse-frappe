@@ -80,12 +80,6 @@ class UnitTestGradeBReplacementOptions(UnitTestCase):
 		from upande_packhouse import quality_b
 
 		anchor = frappe._dict(item_code="Moonwalk", stem_length="52cm", parent="OPL-1")
-		balances = [
-			frappe._dict(
-				bucket_id=b, item_code="Moonwalk", warehouse="Kapkolia Grade B - KR", qty=q, last_in=None
-			)
-			for b, q in in_grade_b.items()
-		]
 		with (
 			patch.object(
 				quality_b.frappe,
@@ -94,8 +88,9 @@ class UnitTestGradeBReplacementOptions(UnitTestCase):
 			),
 			patch.object(quality_b.frappe, "get_all", return_value=[]),
 			patch.object(quality_b, "grade_b_buckets", return_value=[dict(b) for b in buckets]),
-			patch("upande_quality.grade_b._grade_b_balances", return_value=balances),
-			patch("upande_quality.grade_b._new_cycle_since", return_value=False),
+			patch.object(
+				quality_b, "_stems_in_grade_b", return_value={b.upper(): q for b, q in in_grade_b.items()}
+			),
 		):
 			return [b["bucket_id"] for b in quality_b._grade_b_options(anchor, "Kapkolia", 100)]
 

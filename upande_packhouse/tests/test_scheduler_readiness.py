@@ -67,3 +67,21 @@ class UnitTestSchedulerReadiness(UnitTestCase):
 		rows = [_row("A", farm="Chepsito", awaiting_transfer=1), _row("B", farm="Chepsito", in_transit=1)]
 		self.assertEqual(api._scheduler_readiness(rows, HUB, submitted=False)["stage"], "farm")
 		self.assertEqual(api._scheduler_readiness([], HUB, submitted=False)["stage"], "")
+
+
+class UnitTestFlaggedAwaitingAtItsOwnHub(UnitTestCase):
+	"""20 Dec, Chepsito: a Chepsito team's pick list (allocated at Kapkolia) had Chepsito's own buckets flagged
+	awaiting_transfer, so Issuing at Chepsito said "waiting for transfer from Chepsito" and refused them."""
+
+	def test_flagged_at_the_farm_that_packs_it_is_here(self):
+		self.assertFalse(api._not_here_yet(_row("A", farm="Chepsito", awaiting_transfer=1), "Chepsito"))
+
+	def test_flagged_at_another_farm_still_waits(self):
+		self.assertTrue(api._not_here_yet(_row("A", farm="Chepsito", awaiting_transfer=1), HUB))
+
+	def test_no_farm_on_the_row_goes_by_its_flag(self):
+		self.assertTrue(api._not_here_yet(_row("A", farm="", awaiting_transfer=1), HUB))
+		self.assertFalse(api._not_here_yet(_row("A", farm=""), HUB))
+
+	def test_no_sales_farm_known_goes_by_its_flag(self):
+		self.assertTrue(api._not_here_yet(_row("A", farm="Chepsito", awaiting_transfer=1), None))

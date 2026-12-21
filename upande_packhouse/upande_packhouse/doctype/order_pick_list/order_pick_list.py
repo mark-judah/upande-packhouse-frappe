@@ -56,6 +56,16 @@ class OrderPickList(Document):
 		# ignore_on_trash, or set flags.ignore_transfer_check.
 		if self.flags.get("ignore_transfer_check") or frappe.flags.get("ignore_opl_transfer_check"):
 			return
+		# its issued stems are off the shelves for its boxes: deleted, those boxes are made nowhere (19 Dec,
+		# OPL-2026-12650: a mixed box deleted with three buckets issued, never made again)
+		issued = sorted({r.bucket or r.item_code for r in self.get("table_ytkc") or [] if r.get("issued")})
+		if issued:
+			frappe.throw(
+				_("{0} can't be deleted: bucket(s) {1} are already issued for it.").format(
+					self.name, ", ".join(issued)
+				),
+				title=_("Pick List Issued"),
+			)
 		from upande_packhouse.api.remote_transfer.transfer_scheduling import opl_delete_blockers
 
 		blockers = opl_delete_blockers(self.name)

@@ -77,11 +77,23 @@ def before_update_after_submit(doc, method=None):
 		_set_boxes(doc)
 
 
+def _webstore_box_rate():
+	"""Stems per box of Webstore Settings' default box (Quality B Box: 1000), or 0."""
+	try:
+		from upande_webstore.services import packing
+
+		return cint(packing.get_pack_rate(packing.get_default_box_type()))
+	except Exception:
+		# no webstore, or its settings unreadable: the order is still saved, without a default box
+		return 0
+
+
 def _set_boxes(doc):
-	"""Each Quality B line in boxes of the order's own pack rate (the line's Packrate, else the webstore's Pack Rate),
-	as many as its stems need -- the last one part full. A line with no pack rate, or one as big as the line, is one
-	pack holding all its stems. A pack rate that was only the line's own stems (set here when it had none) follows the
-	stems when the quantity changes."""
+	"""Each Quality B line in boxes of the order's own pack rate (the line's Packrate, else the webstore's Pack Rate,
+	else Webstore Settings' default box), as many as its stems need -- the last one part full. A pack rate as big as
+	the line is one pack holding all its stems. A pack rate that was only the line's own stems (set here when it had
+	none) follows the stems when the quantity changes."""
+	default_rate = _webstore_box_rate()
 	before = doc.get_doc_before_save() if hasattr(doc, "get_doc_before_save") else None
 	was = {d.name: d for d in ((before.get("items") or []) if before else [])}
 	for line in doc.items:
@@ -99,6 +111,7 @@ def _set_boxes(doc):
 			and cint(old.get("custom_number_of_boxes")) == 1
 		):
 			rate = 0  # the line's own stems, not a pack rate anyone chose
+		rate = rate or default_rate
 		if rate <= 0 or rate >= stems:
 			rate = stems
 		if not frappe.db.exists("Packrate", str(rate)):
@@ -1159,8 +1172,6 @@ def _grade_b_options(anchor, farm, needed):
 	now (never stock still in a cold store: a replacement must not mix the two) -- at the line's stem length or
 	longer (only the same length when Production Settings asks for it). The same length first, then the nearest
 	longer; oldest Grade B first within a length."""
-	from upande_quality.grade_b import _grade_b_balances, _new_cycle_since
-
 	ps = frappe.get_cached_doc("Production Settings")
 	match_length = cint(ps.get("quality_b_match_stem_length"))
 	want = anchor.get("stem_length") or ""
@@ -1187,15 +1198,25 @@ def _grade_b_options(anchor, farm, needed):
 			continue
 		b["length_cm"] = cm
 		out.append(b)
-	if out:
-		# its stems in a Grade B warehouse now, by the bucket's own ledger (this cycle's)
-		in_grade_b = defaultdict(float)
-		for r in _grade_b_balances(list({b["bucket_id"] for b in out})):
-			if r.item_code == anchor.item_code and not _new_cycle_since(r.bucket_id, r.last_in):
-				in_grade_b[str(r.bucket_id).upper()] += flt(r.qty)
-		out = [b for b in out if in_grade_b[str(b["bucket_id"]).upper()] + 1e-6 >= flt(needed)]
+	in_grade_b = _stems_in_grade_b([b["bucket_id"] for b in out], anchor.item_code) if out else None
+	if in_grade_b is not None:
+		out = [b for b in out if in_grade_b.get(str(b["bucket_id"]).upper(), 0) + 1e-6 >= flt(needed)]
 	# the same length first, then the nearest longer; the stable sort keeps the oldest Grade B first in each
 	out.sort(key=lambda b: (b["length_cm"] or 0) - (want_cm or 0))
+	return out
+
+
+def _stems_in_grade_b(bucket_ids, item_code):
+	"""{BUCKET: stems of `item_code` in a Grade B warehouse now}, by each bucket's own ledger for its current cycle
+	(upande_quality.grade_b); None without upande_quality."""
+	try:
+		from upande_quality.grade_b import _grade_b_balances, _new_cycle_since
+	except ImportError:
+		return None
+	out = defaultdict(float)
+	for r in _grade_b_balances(list(set(bucket_ids))):
+		if r.item_code == item_code and not _new_cycle_since(r.bucket_id, r.last_in):
+			out[str(r.bucket_id).upper()] += flt(r.qty)
 	return out
 
 

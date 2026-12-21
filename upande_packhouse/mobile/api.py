@@ -4351,11 +4351,15 @@ def _row_farm(row):
 
 
 def _not_here_yet(row, hub):
-	"""An unissued pick row whose bucket isn't at the sales farm yet: flagged awaiting a
-	transfer, or picked from another farm's store, and not shelved here."""
+	"""An unissued pick row whose bucket isn't at the sales farm yet: picked from another farm's store (with no
+	sales farm known, flagged awaiting a transfer), and not shelved here."""
 	if row.get("issued") or row.get("shelved") or row.get("custom_ready_for_packing"):
 		return False
-	return bool(row.get("awaiting_transfer")) or bool(hub and _row_farm(row) not in ("", hub))
+	# flagged awaiting at the farm that packs it (a Chepsito team's pick list, Chepsito's own bucket): here
+	farm = _row_farm(row)
+	if hub and farm:
+		return farm != hub
+	return bool(row.get("awaiting_transfer"))
 
 
 _PLACES = ("farm", "trolley", "transit", "arrived", "here")
@@ -6393,8 +6397,10 @@ def _issue_bucket_once():
 			WHERE bucket = %(bucket)s AND parenttype = 'Order Pick List'
 			  AND (%(opl)s IS NULL OR parent = %(opl)s)
 			  AND (sales_order_item = %(soi)s OR custom_sale_order_item = %(soi)s)
-			  AND (awaiting_transfer = 1 OR (%(hub)s IS NOT NULL
-			       AND COALESCE(NULLIF(farm, ''), SUBSTRING_INDEX(source_warehouse, ' ', 1)) NOT IN ('', %(hub)s)))
+			  AND (CASE WHEN %(hub)s IS NULL
+			            OR COALESCE(NULLIF(farm, ''), SUBSTRING_INDEX(source_warehouse, ' ', 1), '') = ''
+			       THEN awaiting_transfer = 1
+			       ELSE COALESCE(NULLIF(farm, ''), SUBSTRING_INDEX(source_warehouse, ' ', 1)) != %(hub)s END)
 			  AND IFNULL(shelved, 0) = 0
 			  AND IFNULL(custom_ready_for_packing, 0) = 0 AND IFNULL(issued, 0) = 0
 			LIMIT 1""",
@@ -6911,8 +6917,12 @@ def _issue_bucket_once():
 							title="Issue: deferred sale failed",
 							message=f"bucket={bucket_id}\n{frappe.get_traceback()}",
 						)
-					farm = next((p.farm for p in pick_list_items if p.farm), None) or frappe.db.get_value(
-						"Stock Entry", stock_entry_name, "farm"
+					# the stores of the farm that packs the order (Chepsito's own when its team packs it there),
+					# not the bucket's farm's
+					farm = (
+						stock_movement.packing_farm(opl_name)
+						or next((p.farm for p in pick_list_items if p.farm), None)
+						or frappe.db.get_value("Stock Entry", stock_entry_name, "farm")
 					)
 					# Only the stems this scan issues to this pick list move to the packhouse: a shared
 					# bucket keeps the other orders' stems, and a resent scan (nothing newly issued) moves nothing.

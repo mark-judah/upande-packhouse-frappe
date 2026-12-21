@@ -1290,6 +1290,8 @@ def move_allocation_to_sold(allocations, business_unit, sales_order=None, opl=No
 				"source": source,
 				"stem_length": a.get("stem_length"),
 				"farm": a.get("_shelf_farm") or a.get("shelf_farm"),
+				# the farm that packs the order: its own Graded Sold, not the bucket's farm's mapping row
+				"to_farm": hub,
 				"so_item": a.get("sales_order_item"),
 				"opl": a.get("_opl") or opl,
 				"remarks": f"Allocated to {sales_order}" if sales_order else "Allocated",
@@ -1327,6 +1329,7 @@ def advance_opl(opl_name: str | None, stage: str | None):
 
 	opl = frappe.get_doc("Order Pick List", opl_name)
 	business_unit = opl_business_unit(opl)
+	hub = packing_farm(opl_name)
 
 	rows = []
 	for row in opl_rows(opl):
@@ -1342,6 +1345,7 @@ def advance_opl(opl_name: str | None, stage: str | None):
 				"source": source,
 				"stem_length": row.get("stem_length") or row.get("custom_stem_length"),
 				"farm": row.get("farm") or opl.get("farm"),
+				"to_farm": hub,
 				"so_item": _row_so_item(row),
 				"opl": opl_name,
 				"remarks": f"{stage} — {opl_name}",
@@ -1446,6 +1450,16 @@ def reverse_allocation_movement(sales_order_item, bucket_id=None, item_code=None
 # yet. Stage and Load are per BOX (custom_box_label): by then several
 # buckets' stems have been combined into one box and a bucket_id no longer
 # identifies anything on its own.
+def packing_farm(opl_name):
+	"""The sales farm that packs a pick list (its team's sales farm, else its order's): its stems are sold into,
+	issued from and packed in that farm's stores (SO Warehouse Mapping), whatever farm the buckets came from."""
+	if not opl_name:
+		return None
+	from upande_packhouse.api.remote_transfer.transfer_scheduling import opl_hubs
+
+	return opl_hubs([opl_name]).get(opl_name)
+
+
 def mapping_row_for_farm(farm, business_unit):
 	"""Full Roses-MAP row for a FARM directly (matches farm_pack_list.py's
 	own established convention for "packing is already past individual

@@ -4773,7 +4773,7 @@ def _append_rows_to_existing_opls(allocations, so_doc, location):
                     %(stock_uom)s, 0,
                     %(box_id)s,
                     %(so_item)s,
-                    1, 0,
+                    %(ready)s, 0,
                     %(downgrade_reason)s,
                     %(available_exact_stems)s,
                     %(awaiting_transfer)s
@@ -4804,6 +4804,8 @@ def _append_rows_to_existing_opls(allocations, so_doc, location):
 					"downgrade_reason": alloc.get("downgrade_reason") or "",
 					"available_exact_stems": alloc.get("available_exact_stems") or 0,
 					"awaiting_transfer": awaiting_transfer,
+					# still at the remote farm: ready for packing only once it arrives (arrival sets it)
+					"ready": 0 if awaiting_transfer else 1,
 				},
 			)
 
