@@ -4119,6 +4119,13 @@ def _allocate_stock_with_buckets_impl(sales_order, allocations, location, teams=
 					),
 				)
 
+	# stems that already left a bucket (issued or discarded) are not there to allocate, whatever its shelf row says
+	from upande_packhouse.shelving_fill import cap_to_fill
+
+	spent = cap_to_fill(list(shelf_map.values()), variety="item_code", qty="stem_qty")
+	for row in shelf_map.values():
+		row["stem_qty"] = flt(row.get("stem_qty")) - spent.get(id(row), 0)
+
 	for a in allocations:
 		key = (a.get("bucket_id"), a.get("item_code"), a.get("stem_length") or "")
 		if key not in shelf_map:

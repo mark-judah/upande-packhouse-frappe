@@ -160,8 +160,13 @@ def bucket_rows(*, farms=None, varieties=None, lengths=None, rose=None, company=
 		r.bucket_id: r.shelved_at for r in rows if (fc.get(r.shelf_farm, {}).get("cooling_hours") or 0) > 0
 	}
 	cooled = hours_since_received(needs_cooling, params["now"]) if needs_cooling else {}
+	# a shelf row whose stems already left the bucket (issued or discarded) stays on the shelf, not in stock
+	from upande_packhouse.shelving_fill import cap_to_fill
+
+	spent = cap_to_fill(rows)
 	for r in rows:
-		stems = float(r.stems or 0)
+		r.spent = spent.get(id(r), 0.0)
+		stems = float(r.stems or 0) - r.spent
 		a = alloc.get((r.bucket_id, r.variety, r.stem_length or ""), 0.0)
 		r.stems = stems
 		r.rose_type = rose_type(r.item_group)
