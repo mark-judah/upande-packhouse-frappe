@@ -119,3 +119,30 @@ class UnitTestGradeBReplacementOptions(UnitTestCase):
 	def test_same_length_only_when_set(self):
 		buckets = [self._b("L62", "62cm"), self._b("E52", "52cm")]
 		self.assertEqual(self._options(buckets, {"L62": 200, "E52": 200}, match_length=1), ["E52"])
+
+
+class UnitTestGradeBFreeHoldsWhatIsLeft(UnitTestCase):
+	"""A Grade B row whose stems were issued before the midnight move (OFVGWM, 21 Dec) offers nothing."""
+
+	def test_issued_bucket_offers_nothing(self):
+		from upande_packhouse import quality_b
+
+		row = frappe._dict(
+			bucket_id="OFVGWM",
+			variety="Ariya",
+			warehouse="Kapkolia Grade B - KR",
+			grade_b_qty=100,
+			moved_on="2026-12-18",
+			shelf="KPK-A1T",
+			farm="Kapkolia",
+			stem_length="52cm",
+			stem_qty=100,
+			harvest_date="2026-12-08",
+		)
+		calls = iter([[row], []])
+		with (
+			patch.object(quality_b.frappe.db, "sql", side_effect=lambda *a, **k: next(calls)),
+			patch("upande_packhouse.availability.missing_bucket_ids", return_value=[]),
+			patch("upande_packhouse.shelving_fill.fill_left", return_value={("OFVGWM", "Ariya"): 0.0}),
+		):
+			self.assertEqual(quality_b._grade_b_free(["Kapkolia"], "Ariya"), [])

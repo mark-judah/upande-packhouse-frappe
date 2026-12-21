@@ -429,6 +429,10 @@ def _grade_b_free(farms, item_code=None):
 		{"buckets": tuple({r.bucket_id for r in rows})},
 	):
 		held[(str(bucket_id).upper(), item, length)] += flt(qty)
+	# what is still in each bucket: a Grade B row whose stems were issued before the move holds none
+	from upande_packhouse.shelving_fill import fill_left
+
+	left = {(str(b).upper(), v): q for (b, v), q in fill_left([r.bucket_id for r in rows]).items()}
 	out, seen = [], set()
 	for r in rows:
 		key = (str(r.bucket_id).upper(), r.variety, r.stem_length or "")
@@ -436,6 +440,9 @@ def _grade_b_free(farms, item_code=None):
 			continue
 		seen.add(key)
 		free = min(flt(r.grade_b_qty) or flt(r.stem_qty), flt(r.stem_qty)) - held[key]
+		in_bucket = left.get((key[0], r.variety))
+		if in_bucket is not None:
+			free = min(free, in_bucket - held[key])
 		if free > 0:
 			out.append({**r, "free": free})
 	return out
