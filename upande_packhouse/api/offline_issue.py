@@ -66,6 +66,30 @@ def _already_issued_message(bucket, where=None):
 	return _("{0} was already issued to {1}.").format(bucket, to)
 
 
+def _not_arrived_report(pli, station=None):
+	"""The report for a bucket that has not reached the issuing farm yet (still at its farm or on its way): its shelf
+	is at that farm and cannot be scanned here, so none is asked for. None when the bucket is here."""
+	from upande_packhouse.mobile.api import _issue_hub, _not_here_yet
+
+	row = frappe.db.get_value(
+		"Pick List Item",
+		pli,
+		[
+			"parent",
+			"issued",
+			"shelved",
+			"custom_ready_for_packing",
+			"awaiting_transfer",
+			"farm",
+			"source_warehouse",
+		],
+		as_dict=True,
+	)
+	if not row or not _not_here_yet(row, station or _issue_hub(row.parent)):
+		return None
+	return {"scanned_shelf": "", "shelf_photo": ""}
+
+
 def _anchor_row(opl_name, bucket, sale_order_item=None):
 	"""The Pick List Item that stands for `bucket` on `opl_name`: an unissued
 	one, on `sale_order_item` when given."""
@@ -789,10 +813,13 @@ def replace_for_issuing(
 			"shelf_photo": farm_report.report_photo or "",
 		}
 	else:
-		try:
-			report = not_found_report.evidence(pli, scanned_shelf, shelf_photo)
-		except frappe.ValidationError as e:
-			return _fail(e)
+		# not here yet: its shelf is at its farm, so none is scanned
+		report = _not_arrived_report(pli, station)
+		if report is None:
+			try:
+				report = not_found_report.evidence(pli, scanned_shelf, shelf_photo)
+			except frappe.ValidationError as e:
+				return _fail(e)
 	# Mislabelled, not gone: the old bucket stays on its shelf for its record to be corrected.
 	keep_old = reason == "Wrong variety"
 	# Where the replacement sits is the server's to decide, never the app's (a bucket id is reused: its shelf
@@ -869,10 +896,13 @@ def mark_not_found_for_issuing(
 	row = frappe.get_doc("Pick List Item", pli)
 	if cint(row.not_found):
 		return _fail(_("{0} is already marked not found: complete the order short.").format(bucket))
-	try:
-		report = not_found_report.evidence(pli, scanned_shelf, shelf_photo)
-	except frappe.ValidationError as e:
-		return _fail(e)
+	# not here yet: its shelf is at its farm, so none is scanned
+	report = _not_arrived_report(pli, farm)
+	if report is None:
+		try:
+			report = not_found_report.evidence(pli, scanned_shelf, shelf_photo)
+		except frappe.ValidationError as e:
+			return _fail(e)
 	rows = frappe.get_all(
 		"Pick List Item",
 		filters={"parent": opl_name, "parenttype": "Order Pick List", "bucket": bucket, "issued": 0},

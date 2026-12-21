@@ -4516,6 +4516,8 @@ def getReadySaleOrderItems():
 		opl_names = [o.name for o in ready_orders]
 		opls_with_unissued = set()
 		on_the_way = {}  # opl -> {"buckets": n, "farms": {farm}} still at a remote farm or on the road
+		# Production Settings: a pick list whose buckets are all still on their way is listed too, so they can be replaced
+		show_waiting = cint(frappe.db.get_single_value("Production Settings", "issuing_show_waiting_buckets"))
 		varieties_by_opl = {}
 		lengths_by_opl = {}
 		pairs_by_opl = {}  # opl -> variety -> stem lengths
@@ -4600,7 +4602,7 @@ def getReadySaleOrderItems():
 				opl.name not in opls_with_unissued
 				and not finished
 				and opl.name not in progress_of
-				and not (opl.docstatus and opl.name in on_the_way)
+				and not ((opl.docstatus or show_waiting) and opl.name in on_the_way)
 			):
 				continue
 			coming = on_the_way.get(opl.name) or {"buckets": 0, "farms": set()}
@@ -4827,6 +4829,9 @@ def getReadySaleOrderItemsData():
 				frappe.response["message"] = f"No pick list items found for order: {order_name}"
 			else:
 				packing_list = []
+				show_waiting = cint(
+					frappe.db.get_single_value("Production Settings", "issuing_show_waiting_buckets")
+				)
 				# "Here" is the station's sales farm (?station=): at Karen a bucket picked
 				# from Kapkolia's shelves is not here. Without a station, the transfer hub.
 				st_loc, st_farm = _loading_location((frappe.form_dict.get("station") or "").strip())
@@ -4909,6 +4914,9 @@ def getReadySaleOrderItemsData():
 					elif _not_here_yet(pli, hub):
 						packing_item["waiting_transfer"] = 1
 						packing_item["transfer_farm"] = _row_farm(pli)
+						# Production Settings: listed while still on its way, so one that never comes can be replaced
+						if show_waiting:
+							packing_item["show_while_waiting"] = 1
 
 					# Progressive Issuing: on a draft, a bucket none of whose boxes is complete is greyed out
 					if box_state.get(pli.opl_name) and pli.bucket in box_state[pli.opl_name]:
