@@ -1121,10 +1121,16 @@ def is_quality_b_opl(opl_name):
 
 def _grade_b_options(anchor, farm, needed):
 	"""Grade B buckets that can stand in for `anchor`'s bucket on its Quality B pick list: the same variety,
-	free, shelved at `farm`, not already on the pick list, holding `needed` stems -- at the same stem length when
-	Production Settings asks for it. Oldest Grade B first."""
+	free, shelved at `farm`, not already on the pick list, holding `needed` stems that are in a Grade B warehouse
+	now (never stock still in a cold store: a replacement must not mix the two) -- at the line's stem length or
+	longer (only the same length when Production Settings asks for it). The same length first, then the nearest
+	longer; oldest Grade B first within a length."""
+	from upande_quality.grade_b import _grade_b_balances, _new_cycle_since
+
 	ps = frappe.get_cached_doc("Production Settings")
 	match_length = cint(ps.get("quality_b_match_stem_length"))
+	want = anchor.get("stem_length") or ""
+	want_cm = _length_cm(want)
 	taken = {
 		str(b or "").upper()
 		for b in frappe.get_all(
@@ -1137,12 +1143,32 @@ def _grade_b_options(anchor, farm, needed):
 	for b in grade_b_buckets(anchor.item_code, [farm] if farm else []):
 		if str(b["bucket_id"]).upper() in taken:
 			continue
-		if match_length and (b["stem_length"] or "") != (anchor.get("stem_length") or ""):
+		cm = _length_cm(b["stem_length"])
+		if match_length or want_cm is None or cm is None:
+			if (b["stem_length"] or "") != want:
+				continue
+		elif cm < want_cm:
 			continue
 		if flt(b["free"]) + 1e-6 < flt(needed):
 			continue
+		b["length_cm"] = cm
 		out.append(b)
+	if out:
+		# its stems in a Grade B warehouse now, by the bucket's own ledger (this cycle's)
+		in_grade_b = defaultdict(float)
+		for r in _grade_b_balances(list({b["bucket_id"] for b in out})):
+			if r.item_code == anchor.item_code and not _new_cycle_since(r.bucket_id, r.last_in):
+				in_grade_b[str(r.bucket_id).upper()] += flt(r.qty)
+		out = [b for b in out if in_grade_b[str(b["bucket_id"]).upper()] + 1e-6 >= flt(needed)]
+	# the same length first, then the nearest longer; the stable sort keeps the oldest Grade B first in each
+	out.sort(key=lambda b: (b["length_cm"] or 0) - (want_cm or 0))
 	return out
+
+
+def _length_cm(length):
+	"""60 for "60cm", None when it has no number."""
+	digits = "".join(ch for ch in str(length or "") if ch.isdigit())
+	return int(digits) if digits else None
 
 
 def replacement_candidates(anchor, farm, needed, limit=1):

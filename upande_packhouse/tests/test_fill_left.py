@@ -70,3 +70,52 @@ class UnitTestGradeBReplacementAge(UnitTestCase):
 		with patch.object(quality_b, "_grade_b_options", return_value=[option]):
 			got = quality_b.replacement_candidates(anchor, "Kapkolia", 200)
 		self.assertEqual(str(got[0].harvest_date), "2026-12-12")
+
+
+class UnitTestGradeBReplacementOptions(UnitTestCase):
+	"""A Quality B replacement is a Grade B bucket whose stems are in a Grade B warehouse now, at the line's length or
+	longer: the same length first, then the nearest longer."""
+
+	def _options(self, buckets, in_grade_b, match_length=0):
+		from upande_packhouse import quality_b
+
+		anchor = frappe._dict(item_code="Moonwalk", stem_length="52cm", parent="OPL-1")
+		balances = [
+			frappe._dict(
+				bucket_id=b, item_code="Moonwalk", warehouse="Kapkolia Grade B - KR", qty=q, last_in=None
+			)
+			for b, q in in_grade_b.items()
+		]
+		with (
+			patch.object(
+				quality_b.frappe,
+				"get_cached_doc",
+				return_value=frappe._dict(quality_b_match_stem_length=match_length),
+			),
+			patch.object(quality_b.frappe, "get_all", return_value=[]),
+			patch.object(quality_b, "grade_b_buckets", return_value=[dict(b) for b in buckets]),
+			patch("upande_quality.grade_b._grade_b_balances", return_value=balances),
+			patch("upande_quality.grade_b._new_cycle_since", return_value=False),
+		):
+			return [b["bucket_id"] for b in quality_b._grade_b_options(anchor, "Kapkolia", 100)]
+
+	def _b(self, bucket, length):
+		return {"bucket_id": bucket, "stem_length": length, "free": 200, "shelf": "S", "warehouse": "W"}
+
+	def test_shorter_never_longer_nearest_after_same(self):
+		buckets = [
+			self._b("L72", "72cm"),
+			self._b("S42", "42cm"),
+			self._b("L62", "62cm"),
+			self._b("E52", "52cm"),
+		]
+		got = self._options(buckets, {"L72": 200, "S42": 200, "L62": 200, "E52": 200})
+		self.assertEqual(got, ["E52", "L62", "L72"])
+
+	def test_only_stock_in_grade_b(self):
+		buckets = [self._b("MOVED", "52cm"), self._b("COLD", "52cm")]
+		self.assertEqual(self._options(buckets, {"MOVED": 200}), ["MOVED"])
+
+	def test_same_length_only_when_set(self):
+		buckets = [self._b("L62", "62cm"), self._b("E52", "52cm")]
+		self.assertEqual(self._options(buckets, {"L62": 200, "E52": 200}, match_length=1), ["E52"])

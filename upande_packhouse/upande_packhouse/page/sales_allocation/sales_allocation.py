@@ -3147,6 +3147,9 @@ def _replacement_candidates(anchor, farm, needed, limit=1):
 			continue
 		if flt(r.allocated_qty) > stock_movement.QTY_TOLERANCE:
 			continue
+		# Grade B stock replaces only on a Quality B pick list
+		if " Grade B - " in (r.warehouse or ""):
+			continue
 		cm = _length_cm(r.stem_length)
 		if min_cm is not None and (cm is None or cm < min_cm):
 			continue
