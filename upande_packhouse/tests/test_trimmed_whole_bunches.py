@@ -64,7 +64,10 @@ class UnitTestNothingLeftToAllocate(UnitTestCase):
 
 	def test_says_why_instead_of_an_sql_error(self):
 		so = _so()
-		config = {"farm_config": {"Kapkolia": {"sales_shelf": 1}}, "farms_by_location": {"Kapkolia": ["Kapkolia"]}}
+		config = {
+			"farm_config": {"Kapkolia": {"sales_shelf": 1}},
+			"farms_by_location": {"Kapkolia": ["Kapkolia"]},
+		}
 		with (
 			patch.object(sa, "_config_for", return_value=config),
 			patch(
