@@ -379,3 +379,56 @@ class TestAgedStock(UnitTestCase):
 			patch("upande_packhouse.availability.missing_bucket_ids", return_value={"dr", "AGED"}),
 		):
 			self.assertEqual(qb.aged_stock(["Kapkolia"]), [])
+
+
+class UnitTestQualityBBoxes(UnitTestCase):
+	"""21 Dec: every Quality B line was one box of all its stems (Moonwalk 2,975 in 1 box), so nothing could be packed
+	until the whole line was issued. A line is boxed at the order's own pack rate, as many boxes as it needs."""
+
+	def _boxes(self, line, before=None):
+		doc = _order([line])
+		doc.get_doc_before_save = lambda: before
+		with patch.object(qb.frappe.db, "exists", return_value=True):
+			qb._set_boxes(doc)
+		return line.custom_packrate, line.custom_number_of_boxes
+
+	def test_the_orders_pack_rate_gives_its_boxes(self):
+		line = _line("Moonwalk", 2975, stock_qty=2975)
+		line.custom_packrate = "250"
+		self.assertEqual(self._boxes(line), ("250", 12))
+
+	def test_the_webstore_pack_rate_is_used_when_the_line_has_none(self):
+		line = _line("Moonwalk", 600, stock_qty=600)
+		line.custom_pack_rate = 200.0
+		self.assertEqual(self._boxes(line), ("200", 3))
+
+	def test_no_pack_rate_is_one_pack_of_all_its_stems(self):
+		self.assertEqual(self._boxes(_line("Moonwalk", 300, stock_qty=300)), ("300", 1))
+
+	def test_a_pack_rate_bigger_than_the_line_is_one_pack(self):
+		line = _line("Moonwalk", 120, stock_qty=120)
+		line.custom_packrate = "250"
+		self.assertEqual(self._boxes(line), ("120", 1))
+
+	def test_the_lines_own_stems_follow_a_new_quantity(self):
+		old = _line("Moonwalk", 200, stock_qty=200)
+		old.custom_packrate, old.custom_number_of_boxes, old.name = "200", 1, "soi-1"
+		line = _line("Moonwalk", 300, stock_qty=300)
+		line.custom_packrate, line.name = "200", "soi-1"
+		self.assertEqual(self._boxes(line, before=frappe._dict(items=[old])), ("300", 1))
+
+	def test_a_chosen_pack_rate_stays_when_the_quantity_changes(self):
+		old = _line("Moonwalk", 500, stock_qty=500)
+		old.custom_packrate, old.custom_number_of_boxes, old.name = "250", 2, "soi-1"
+		line = _line("Moonwalk", 750, stock_qty=750)
+		line.custom_packrate, line.name = "250", "soi-1"
+		self.assertEqual(self._boxes(line, before=frappe._dict(items=[old])), ("250", 3))
+
+	def test_update_after_submit_boxes_it_too(self):
+		line = _line("Moonwalk", 1000, stock_qty=1000)
+		line.custom_packrate = "250"
+		doc = _order([line])
+		doc.get_doc_before_save = lambda: None
+		with patch.object(qb.frappe.db, "exists", return_value=True):
+			qb.before_update_after_submit(doc)
+		self.assertEqual(line.custom_number_of_boxes, 4)

@@ -67,19 +67,46 @@ def before_validate(doc, method=None):
 		# what allocation may take for the line: the stems ordered
 		line.custom_ordered_quantity = stems
 	_set_price(doc)
-	# not boxed for export: a line with no packrate is one pack holding all its stems
+	_set_boxes(doc)
+
+
+def before_update_after_submit(doc, method=None):
+	"""Sales Order before_update_after_submit: a Quality B line's pack rate changed on the submitted order is boxed
+	the same way."""
+	if is_quality_b(doc):
+		_set_boxes(doc)
+
+
+def _set_boxes(doc):
+	"""Each Quality B line in boxes of the order's own pack rate (the line's Packrate, else the webstore's Pack Rate),
+	as many as its stems need -- the last one part full. A line with no pack rate, or one as big as the line, is one
+	pack holding all its stems. A pack rate that was only the line's own stems (set here when it had none) follows the
+	stems when the quantity changes."""
+	before = doc.get_doc_before_save() if hasattr(doc, "get_doc_before_save") else None
+	was = {d.name: d for d in ((before.get("items") or []) if before else [])}
 	for line in doc.items:
 		if line.get("custom_mixed_box"):
 			continue
 		stems = cint(flt(line.stock_qty) or flt(line.qty) * flt(line.conversion_factor or 1))
 		if stems <= 0:
 			continue
-		if not frappe.db.exists("Packrate", str(stems)):
-			frappe.get_doc({"doctype": "Packrate", "stems_per_box": stems}).insert(
-				ignore_permissions=True, set_name=str(stems)
+		rate = cint(line.get("custom_packrate")) or cint(flt(line.get("custom_pack_rate")))
+		old = was.get(line.name)
+		if (
+			old
+			and rate
+			and rate == cint(flt(old.stock_qty) or flt(old.qty))
+			and cint(old.get("custom_number_of_boxes")) == 1
+		):
+			rate = 0  # the line's own stems, not a pack rate anyone chose
+		if rate <= 0 or rate >= stems:
+			rate = stems
+		if not frappe.db.exists("Packrate", str(rate)):
+			frappe.get_doc({"doctype": "Packrate", "stems_per_box": rate}).insert(
+				ignore_permissions=True, set_name=str(rate)
 			)
-		line.custom_packrate = str(stems)
-		line.custom_number_of_boxes = 1
+		line.custom_packrate = str(rate)
+		line.custom_number_of_boxes = -(-stems // rate)
 
 
 #: Grade B flowers are Roses stock: every Quality B order is booked to the Roses business unit.
