@@ -48,3 +48,25 @@ class UnitTestStaleShelfRows(UnitTestCase):
 			off = shelving_fill.cap_to_fill(rows)
 		# the fullest row keeps its 60, the other 10 of its 40; an unjudged bucket is untouched
 		self.assertEqual([off.get(id(r), 0) for r in rows], [0, 30, 0])
+
+
+class UnitTestGradeBReplacementAge(UnitTestCase):
+	"""21 Dec: Quality B replacements showed the day the bucket moved to Grade B as its harvest date, so a bucket cut
+	on 12 Dec read as fresh."""
+
+	def test_the_harvest_date_is_when_it_was_cut(self):
+		from upande_packhouse import quality_b
+
+		option = {
+			"bucket_id": "SXD25Q",
+			"shelf": "KPK-A1T",
+			"stem_length": "52cm",
+			"free": 200,
+			"warehouse": "Kapkolia Grade B - KR",
+			"moved_on": "2026-12-21",
+			"harvest_date": "2026-12-12",
+		}
+		anchor = frappe._dict(item_code="Moonwalk")
+		with patch.object(quality_b, "_grade_b_options", return_value=[option]):
+			got = quality_b.replacement_candidates(anchor, "Kapkolia", 200)
+		self.assertEqual(str(got[0].harvest_date), "2026-12-12")

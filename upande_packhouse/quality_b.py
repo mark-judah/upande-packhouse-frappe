@@ -378,7 +378,7 @@ def _sales_farm(doc):
 
 
 def grade_b_buckets(item_code, farms):
-	"""[{bucket_id, farm, shelf, stem_length, warehouse, free, moved_on}] for `item_code` at `farms`: buckets in
+	"""[{bucket_id, farm, shelf, stem_length, warehouse, free, moved_on, harvest_date}] for `item_code` at `farms`: buckets in
 	Grade B (on an approved Discard Request, moved, not discarded) and still on a shelf there, with the stems no
 	other order holds -- oldest Grade B first."""
 	return _grade_b_free(farms, item_code)
@@ -396,12 +396,13 @@ def _grade_b_free(farms, item_code=None):
 	# nosemgrep: frappe-sql-format-injection -- item_cond is a fixed SQL fragment; every value is bound
 	rows = frappe.db.sql(
 		f"""SELECT drb.bucket_id, drb.variety, drb.grade_b_warehouse AS warehouse, drb.grade_b_qty,
-		          drb.grade_b_moved_on AS moved_on, si.parent AS shelf, si.farm, si.stem_length, si.stem_qty
+		          drb.grade_b_moved_on AS moved_on, si.parent AS shelf, si.farm, si.stem_length, si.stem_qty,
+		          si.harvest_date
 		FROM `tabDiscard Request Bucket` drb
 		JOIN `tabDiscard Request` dr ON dr.name = drb.parent AND dr.docstatus = 1
 		JOIN (
 			SELECT si.bucket_id, si.variety, si.stem_length, sh.farm, MIN(si.parent) AS parent,
-			       SUM(si.stem_qty) AS stem_qty
+			       SUM(si.stem_qty) AS stem_qty, MIN(COALESCE(si.harvest_date, si.date_added)) AS harvest_date
 			FROM `tabShelf Item` si JOIN `tabShelf` sh ON sh.name = si.parent
 			WHERE sh.farm IN %(farms)s
 			GROUP BY si.bucket_id, si.variety, si.stem_length, sh.farm
@@ -1156,7 +1157,8 @@ def replacement_candidates(anchor, farm, needed, limit=1):
 			stem_qty=b["free"],
 			available_qty=b["free"],
 			warehouse=b["warehouse"],
-			harvest_date=b["moved_on"],
+			# when it was cut, not when it moved to Grade B: the issuer judges its age by this
+			harvest_date=b.get("harvest_date") or b["moved_on"],
 			grade_b=1,
 		)
 		for b in _grade_b_options(anchor, farm, needed)[: max(1, cint(limit))]
