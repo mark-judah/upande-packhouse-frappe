@@ -3975,6 +3975,11 @@ def _allocate_stock_with_buckets_impl(sales_order, allocations, location, teams=
 	# every line goes in whole bunches: a part bunch (a hand pick, or the fitting above) stays on the shelf
 	allocations, bunch_notes = _to_whole_bunches(so_doc, allocations)
 	fit_notes += bunch_notes
+	# a line with room for less than a bunch keeps every stem on the shelf: nothing is left to allocate
+	if not allocations:
+		frappe.throw(
+			"<br>".join(fit_notes) or _("Nothing is left to allocate."), title=_("Nothing to allocate")
+		)
 	_check_whole_bunches(so_doc, allocations)
 
 	# ── Validate against confirmed stems ──
@@ -4113,6 +4118,13 @@ def _allocate_stock_with_buckets_impl(sales_order, allocations, location, teams=
 						f"shelf_location={r.get('shelf_location')}."
 					),
 				)
+
+	# stems that already left a bucket (issued or discarded) are not there to allocate, whatever its shelf row says
+	from upande_packhouse.shelving_fill import cap_to_fill
+
+	spent = cap_to_fill(list(shelf_map.values()), variety="item_code", qty="stem_qty")
+	for row in shelf_map.values():
+		row["stem_qty"] = flt(row.get("stem_qty")) - spent.get(id(row), 0)
 
 	for a in allocations:
 		key = (a.get("bucket_id"), a.get("item_code"), a.get("stem_length") or "")
@@ -4761,7 +4773,7 @@ def _append_rows_to_existing_opls(allocations, so_doc, location):
                     %(stock_uom)s, 0,
                     %(box_id)s,
                     %(so_item)s,
-                    1, 0,
+                    %(ready)s, 0,
                     %(downgrade_reason)s,
                     %(available_exact_stems)s,
                     %(awaiting_transfer)s
@@ -4792,6 +4804,8 @@ def _append_rows_to_existing_opls(allocations, so_doc, location):
 					"downgrade_reason": alloc.get("downgrade_reason") or "",
 					"available_exact_stems": alloc.get("available_exact_stems") or 0,
 					"awaiting_transfer": awaiting_transfer,
+					# still at the remote farm: ready for packing only once it arrives (arrival sets it)
+					"ready": 0 if awaiting_transfer else 1,
 				},
 			)
 
@@ -5957,6 +5971,9 @@ def _replacement_candidates(anchor, farm, needed, limit=1):
 		if r.bucket_id in taken or cint(r.in_transit) or cint(r.open_picks):
 			continue
 		if flt(r.allocated_qty) > stock_movement.QTY_TOLERANCE:
+			continue
+		# Grade B stock replaces only on a Quality B pick list
+		if " Grade B - " in (r.warehouse or ""):
 			continue
 		cm = _length_cm(r.stem_length)
 		if min_cm is not None and (cm is None or cm < min_cm):

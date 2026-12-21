@@ -530,7 +530,11 @@ def _packhouse_holding(opl, rows, anchor, qty):
 	at least `qty` of them in."""
 	business_unit = stock_movement.opl_business_unit(opl) or "Roses"
 	held, _sold = sa._bucket_ledger([anchor.bucket], anchor.item_code)
-	farms = [r.farm for r in rows if r.farm] + [opl.farm]
+	farms = (
+		[f for f in [stock_movement.packing_farm(opl.name)] if f]
+		+ [r.farm for r in rows if r.farm]
+		+ [opl.farm]
+	)
 	for farm in farms:
 		row = stock_movement.mapping_row_for_farm(farm, business_unit)
 		if (

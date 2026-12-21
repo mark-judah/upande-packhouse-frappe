@@ -17,7 +17,7 @@ from collections import defaultdict
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, cint, date_diff, flt, getdate, nowdate
+from frappe.utils import add_days, cint, cstr, date_diff, flt, getdate, nowdate
 
 ORDER_TYPE = "Shopping Cart"
 
@@ -67,19 +67,62 @@ def before_validate(doc, method=None):
 		# what allocation may take for the line: the stems ordered
 		line.custom_ordered_quantity = stems
 	_set_price(doc)
-	# not boxed for export: a line with no packrate is one pack holding all its stems
+	_set_boxes(doc)
+
+
+def before_update_after_submit(doc, method=None):
+	"""Sales Order before_update_after_submit: a Quality B line's pack rate changed on the submitted order is boxed
+	the same way."""
+	if is_quality_b(doc):
+		# only the lines whose pack rate was changed: the rest are already on their pick lists as boxed
+		_set_boxes(doc, changed_only=True)
+
+
+def _webstore_box_rate():
+	"""Stems per box of Webstore Settings' default box (Quality B Box: 1000), or 0."""
+	try:
+		from upande_webstore.services import packing
+
+		return cint(packing.get_pack_rate(packing.get_default_box_type()))
+	except Exception:
+		# no webstore, or its settings unreadable: the order is still saved, without a default box
+		return 0
+
+
+def _set_boxes(doc, changed_only=False):
+	"""Each Quality B line in boxes of the order's own pack rate (the line's Packrate, else the webstore's Pack Rate,
+	else Webstore Settings' default box), as many as its stems need -- the last one part full. A pack rate as big as
+	the line is one pack holding all its stems. A pack rate that was only the line's own stems (set here when it had
+	none) follows the stems when the quantity changes."""
+	default_rate = _webstore_box_rate()
+	before = doc.get_doc_before_save() if hasattr(doc, "get_doc_before_save") else None
+	was = {d.name: d for d in ((before.get("items") or []) if before else [])}
 	for line in doc.items:
 		if line.get("custom_mixed_box"):
 			continue
 		stems = cint(flt(line.stock_qty) or flt(line.qty) * flt(line.conversion_factor or 1))
 		if stems <= 0:
 			continue
-		if not frappe.db.exists("Packrate", str(stems)):
-			frappe.get_doc({"doctype": "Packrate", "stems_per_box": stems}).insert(
-				ignore_permissions=True, set_name=str(stems)
+		rate = cint(line.get("custom_packrate")) or cint(flt(line.get("custom_pack_rate")))
+		old = was.get(line.name)
+		if changed_only and old and cstr(old.get("custom_packrate")) == cstr(line.get("custom_packrate")):
+			continue
+		if (
+			old
+			and rate
+			and rate == cint(flt(old.stock_qty) or flt(old.qty))
+			and cint(old.get("custom_number_of_boxes")) == 1
+		):
+			rate = 0  # the line's own stems, not a pack rate anyone chose
+		rate = rate or default_rate
+		if rate <= 0 or rate >= stems:
+			rate = stems
+		if not frappe.db.exists("Packrate", str(rate)):
+			frappe.get_doc({"doctype": "Packrate", "stems_per_box": rate}).insert(
+				ignore_permissions=True, set_name=str(rate)
 			)
-		line.custom_packrate = str(stems)
-		line.custom_number_of_boxes = 1
+		line.custom_packrate = str(rate)
+		line.custom_number_of_boxes = -(-stems // rate)
 
 
 #: Grade B flowers are Roses stock: every Quality B order is booked to the Roses business unit.
@@ -378,7 +421,7 @@ def _sales_farm(doc):
 
 
 def grade_b_buckets(item_code, farms):
-	"""[{bucket_id, farm, shelf, stem_length, warehouse, free, moved_on}] for `item_code` at `farms`: buckets in
+	"""[{bucket_id, farm, shelf, stem_length, warehouse, free, moved_on, harvest_date}] for `item_code` at `farms`: buckets in
 	Grade B (on an approved Discard Request, moved, not discarded) and still on a shelf there, with the stems no
 	other order holds -- oldest Grade B first."""
 	return _grade_b_free(farms, item_code)
@@ -396,12 +439,13 @@ def _grade_b_free(farms, item_code=None):
 	# nosemgrep: frappe-sql-format-injection -- item_cond is a fixed SQL fragment; every value is bound
 	rows = frappe.db.sql(
 		f"""SELECT drb.bucket_id, drb.variety, drb.grade_b_warehouse AS warehouse, drb.grade_b_qty,
-		          drb.grade_b_moved_on AS moved_on, si.parent AS shelf, si.farm, si.stem_length, si.stem_qty
+		          drb.grade_b_moved_on AS moved_on, si.parent AS shelf, si.farm, si.stem_length, si.stem_qty,
+		          si.harvest_date
 		FROM `tabDiscard Request Bucket` drb
 		JOIN `tabDiscard Request` dr ON dr.name = drb.parent AND dr.docstatus = 1
 		JOIN (
 			SELECT si.bucket_id, si.variety, si.stem_length, sh.farm, MIN(si.parent) AS parent,
-			       SUM(si.stem_qty) AS stem_qty
+			       SUM(si.stem_qty) AS stem_qty, MIN(COALESCE(si.harvest_date, si.date_added)) AS harvest_date
 			FROM `tabShelf Item` si JOIN `tabShelf` sh ON sh.name = si.parent
 			WHERE sh.farm IN %(farms)s
 			GROUP BY si.bucket_id, si.variety, si.stem_length, sh.farm
@@ -428,6 +472,10 @@ def _grade_b_free(farms, item_code=None):
 		{"buckets": tuple({r.bucket_id for r in rows})},
 	):
 		held[(str(bucket_id).upper(), item, length)] += flt(qty)
+	# what is still in each bucket: a Grade B row whose stems were issued before the move holds none
+	from upande_packhouse.shelving_fill import fill_left
+
+	left = {(str(b).upper(), v): q for (b, v), q in fill_left([r.bucket_id for r in rows]).items()}
 	out, seen = [], set()
 	for r in rows:
 		key = (str(r.bucket_id).upper(), r.variety, r.stem_length or "")
@@ -435,6 +483,9 @@ def _grade_b_free(farms, item_code=None):
 			continue
 		seen.add(key)
 		free = min(flt(r.grade_b_qty) or flt(r.stem_qty), flt(r.stem_qty)) - held[key]
+		in_bucket = left.get((key[0], r.variety))
+		if in_bucket is not None:
+			free = min(free, in_bucket - held[key])
 		if free > 0:
 			out.append({**r, "free": free})
 	return out
@@ -1120,10 +1171,14 @@ def is_quality_b_opl(opl_name):
 
 def _grade_b_options(anchor, farm, needed):
 	"""Grade B buckets that can stand in for `anchor`'s bucket on its Quality B pick list: the same variety,
-	free, shelved at `farm`, not already on the pick list, holding `needed` stems -- at the same stem length when
-	Production Settings asks for it. Oldest Grade B first."""
+	free, shelved at `farm`, not already on the pick list, holding `needed` stems that are in a Grade B warehouse
+	now (never stock still in a cold store: a replacement must not mix the two) -- at the line's stem length or
+	longer (only the same length when Production Settings asks for it). The same length first, then the nearest
+	longer; oldest Grade B first within a length."""
 	ps = frappe.get_cached_doc("Production Settings")
 	match_length = cint(ps.get("quality_b_match_stem_length"))
+	want = anchor.get("stem_length") or ""
+	want_cm = _length_cm(want)
 	taken = {
 		str(b or "").upper()
 		for b in frappe.get_all(
@@ -1136,12 +1191,42 @@ def _grade_b_options(anchor, farm, needed):
 	for b in grade_b_buckets(anchor.item_code, [farm] if farm else []):
 		if str(b["bucket_id"]).upper() in taken:
 			continue
-		if match_length and (b["stem_length"] or "") != (anchor.get("stem_length") or ""):
+		cm = _length_cm(b["stem_length"])
+		if match_length or want_cm is None or cm is None:
+			if (b["stem_length"] or "") != want:
+				continue
+		elif cm < want_cm:
 			continue
 		if flt(b["free"]) + 1e-6 < flt(needed):
 			continue
+		b["length_cm"] = cm
 		out.append(b)
+	in_grade_b = _stems_in_grade_b([b["bucket_id"] for b in out], anchor.item_code) if out else None
+	if in_grade_b is not None:
+		out = [b for b in out if in_grade_b.get(str(b["bucket_id"]).upper(), 0) + 1e-6 >= flt(needed)]
+	# the same length first, then the nearest longer; the stable sort keeps the oldest Grade B first in each
+	out.sort(key=lambda b: (b["length_cm"] or 0) - (want_cm or 0))
 	return out
+
+
+def _stems_in_grade_b(bucket_ids, item_code):
+	"""{BUCKET: stems of `item_code` in a Grade B warehouse now}, by each bucket's own ledger for its current cycle
+	(upande_quality.grade_b); None without upande_quality."""
+	try:
+		from upande_quality.grade_b import _grade_b_balances, _new_cycle_since
+	except ImportError:
+		return None
+	out = defaultdict(float)
+	for r in _grade_b_balances(list(set(bucket_ids))):
+		if r.item_code == item_code and not _new_cycle_since(r.bucket_id, r.last_in):
+			out[str(r.bucket_id).upper()] += flt(r.qty)
+	return out
+
+
+def _length_cm(length):
+	"""60 for "60cm", None when it has no number."""
+	digits = "".join(ch for ch in str(length or "") if ch.isdigit())
+	return int(digits) if digits else None
 
 
 def replacement_candidates(anchor, farm, needed, limit=1):
@@ -1156,7 +1241,8 @@ def replacement_candidates(anchor, farm, needed, limit=1):
 			stem_qty=b["free"],
 			available_qty=b["free"],
 			warehouse=b["warehouse"],
-			harvest_date=b["moved_on"],
+			# when it was cut, not when it moved to Grade B: the issuer judges its age by this
+			harvest_date=b.get("harvest_date") or b["moved_on"],
 			grade_b=1,
 		)
 		for b in _grade_b_options(anchor, farm, needed)[: max(1, cint(limit))]

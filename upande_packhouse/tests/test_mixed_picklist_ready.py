@@ -76,6 +76,52 @@ class UnitTestMixedBoxReady(UnitTestCase):
 			self.assertNotEqual(r["awaiting_transfer"], r["custom_ready_for_packing"], r["bucket"])
 
 
+ALLOCS = [
+	dict(_sales("TIBUVN", 40), stem_length="72cm"),
+	dict(_sales("L38XFW", 100), stem_length="62cm"),
+	dict(_sales("XED0VT", 80), stem_length="62cm"),
+]
+WANT = {"TIBUVN": "72cm", "L38XFW": "62cm", "XED0VT": "62cm"}
+LINE = frappe._dict({"stem_length": "72cm"})
+
+
+class UnitTestRowLength(UnitTestCase):
+	"""21 Dec, OPL-2026-12948: a 52cm Mirabel line allocated a 72cm bucket first and 62cm buckets after; every pick
+	row read 72cm, the issuer found no 72cm stems in the 62cm buckets and left them on their shelves."""
+
+	def test_split_rows_carry_their_bucket_length(self):
+		with patch.object(box, "_lookup_shelf", return_value="K58M"):
+			rows = box._generate_box_locations_with_splitting(
+				LINE,
+				SO_ITEM,
+				"SO-1",
+				"soi-1",
+				ALLOCS,
+				110,
+				[(1, 110), (2, 110)],
+				1,
+				"Stem",
+				"Stem",
+				"Karen",
+				"Mirabel",
+			)
+		self.assertEqual({r["bucket"]: r["stem_length"] for r in rows}, WANT)
+
+	def test_flat_rows_carry_their_bucket_length(self):
+		with patch.object(box, "_lookup_shelf", return_value="K58M"):
+			rows = box._generate_flat_locations(
+				LINE, SO_ITEM, "SO-1", "soi-1", ALLOCS, 1, "Stem", "Stem", "Karen", "Mirabel"
+			)
+		self.assertEqual({r["bucket"]: r["stem_length"] for r in rows}, WANT)
+
+	def test_a_bucket_without_a_length_takes_the_line_length(self):
+		with patch.object(box, "_lookup_shelf", return_value="K58M"):
+			rows = box._generate_flat_locations(
+				ALLOC, SO_ITEM, "SO-1", "soi-1", [_sales("S1")], 1, "Stem", "Stem", "Karen", "Bombastic"
+			)
+		self.assertEqual(rows[0]["stem_length"], "52cm")
+
+
 class UnitTestMixedBunchReady(UnitTestCase):
 	def _row(self, awaiting):
 		return bunch._bunch_row(
@@ -139,3 +185,45 @@ class UnitTestMixedBunchReady(UnitTestCase):
 				"Bombastic",
 			)
 		self.assertEqual(_flags(rows), {"S1": (0, 1), "R1": (1, 0)})
+
+
+class UnitTestUntakenIssueLog(UnitTestCase):
+	"""An issue scan that takes fewer stems off the shelf than it issues leaves an Error Log of what it saw."""
+
+	def _log(self, taken_by_row, shelf_qty=200):
+		from upande_packhouse.mobile import api
+
+		picks = [
+			frappe._dict(
+				name="p1", parent="OPL-1", item_code="Moonwalk", stem_length="52cm", stock_qty=200, issued=0
+			)
+		]
+		shelf = [
+			frappe._dict(
+				name="s1", parent="CHP-A17B", variety="Moonwalk", stem_length="52cm", stem_qty=shelf_qty
+			)
+		]
+		with patch.object(api.frappe, "log_error") as log:
+			api._log_untaken_issue(
+				"61HJXZ",
+				"soi-1",
+				"OPL-1",
+				picks,
+				{("Moonwalk", "52cm"): 200},
+				{("Moonwalk", "52cm"): 200},
+				shelf,
+				taken_by_row,
+			)
+		return log
+
+	def test_nothing_taken_is_logged(self):
+		log = self._log({})
+		log.assert_called_once()
+		self.assertIn("taken=0", log.call_args.kwargs["message"])
+		self.assertIn("CHP-A17B", log.call_args.kwargs["message"])
+
+	def test_all_taken_is_not_logged(self):
+		self._log({"s1": 200}).assert_not_called()
+
+	def test_no_stems_left_on_the_shelf_is_not_logged(self):
+		self._log({}, shelf_qty=0).assert_not_called()

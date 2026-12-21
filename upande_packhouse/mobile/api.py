@@ -4351,11 +4351,15 @@ def _row_farm(row):
 
 
 def _not_here_yet(row, hub):
-	"""An unissued pick row whose bucket isn't at the sales farm yet: flagged awaiting a
-	transfer, or picked from another farm's store, and not shelved here."""
+	"""An unissued pick row whose bucket isn't at the sales farm yet: picked from another farm's store (with no
+	sales farm known, flagged awaiting a transfer), and not shelved here."""
 	if row.get("issued") or row.get("shelved") or row.get("custom_ready_for_packing"):
 		return False
-	return bool(row.get("awaiting_transfer")) or bool(hub and _row_farm(row) not in ("", hub))
+	# flagged awaiting at the farm that packs it (a Chepsito team's pick list, Chepsito's own bucket): here
+	farm = _row_farm(row)
+	if hub and farm:
+		return farm != hub
+	return bool(row.get("awaiting_transfer"))
 
 
 _PLACES = ("farm", "trolley", "transit", "arrived", "here")
@@ -4516,6 +4520,8 @@ def getReadySaleOrderItems():
 		opl_names = [o.name for o in ready_orders]
 		opls_with_unissued = set()
 		on_the_way = {}  # opl -> {"buckets": n, "farms": {farm}} still at a remote farm or on the road
+		# Production Settings: a pick list whose buckets are all still on their way is listed too, so they can be replaced
+		show_waiting = cint(frappe.db.get_single_value("Production Settings", "issuing_show_waiting_buckets"))
 		varieties_by_opl = {}
 		lengths_by_opl = {}
 		pairs_by_opl = {}  # opl -> variety -> stem lengths
@@ -4600,7 +4606,7 @@ def getReadySaleOrderItems():
 				opl.name not in opls_with_unissued
 				and not finished
 				and opl.name not in progress_of
-				and not (opl.docstatus and opl.name in on_the_way)
+				and not ((opl.docstatus or show_waiting) and opl.name in on_the_way)
 			):
 				continue
 			coming = on_the_way.get(opl.name) or {"buckets": 0, "farms": set()}
@@ -4827,6 +4833,9 @@ def getReadySaleOrderItemsData():
 				frappe.response["message"] = f"No pick list items found for order: {order_name}"
 			else:
 				packing_list = []
+				show_waiting = cint(
+					frappe.db.get_single_value("Production Settings", "issuing_show_waiting_buckets")
+				)
 				# "Here" is the station's sales farm (?station=): at Karen a bucket picked
 				# from Kapkolia's shelves is not here. Without a station, the transfer hub.
 				st_loc, st_farm = _loading_location((frappe.form_dict.get("station") or "").strip())
@@ -4909,6 +4918,9 @@ def getReadySaleOrderItemsData():
 					elif _not_here_yet(pli, hub):
 						packing_item["waiting_transfer"] = 1
 						packing_item["transfer_farm"] = _row_farm(pli)
+						# Production Settings: listed while still on its way, so one that never comes can be replaced
+						if show_waiting:
+							packing_item["show_while_waiting"] = 1
 
 					# Progressive Issuing: on a draft, a bucket none of whose boxes is complete is greyed out
 					if box_state.get(pli.opl_name) and pli.bucket in box_state[pli.opl_name]:
@@ -6222,6 +6234,66 @@ def _round_issue_to_bundles(bucket_id, sale_order_item, issued_by_variety, shelf
 		issued_by_variety[key] = max(qty, min(bundles.rounded(qty, bundle), room))
 
 
+def _log_untaken_issue(
+	bucket_id,
+	sale_order_item,
+	opl_name,
+	pick_list_items,
+	issued_by_variety,
+	left_to_take,
+	shelf_items,
+	taken_by_row,
+):
+	"""An Error Log when this scan took fewer stems off the shelf than it issued. Never fails the scan."""
+	try:
+		issued = sum(flt(q) for q in issued_by_variety.values())
+		taken = sum(flt(q) for q in taken_by_row.values())
+		if issued <= QTY_TOLERANCE_ISSUE or taken + QTY_TOLERANCE_ISSUE >= issued:
+			return
+		# only when the shelf still lists stems of an issued variety: a bucket issued with no shelf row is not this
+		varieties = {k[0] for k, q in issued_by_variety.items() if flt(q) > QTY_TOLERANCE_ISSUE}
+		if not any(
+			r.get("variety") in varieties
+			and flt(r.get("stem_qty")) - flt(taken_by_row.get(r.get("name"))) > QTY_TOLERANCE_ISSUE
+			for r in shelf_items
+		):
+			return
+		lines = [
+			f"bucket={bucket_id} soi={sale_order_item} opl={opl_name} issued={issued:g} taken={taken:g}",
+			"to take: " + repr(dict(issued_by_variety)),
+			"left untaken: " + repr({k: v for k, v in left_to_take.items() if v}),
+			"pick rows:",
+			*(
+				"  {} {} {!r} {!r} {:g} issued_before={}".format(
+					p.get("name"),
+					p.get("parent"),
+					p.get("item_code"),
+					p.get("stem_length"),
+					flt(p.get("stock_qty")),
+					p.get("issued"),
+				)
+				for p in pick_list_items
+			),
+			"shelf rows:",
+			*(
+				"  {} {} {!r} {!r} {:g} taken={:g}".format(
+					r.get("name"),
+					r.get("parent"),
+					r.get("variety"),
+					r.get("stem_length"),
+					flt(r.get("stem_qty")),
+					flt(taken_by_row.get(r.get("name"))),
+				)
+				for r in shelf_items
+			),
+		]
+		frappe.log_error(title="Issue: stems not taken off the shelf", message="\n".join(lines))
+	except LOCK_ERRORS:
+		raise
+	except Exception:
+		pass
+
+
 def _bucket_farm(bucket_id):
 	"""The farm a bucket is at: its allocation record's, else its latest receipt's cold store's."""
 	farm = frappe.db.get_value("Bucket Allocation Status", {"bucket_id": bucket_id}, "farm")
@@ -6325,8 +6397,10 @@ def _issue_bucket_once():
 			WHERE bucket = %(bucket)s AND parenttype = 'Order Pick List'
 			  AND (%(opl)s IS NULL OR parent = %(opl)s)
 			  AND (sales_order_item = %(soi)s OR custom_sale_order_item = %(soi)s)
-			  AND (awaiting_transfer = 1 OR (%(hub)s IS NOT NULL
-			       AND COALESCE(NULLIF(farm, ''), SUBSTRING_INDEX(source_warehouse, ' ', 1)) NOT IN ('', %(hub)s)))
+			  AND (CASE WHEN %(hub)s IS NULL
+			            OR COALESCE(NULLIF(farm, ''), SUBSTRING_INDEX(source_warehouse, ' ', 1), '') = ''
+			       THEN awaiting_transfer = 1
+			       ELSE COALESCE(NULLIF(farm, ''), SUBSTRING_INDEX(source_warehouse, ' ', 1)) != %(hub)s END)
 			  AND IFNULL(shelved, 0) = 0
 			  AND IFNULL(custom_ready_for_packing, 0) = 0 AND IFNULL(issued, 0) = 0
 			LIMIT 1""",
@@ -6724,6 +6798,19 @@ def _issue_bucket_once():
 						# Touch parent shelf to refresh UI/modified time
 						frappe.db.set_value("Shelf", item.parent, "modified", frappe.utils.now())
 
+					# A scan that issues stems but takes fewer off the shelf leaves them listed there though gone:
+					# record what it saw, to find out why.
+					_log_untaken_issue(
+						bucket_id,
+						sale_order_item,
+						opl_name,
+						pick_list_items,
+						issued_by_variety,
+						left_to_take,
+						shelf_items,
+						taken_by_row,
+					)
+
 					# -------------------------------
 					# SETTLE THE ALLOCATION
 					# -------------------------------
@@ -6830,8 +6917,12 @@ def _issue_bucket_once():
 							title="Issue: deferred sale failed",
 							message=f"bucket={bucket_id}\n{frappe.get_traceback()}",
 						)
-					farm = next((p.farm for p in pick_list_items if p.farm), None) or frappe.db.get_value(
-						"Stock Entry", stock_entry_name, "farm"
+					# the stores of the farm that packs the order (Chepsito's own when its team packs it there),
+					# not the bucket's farm's
+					farm = (
+						stock_movement.packing_farm(opl_name)
+						or next((p.farm for p in pick_list_items if p.farm), None)
+						or frappe.db.get_value("Stock Entry", stock_entry_name, "farm")
 					)
 					# Only the stems this scan issues to this pick list move to the packhouse: a shared
 					# bucket keeps the other orders' stems, and a resent scan (nothing newly issued) moves nothing.

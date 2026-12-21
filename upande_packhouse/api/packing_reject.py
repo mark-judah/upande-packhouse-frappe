@@ -221,7 +221,7 @@ def post_donor_stock(
 		item_code=variety,
 		qty=flt(stems),
 		business_unit=BUSINESS_UNIT,
-		farm=farm,
+		farm=stock_movement.packing_farm(opl) or farm,
 		stem_length=stem_length,
 		so_item=so_item,
 	)
@@ -383,7 +383,8 @@ def record_reject(
 	log.insert(ignore_permissions=True)
 
 	# The rejected stems leave the packhouse for Rejects, under their bucket.
-	row = stock_movement.mapping_row_for_farm(opl.farm, BUSINESS_UNIT)
+	packed_at = stock_movement.packing_farm(opl.name) or opl.farm
+	row = stock_movement.mapping_row_for_farm(packed_at, BUSINESS_UNIT)
 	note = None
 	if row and row.packhouse:
 		hop = stock_movement.post_single_hop(
@@ -394,7 +395,7 @@ def record_reject(
 			business_unit=BUSINESS_UNIT,
 			entry_type=REJECTS_ENTRY_TYPE,
 			bucket_id=bucket,
-			farm=opl.farm,
+			farm=packed_at,
 			stem_length=log.stem_length,
 			so_item=so_item,
 			remarks=f"Rejected while packing box {box_id} of {order_pick_list}",

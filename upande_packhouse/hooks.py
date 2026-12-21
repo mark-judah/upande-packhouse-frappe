@@ -346,6 +346,8 @@ doc_events = {
 			# what the order held is free again: the webstore's stock is read afresh
 			"upande_packhouse.quality_b.forget_shelf_stock",
 		],
+		# a Quality B line's pack rate changed on the submitted order: boxed for what it needs
+		"before_update_after_submit": "upande_packhouse.quality_b.before_update_after_submit",
 		"on_update_after_submit": [
 			"upande_packhouse.allocation_plan.release_changed_lines",
 			"upande_packhouse.quality_b.forget_shelf_stock",

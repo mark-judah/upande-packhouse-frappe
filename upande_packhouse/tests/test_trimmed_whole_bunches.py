@@ -56,3 +56,31 @@ class UnitTestTrimmedToWholeBunches(UnitTestCase):
 		out, _notes = self._run([_a("OLD", 80), _a("NEW", 72)], {"L1": 200})
 		with patch.object(sa, "_cumulative_allocated_stems", return_value=0):
 			sa._check_whole_bunches(_so(), out)
+
+
+class UnitTestNothingLeftToAllocate(UnitTestCase):
+	"""Furiosa, 21 Dec: a line with room for less than a bunch lost every stem to the bunch floor, and the
+	allocation went on to an empty `IN ()` (an SQL error) instead of saying why."""
+
+	def test_says_why_instead_of_an_sql_error(self):
+		so = _so()
+		config = {
+			"farm_config": {"Kapkolia": {"sales_shelf": 1}},
+			"farms_by_location": {"Kapkolia": ["Kapkolia"]},
+		}
+		with (
+			patch.object(sa, "_config_for", return_value=config),
+			patch(
+				"upande_packhouse.api.remote_transfer.transfer_scheduling.order_hub", return_value="Kapkolia"
+			),
+			patch.object(sa, "_drop_owned_remote", side_effect=lambda so_, a, f: (a, [])),
+			patch.object(frappe, "get_doc", return_value=so),
+			patch.object(sa, "_fit_allocations_to_boxes", side_effect=lambda d, a: (a, [])),
+			patch.object(sa, "_whole_mix_boxes", side_effect=lambda d, a: (a, [])),
+			patch.object(sa.stock_movement, "business_unit_of", return_value=None),
+			patch.object(sa, "_cumulative_allocated_stems", return_value=590),
+			patch.object(frappe.db, "sql", side_effect=AssertionError("no query on an empty allocation")),
+		):
+			with self.assertRaises(frappe.ValidationError) as caught:
+				sa._allocate_stock_with_buckets_impl("SO-1", [_a("UJIIKF", 5)], "Kapkolia")
+		self.assertIn("whole bunches of 10", str(caught.exception))

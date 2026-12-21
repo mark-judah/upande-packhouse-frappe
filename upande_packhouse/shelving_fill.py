@@ -127,6 +127,49 @@ def nothing_left_message(bucket_id, receiving_doc):
 RECEIVING_TYPES = ("Receiving", "Late Receipt")
 
 
+def fill_left(bucket_ids):
+	"""{(bucket_id, variety): stems} still in each bucket's current fill: received since its latest harvest, less
+	what left it since (issued, discarded, rejected). Only a bucket-variety something has left is judged; a bucket
+	harvested again and not yet received, or never received, is not. Read once per request for each bucket."""
+	memo = frappe.local.request_cache["shelving_fill_left"]
+	ask = tuple({b for b in bucket_ids or () if b and b not in memo})
+	if ask:
+		for b in ask:
+			memo[b] = {}
+		for bucket, variety, received, gone in frappe.db.sql(
+			"""SELECT h.b, sed.item_code,
+				SUM(CASE WHEN se.stock_entry_type IN %(recv)s THEN sed.qty ELSE 0 END),
+				SUM(CASE WHEN se.stock_entry_type IN %(gone)s THEN sed.qty ELSE 0 END)
+			FROM (SELECT custom_bucket_id AS b, MAX(creation) AS at FROM `tabStock Entry`
+			      WHERE docstatus = 1 AND stock_entry_type = 'Harvesting' AND custom_bucket_id IN %(b)s
+			      GROUP BY custom_bucket_id) h
+			JOIN `tabStock Entry` se ON se.custom_bucket_id = h.b AND se.docstatus = 1 AND se.creation >= h.at
+			JOIN `tabStock Entry Detail` sed ON sed.parent = se.name
+			GROUP BY h.b, sed.item_code""",
+			{"b": ask, "recv": RECEIVING_TYPES, "gone": LEFT_THE_BUCKET},
+		):
+			if flt(received) > TOLERANCE and flt(gone) > TOLERANCE:
+				memo[bucket][variety] = max(flt(received) - flt(gone), 0.0)
+	return {(b, v): q for b in bucket_ids or () if b in memo for v, q in memo[b].items()}
+
+
+def cap_to_fill(rows, bucket="bucket_id", variety="variety", qty="stems"):
+	"""Caps each row's `qty` to what its bucket's current fill still holds of the variety (fill_left), fullest
+	row first; returns {id(row): stems taken off}. A stale shelf row (its stems issued already) keeps its place on
+	the shelf, but its stems are not there to allocate."""
+	left = fill_left({r[bucket] for r in rows})
+	off = {}
+	for r in sorted(rows, key=lambda r: -flt(r[qty])):
+		key = (r[bucket], r[variety])
+		if key not in left:
+			continue
+		keep = min(flt(r[qty]), left[key])
+		left[key] -= keep
+		if flt(r[qty]) - keep > TOLERANCE:
+			off[id(r)] = flt(r[qty]) - keep
+	return off
+
+
 def over_issue(bucket_id, wanted):
 	"""Why issuing `wanted` ({item_code: stems}) from `bucket_id` would take stems its current fill no longer holds
 	(they were issued or discarded already), or None. Judged per variety against the bucket's latest receipt; a
