@@ -3975,6 +3975,11 @@ def _allocate_stock_with_buckets_impl(sales_order, allocations, location, teams=
 	# every line goes in whole bunches: a part bunch (a hand pick, or the fitting above) stays on the shelf
 	allocations, bunch_notes = _to_whole_bunches(so_doc, allocations)
 	fit_notes += bunch_notes
+	# a line with room for less than a bunch keeps every stem on the shelf: nothing is left to allocate
+	if not allocations:
+		frappe.throw(
+			"<br>".join(fit_notes) or _("Nothing is left to allocate."), title=_("Nothing to allocate")
+		)
 	_check_whole_bunches(so_doc, allocations)
 
 	# ── Validate against confirmed stems ──
