@@ -134,8 +134,10 @@ def fill_left(bucket_ids):
 	memo = frappe.local.request_cache["shelving_fill_left"]
 	ask = tuple({b for b in bucket_ids or () if b and b not in memo})
 	if ask:
+		asked = {}  # a bucket id is typed in either case, and the entries' may differ from the shelf's
 		for b in ask:
 			memo[b] = {}
+			asked.setdefault(str(b).strip().upper(), []).append(b)
 		for bucket, variety, received, gone in frappe.db.sql(
 			"""SELECT h.b, sed.item_code,
 				SUM(CASE WHEN se.stock_entry_type IN %(recv)s THEN sed.qty ELSE 0 END),
@@ -149,7 +151,8 @@ def fill_left(bucket_ids):
 			{"b": ask, "recv": RECEIVING_TYPES, "gone": LEFT_THE_BUCKET},
 		):
 			if flt(received) > TOLERANCE and flt(gone) > TOLERANCE:
-				memo[bucket][variety] = max(flt(received) - flt(gone), 0.0)
+				for b in asked.get(str(bucket).strip().upper(), ()):
+					memo[b][variety] = max(flt(received) - flt(gone), 0.0)
 	return {(b, v): q for b in bucket_ids or () if b in memo for v, q in memo[b].items()}
 
 

@@ -10,6 +10,7 @@ from upande_packhouse import allocation_plan, availability, bundles, quality_b, 
 from upande_packhouse.box_groups import box_keys
 from upande_packhouse.packing_guide import resync_submitted_guide
 from upande_packhouse.permissions import ALLOCATORS, guard
+from upande_packhouse.shelving_fill import cap_to_fill
 
 
 def _origin_warehouse(farm, fallback=None):
@@ -1248,9 +1249,21 @@ def _query_shelf_buckets(item_codes, active_farms, discard_age):
 		as_dict=True,
 	)
 	rows = [r for r in rows if flt(r["age_days"]) < ages.get(r["item_code"], flt(discard_age))]
+	_take_off_gone_stems(rows)
 	_hold_orphan_picks(rows)
 	_hold_bundles(rows)
 	return rows
+
+
+def _take_off_gone_stems(rows):
+	"""Take off each shelf row the stems that already left its bucket (issued, discarded or rejected), as allocating
+	does before its over-allocation check: a shelf row nobody cleared offered stems allocation then refused."""
+	spent = cap_to_fill(rows, variety="item_code", qty="total_qty")
+	for r in rows:
+		gone = spent.get(id(r), 0)
+		if gone:
+			r["total_qty"] = flt(r["total_qty"]) - gone
+			r["available_qty"] = max(0.0, r["total_qty"] - flt(r["allocated_qty"]))
 
 
 # each team's unissued stems of a bucket on its pick lists (a bucket that travels is not bundled)
@@ -4120,8 +4133,6 @@ def _allocate_stock_with_buckets_impl(sales_order, allocations, location, teams=
 				)
 
 	# stems that already left a bucket (issued or discarded) are not there to allocate, whatever its shelf row says
-	from upande_packhouse.shelving_fill import cap_to_fill
-
 	spent = cap_to_fill(list(shelf_map.values()), variety="item_code", qty="stem_qty")
 	for row in shelf_map.values():
 		row["stem_qty"] = flt(row.get("stem_qty")) - spent.get(id(row), 0)
