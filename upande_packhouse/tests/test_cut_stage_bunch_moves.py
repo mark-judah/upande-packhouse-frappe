@@ -86,6 +86,7 @@ class UnitTestVarietyDiscardAge(UnitTestCase):
 		with (
 			patch.object(sa, "variety_discard_ages", return_value={"Tessa": 10.0, "Other": 6.0}),
 			patch.object(sa.frappe.db, "sql", side_effect=sql),
+			patch.object(sa, "_take_off_gone_stems"),
 			patch.object(sa, "_hold_orphan_picks"),
 		):
 			rows = sa._query_shelf_buckets(["Tessa", "Other"], ["Karen"], 6)

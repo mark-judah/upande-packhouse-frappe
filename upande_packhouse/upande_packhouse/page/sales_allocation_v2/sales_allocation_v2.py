@@ -10,6 +10,7 @@ from upande_packhouse import allocation_plan, availability, bundles, quality_b, 
 from upande_packhouse.box_groups import box_keys
 from upande_packhouse.packing_guide import resync_submitted_guide
 from upande_packhouse.permissions import ALLOCATORS, guard
+from upande_packhouse.shelving_fill import cap_to_fill
 
 
 def _origin_warehouse(farm, fallback=None):
@@ -1248,9 +1249,21 @@ def _query_shelf_buckets(item_codes, active_farms, discard_age):
 		as_dict=True,
 	)
 	rows = [r for r in rows if flt(r["age_days"]) < ages.get(r["item_code"], flt(discard_age))]
+	_take_off_gone_stems(rows)
 	_hold_orphan_picks(rows)
 	_hold_bundles(rows)
 	return rows
+
+
+def _take_off_gone_stems(rows):
+	"""Take off each shelf row the stems that already left its bucket (issued, discarded or rejected), as allocating
+	does before its over-allocation check: a shelf row nobody cleared offered stems allocation then refused."""
+	spent = cap_to_fill(rows, variety="item_code", qty="total_qty")
+	for r in rows:
+		gone = spent.get(id(r), 0)
+		if gone:
+			r["total_qty"] = flt(r["total_qty"]) - gone
+			r["available_qty"] = max(0.0, r["total_qty"] - flt(r["allocated_qty"]))
 
 
 # each team's unissued stems of a bucket on its pick lists (a bucket that travels is not bundled)
@@ -4120,8 +4133,6 @@ def _allocate_stock_with_buckets_impl(sales_order, allocations, location, teams=
 				)
 
 	# stems that already left a bucket (issued or discarded) are not there to allocate, whatever its shelf row says
-	from upande_packhouse.shelving_fill import cap_to_fill
-
 	spent = cap_to_fill(list(shelf_map.values()), variety="item_code", qty="stem_qty")
 	for row in shelf_map.values():
 		row["stem_qty"] = flt(row.get("stem_qty")) - spent.get(id(row), 0)
@@ -4704,7 +4715,10 @@ def _add_rows_to_opl(opl_name, allocations, so_doc, location, confirmed_by_item=
 
 
 def _append_rows_to_existing_opls(allocations, so_doc, location):
-	"""Append rows to existing submitted OPLs via direct SQL."""
+	"""Append rows to existing submitted OPLs via direct SQL. A bucket still at a remote farm is requested ASAP: the
+	farm app and the trucks take only a draft's buckets, and of a submitted pick list the ones asked for ASAP."""
+	from upande_packhouse.api.packing_quality import ASAP
+
 	by_opl = {}
 	for a in allocations:
 		by_opl.setdefault(a["_existing_opl"], []).append(a)
@@ -4722,6 +4736,8 @@ def _append_rows_to_existing_opls(allocations, so_doc, location):
 		alloc_bucket_ids = [a.get("bucket_id") for a in allocs if a.get("bucket_id")]
 		shelf_lookup = _fetch_shelf_for_buckets(alloc_bucket_ids, [a["item_code"] for a in allocs])
 
+		# a Quality B order is never planned onto a truck, and its farm sees it submitted
+		quality_b_opl = cint(frappe.db.get_value("Order Pick List", opl_name, "quality_b"))
 		pieces = []
 		for so_item_name in dict.fromkeys(a["sales_order_item"] for a in allocs):
 			so_item = next((i for i in so_doc.items if i.name == so_item_name), None)
@@ -4762,7 +4778,7 @@ def _append_rows_to_existing_opls(allocations, so_doc, location):
                     custom_ready_for_packing, issued,
                     downgrade_reason,
                     available_stems_of_exact_length,
-                    awaiting_transfer
+                    awaiting_transfer, transfer_priority
                 ) VALUES (
                     %(name)s, %(parent)s, 'Order Pick List', 'table_ytkc', %(idx)s, 1,
                     %(item_code)s, %(item_name)s, %(shelf)s, %(bucket)s,
@@ -4776,7 +4792,7 @@ def _append_rows_to_existing_opls(allocations, so_doc, location):
                     %(ready)s, 0,
                     %(downgrade_reason)s,
                     %(available_exact_stems)s,
-                    %(awaiting_transfer)s
+                    %(awaiting_transfer)s, %(transfer_priority)s
                 )
             """,
 				{
@@ -4804,6 +4820,7 @@ def _append_rows_to_existing_opls(allocations, so_doc, location):
 					"downgrade_reason": alloc.get("downgrade_reason") or "",
 					"available_exact_stems": alloc.get("available_exact_stems") or 0,
 					"awaiting_transfer": awaiting_transfer,
+					"transfer_priority": ASAP if awaiting_transfer and not quality_b_opl else "",
 					# still at the remote farm: ready for packing only once it arrives (arrival sets it)
 					"ready": 0 if awaiting_transfer else 1,
 				},
