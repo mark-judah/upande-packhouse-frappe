@@ -4715,7 +4715,10 @@ def _add_rows_to_opl(opl_name, allocations, so_doc, location, confirmed_by_item=
 
 
 def _append_rows_to_existing_opls(allocations, so_doc, location):
-	"""Append rows to existing submitted OPLs via direct SQL."""
+	"""Append rows to existing submitted OPLs via direct SQL. A bucket still at a remote farm is requested ASAP: the
+	farm app and the trucks take only a draft's buckets, and of a submitted pick list the ones asked for ASAP."""
+	from upande_packhouse.api.packing_quality import ASAP
+
 	by_opl = {}
 	for a in allocations:
 		by_opl.setdefault(a["_existing_opl"], []).append(a)
@@ -4733,6 +4736,8 @@ def _append_rows_to_existing_opls(allocations, so_doc, location):
 		alloc_bucket_ids = [a.get("bucket_id") for a in allocs if a.get("bucket_id")]
 		shelf_lookup = _fetch_shelf_for_buckets(alloc_bucket_ids, [a["item_code"] for a in allocs])
 
+		# a Quality B order is never planned onto a truck, and its farm sees it submitted
+		quality_b_opl = cint(frappe.db.get_value("Order Pick List", opl_name, "quality_b"))
 		pieces = []
 		for so_item_name in dict.fromkeys(a["sales_order_item"] for a in allocs):
 			so_item = next((i for i in so_doc.items if i.name == so_item_name), None)
@@ -4773,7 +4778,7 @@ def _append_rows_to_existing_opls(allocations, so_doc, location):
                     custom_ready_for_packing, issued,
                     downgrade_reason,
                     available_stems_of_exact_length,
-                    awaiting_transfer
+                    awaiting_transfer, transfer_priority
                 ) VALUES (
                     %(name)s, %(parent)s, 'Order Pick List', 'table_ytkc', %(idx)s, 1,
                     %(item_code)s, %(item_name)s, %(shelf)s, %(bucket)s,
@@ -4787,7 +4792,7 @@ def _append_rows_to_existing_opls(allocations, so_doc, location):
                     %(ready)s, 0,
                     %(downgrade_reason)s,
                     %(available_exact_stems)s,
-                    %(awaiting_transfer)s
+                    %(awaiting_transfer)s, %(transfer_priority)s
                 )
             """,
 				{
@@ -4815,6 +4820,7 @@ def _append_rows_to_existing_opls(allocations, so_doc, location):
 					"downgrade_reason": alloc.get("downgrade_reason") or "",
 					"available_exact_stems": alloc.get("available_exact_stems") or 0,
 					"awaiting_transfer": awaiting_transfer,
+					"transfer_priority": ASAP if awaiting_transfer and not quality_b_opl else "",
 					# still at the remote farm: ready for packing only once it arrives (arrival sets it)
 					"ready": 0 if awaiting_transfer else 1,
 				},
