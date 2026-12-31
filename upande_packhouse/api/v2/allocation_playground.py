@@ -446,7 +446,11 @@ def expected_arrivals(variety, length, delivery_date, farm=None):
 
 def _harvest_room(day, farm, plan_name, variety, length, exclude_soi):
 	"""Stems of the day's harvest not yet received that no other customer's expected confirmation has already counted on."""
-	on_the_way = flt(_stock_by_pool(farm, {variety}, day).get((variety, length or ""), {}).get("on_the_way"))
+	if _order_kind() == "qualityb":  # packed from the shelf: never from a harvest
+		return 0.0
+	# saved on the confirmation, so never the older answer a screen may show
+	cut = received.harvested_day(_cut_of(day), _growing_farms(farm), {variety}, fresh=True)
+	on_the_way = flt(cut.get((variety, length or ""), {}).get("not_received"))
 	used = sum(
 		flt(c.from_harvest)
 		for c in (plans.live_confirmations(plan=plan_name, source="Virtual") if plan_name else [])

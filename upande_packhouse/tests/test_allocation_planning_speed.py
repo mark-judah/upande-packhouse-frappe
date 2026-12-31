@@ -136,6 +136,26 @@ class TestPastHarvests(unittest.TestCase):
 		self.assertEqual(self.cache.ttl[received._past_key(old)], received.PAST_HARVEST_SECONDS)
 
 
+class TestHarvestRoom(unittest.TestCase):
+	def test_the_harvest_saved_on_a_confirmation_is_read_fresh(self):
+		asked = []
+
+		def harvested(day, farms, varieties, fresh=False):
+			asked.append(fresh)
+			return {("Lyrica", "72cm"): {"harvested": 90.0, "not_received": 60.0}}
+
+		used = [frappe._dict(from_harvest=20, variety="Lyrica", length="72cm", sales_order_item="other")]
+		with (
+			patch.object(received, "harvested_day", harvested),
+			patch.object(pg, "_growing_farms", lambda f: [f]),
+			patch.object(plans, "live_confirmations", lambda **k: used),
+		):
+			room = pg._harvest_room("2026-12-18", "Kapkolia", "AP-1", "Lyrica", "72cm", "mine")
+			with patch.object(pg, "_order_kind", lambda: "qualityb"):
+				quality_b = pg._harvest_room("2026-12-18", "Kapkolia", "AP-1", "Lyrica", "72cm", "mine")
+		self.assertEqual((room, quality_b, asked), (40.0, 0.0, [True]))
+
+
 class TestBoardConvertsBehind(unittest.TestCase):
 	def test_the_board_asks_once_a_minute_and_writes_nothing(self):
 		jobs = []

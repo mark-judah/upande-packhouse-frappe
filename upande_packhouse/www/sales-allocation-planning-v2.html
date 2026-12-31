@@ -2706,6 +2706,7 @@
   let boardTimer = null;
   function refreshVariety() {
     clearTimeout(boardTimer);
+    ++seq;   // a board asked for before this confirmation is out of date: its answer is dropped
     poolCache = {};
     if (S.mode === "unconfirmed" && S.pick && !S.pick.mix && !S.pick.order) openPool();
     boardTimer = setTimeout(refresh, BOARD_PAUSE_MS);
