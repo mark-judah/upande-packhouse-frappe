@@ -961,10 +961,9 @@
   };
 
   function load() {
-    // the board is read again (another day or week, a confirmation): what was opened before is read again too
-    clearTimeout(boardTimer);
+    // the board is read again (another day or week, the refresh button): what was opened before is read again too
     poolCache = {};
-    const my = ++seq;
+    const my = ++seq, from = made.length;
     PH.set($("pg-list"), loading("Loading the day…"));
     S.checksData = null; drawCheckTiles();
     // The variety being worked on does not wait for the list: ask for both at once.
@@ -984,7 +983,7 @@
     pgCall(TEAMS + "teams_by_crop", { farm: S.farm || "" }, { silent: true }).then((r) => { if (r) { S.teamsByCrop = r.teams || {}; S.customerTeams = r.customer_teams || {}; } }).catch(() => {});
     return pgCall(API + "get_board", { ...plan(), farm: S.farm, view: S.view }).then((m) => {
       if (my !== seq || !m) return;
-      board = m; S.farm = m.farm || S.farm; S.teams = m.teams || [];
+      board = m; markBoard(m, made.slice(from)); S.farm = m.farm || S.farm; S.teams = m.teams || [];
       PH.options("#pg-farm", (m.farms || []).map((f) => ({ value: f, label: f })), S.farm);
       drawKpis(); drawList(); drawModes();
       S.stock = {};
@@ -1431,8 +1430,9 @@
     const pick = { variety: nx.dataset.v, length: nx.dataset.l };
     const key = JSON.stringify([plan(), S.farm, pick.variety, pick.length]);
     if (poolCache[key]) return;
+    const from = made.length;
     pgCall(API + "get_pool", { ...plan(), farm: S.farm, ...pick }, { silent: true })
-      .then((m) => { if (!poolCache[key]) poolCache[key] = { pool: m, json: JSON.stringify(m) }; })
+      .then((m) => { markPool(m, made.slice(from)); if (!poolCache[key]) poolCache[key] = { pool: m, json: JSON.stringify(m) }; })
       .catch(() => {});
   }
 
@@ -1441,7 +1441,7 @@
     if (S.pick && S.pick.mix) { if (board) drawMix(); return; }
     if (S.pick && S.pick.order) { if (board) drawOrder(); return; }
     if (!S.pick) { PH.set($("pg-detail"), '<div class="pg-empty">Choose a variety to confirm it.</div>'); return; }
-    const my = ++pseq, key = poolKey();
+    const my = ++pseq, key = poolKey(), from = made.length;
     // a variety opened before shows at once from what was read then; the fresh read replaces it if it changed
     const kept = poolCache[key];
     if (kept) { pool = kept.pool; drawPool(); }
@@ -1452,6 +1452,7 @@
           if (my === pseq) { S.pick = null; pool = null; PH.set($("pg-detail"), '<div class="apx-card"><div class="pg-empty">Choose a variety to confirm it.</div></div>'); }
           return;
         }
+        markPool(m, made.slice(from));
         const json = JSON.stringify(m);
         const same = kept && kept.json === json;
         poolCache[key] = { pool: m, json };
@@ -2674,52 +2675,59 @@
       }
     }
     saving = true;
-    clearTimeout(boardTimer);
     const btn = pressed && document.contains(pressed) ? pressed : null, label = btn ? btn.textContent : "";
     if (btn) { btn.disabled = true; btn.classList.add("is-saving"); btn.textContent = "Confirming…"; }
     const end = savingBar(lines.length);
     const done = (ok) => { saving = false; end(ok); if (btn) { btn.disabled = false; btn.classList.remove("is-saving"); btn.textContent = label; } };
     return pgCall(API + "confirm_lines", body(lines), { type: "POST" }).then((r) => {
       done(!!r && r.success !== false);
-      if (!r || r.success === false) { boardTimer = setTimeout(refresh, BOARD_PAUSE_MS); return false; }
+      if (!r || r.success === false) return false;
       const exp = r.lines.reduce((a, x) => a + x.held + x.expected, 0);
       PH.toast("Confirmed " + n(exp) + " stems.", "good");
-      // the confirmed lines leave the page at once; the board is read again quietly behind it
-      const got = new Set(r.lines.map((x) => x.soi));
-      if (pool) {
-        pool.lines.concat(pool.longer_lines || []).forEach((l) => {
-          if (got.has(l.soi)) { const x = r.lines.find((y) => y.soi === l.soi); l.held = x.held; l.expected = x.expected; l.confirmed = 1; }
-        });
-        drawPool();
-      }
-      (board && board.mixes || []).forEach((g) => { if (g.lines.some((x) => got.has(x.soi))) g.confirmed = true; });
-      (board && board.orders || []).forEach((o) => o.lines.forEach((x) => { if (got.has(x.soi)) { const y = r.lines.find((z) => z.soi === x.soi); x.planned = y.held + y.expected; } }));
+      // the confirmed lines leave the page at once. Nothing is read again: the stock balances stay as they are until
+      // the planner refreshes, reloads the page, or opens another variety, day or week
+      made.push(...r.lines);
+      Object.values(poolCache).forEach((x) => { if (x.pool !== pool) markPool(x.pool, r.lines); });
+      if (pool) { markPool(pool, r.lines); drawPool(); }
+      if (board) { markBoard(board, r.lines); drawKpis(); }
       if (S.pick && S.pick.order) drawOrder();
       if (board) drawList();
-      refreshVariety();
-    }, () => { done(false); boardTimer = setTimeout(refresh, BOARD_PAUSE_MS); return false; });
+    }, () => { done(false); return false; });
   }
 
-  // After a confirmation only the open variety is read again; the whole board (every variety of the week) follows once
-  // the planner pauses, so confirming line after line reads it once and not every time.
-  const BOARD_PAUSE_MS = 8000;
-  let boardTimer = null;
-  function refreshVariety() {
-    clearTimeout(boardTimer);
-    ++seq;   // a board asked for before this confirmation is out of date: its answer is dropped
-    poolCache = {};
-    if (S.mode === "unconfirmed" && S.pick && !S.pick.mix && !S.pick.order) openPool();
-    boardTimer = setTimeout(refresh, BOARD_PAUSE_MS);
+  // Every line confirmed on this page: a board or variety asked for before a confirmation and answered after it does
+  // not know of it, so it is marked on the answer too (the same line twice changes nothing).
+  const made = [];
+  function markPool(p, lines) {
+    if (!p || !p.lines) return;
+    const by = new Map(lines.map((x) => [x.soi, x]));
+    p.lines.concat(p.longer_lines || []).forEach((l) => {
+      const x = by.get(l.soi); if (!x) return;
+      l.left = Math.max(0, (l.left || 0) + (l.held || 0) + (l.expected || 0) - x.held - x.expected);
+      l.held = x.held; l.expected = x.expected; l.confirmed = 1;
+    });
+  }
+  function markBoard(b, lines) {
+    if (!b) return;
+    const by = new Map(lines.map((x) => [x.soi, x])), k = b.kpis || {};
+    (b.mixes || []).forEach((g) => { if (g.lines.some((x) => by.has(x.soi))) g.confirmed = true; });
+    (b.orders || []).forEach((o) => o.lines.forEach((l) => {
+      const x = by.get(l.soi); if (!x) return;
+      const was = l.planned || 0, now = x.held + x.expected;
+      l.planned = now;
+      k.planned = (k.planned || 0) + now - was;
+      k.stems_left = Math.max(0, (k.stems_left || 0) - (now - was));
+      k.lines_planned = (k.lines_planned || 0) + (now > 0.5 ? 1 : 0) - (was > 0.5 ? 1 : 0);
+    }));
   }
 
-  // Read the board, and what is open, again without clearing the page: after a confirmation or an undo
+  // Read the board, and what is open, again without clearing the page: after an undo
   function refresh() {
-    clearTimeout(boardTimer);
-    const my = ++seq;
+    const my = ++seq, from = made.length;
     poolCache = {};
     return pgCall(API + "get_board", { ...plan(), farm: S.farm, view: S.view }, { silent: true }).then((m) => {
       if (my !== seq || !m) return;
-      board = m;
+      board = m; markBoard(m, made.slice(from));
       drawList();
       if (S.mode !== "unconfirmed") return;
       if (S.pick && S.pick.mix) return drawMix();
