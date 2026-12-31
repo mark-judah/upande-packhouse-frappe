@@ -983,7 +983,8 @@
     pgCall(TEAMS + "teams_by_crop", { farm: S.farm || "" }, { silent: true }).then((r) => { if (r) { S.teamsByCrop = r.teams || {}; S.customerTeams = r.customer_teams || {}; } }).catch(() => {});
     return pgCall(API + "get_board", { ...plan(), farm: S.farm, view: S.view }).then((m) => {
       if (my !== seq || !m) return;
-      board = m; markBoard(m, made.slice(from)); S.farm = m.farm || S.farm; S.teams = m.teams || [];
+      board = m; markBoard(m, made.slice(from)); S.farm = m.farm || S.farm;
+      readBalances(made.slice(from)); S.teams = m.teams || [];
       PH.options("#pg-farm", (m.farms || []).map((f) => ({ value: f, label: f })), S.farm);
       drawKpis(); drawList(); drawModes();
       S.stock = {};
@@ -1142,6 +1143,11 @@
     return up ? Object.assign({}, up, { at: up.length }) : Object.assign({ rolling: 0, production: 0 }, own || {}, { at: l });
   }
   const atTag = (f, l) => (f.at !== l ? "<small>" + PH.esc(f.at) + "</small>" : "");
+  // a forecast cell knows its variety, length and basis: new balances are put in it in place (placeBalances)
+  function fcTd(x, src) {
+    const f = fcFor(x.variety, x.length);
+    return '<td class="is-num" data-fc="' + src + '" data-v="' + PH.esc(x.variety) + '" data-l="' + PH.esc(x.length) + '">' + n(f[src]) + atTag(f, x.length) + "</td>";
+  }
   function fillStockCells(root) {
     PH.$$(".pg-stockcell", root).forEach((td) => {
       if (td.firstChild) return;
@@ -1218,6 +1224,7 @@
 
   // One order: its straight lines one by one and its mixes as one each, every one with its own team; a team for
   // the whole order fills them all. Confirm a line, a mix, or the whole order at once.
+  let fillsOf = {};   // the open order's mixes: the boxes a forecast fills, worked out again with new balances
   function drawOrder() {
     const o = (board.orders || []).find((x) => S.pick && x.sales_order === S.pick.order);
     if (!o) { PH.set($("pg-detail"), '<div class="apx-card"><div class="pg-empty">Choose an order to confirm it.</div></div>'); return; }
@@ -1244,12 +1251,13 @@
     const head = '<thead><tr><th>Variety</th><th class="is-num">Ordered</th><th class="is-num">Rolling forecast</th><th class="is-num">Production forecast</th>' + (sfOrder ? "<th>Greenhouse</th>" : '<th class="is-num">Total stock</th>') + '<th>Confirm</th><th>Team</th><th class="pg-act"></th></tr></thead>';
     const fcCells = (x) => {
       const f = fc(x.variety, x.length);
-      return '<td class="is-num">' + n(x.ordered) + '</td><td class="is-num">' + n(f.rolling) + atTag(f, x.length) + '</td><td class="is-num">' + n(f.production) + atTag(f, x.length) + "</td>" + (sfOrder ? "" : stockCell(x.variety, f.at));
+      return '<td class="is-num">' + n(x.ordered) + '</td>' + fcTd(x, "rolling") + fcTd(x, "production") + (sfOrder ? "" : stockCell(x.variety, f.at));
     };
     const sRows = straight.map((x) => '<tr data-soi="' + PH.esc(x.soi) + '"><td><b>' + PH.esc(x.variety) + "</b> " + PH.esc(x.length) + "<small>straight · " + x.boxes + (x.boxes === 1 ? " box" : " boxes") + "</small></td>" + fcCells(x) +
       confirmCells(x) +
       '<td><select class="ph-select pg-o-team" aria-label="Team for ' + PH.esc(x.variety) + '">' + teamOptions(x.team) + "</select></td>" +
       '<td class="pg-act">' + subBtn(x.soi) + '<button type="button" class="ph-btn ph-btn--primary ph-btn--sm" data-o-line="' + PH.esc(x.soi) + '">Confirm</button></td></tr>').join("");
+    fillsOf = {};
     const mRows = Object.keys(mixes).map((k) => {
       const m = mixes[k], boxes = Math.max(...m.map((x) => x.boxes || 0));
       // the boxes of the mix a forecast fills: its scarcest variety against the mix ratio (stems a box)
@@ -1262,10 +1270,11 @@
           const [v, l] = key.split("\u0000"), b = Math.floor((+fc(v, l)[src] || 0) / need[key] + 1e-9);
           if (best === null || b < best) { best = b; scarce = v + " " + l; }
         });
-        if (best === null || boxes <= 1) return "<td></td>";
+        if (best === null || boxes <= 1) return '<td data-fill="' + src + '"></td>';
         const got = Math.max(0, Math.min(best, boxes));
-        return '<td class="is-num"><b>' + n(got) + "</b> of " + n(boxes) + " boxes" + (got < boxes ? "<small>Limited by " + PH.esc(scarce) + "</small>" : "") + "</td>";
+        return '<td class="is-num" data-fill="' + src + '"><b>' + n(got) + "</b> of " + n(boxes) + " boxes" + (got < boxes ? "<small>Limited by " + PH.esc(scarce) + "</small>" : "") + "</td>";
       };
+      fillsOf[k] = fills;
       return '<tr class="pg-mixhead" data-group="' + PH.esc(k) + '"><td><b>' + PH.esc(m[0].group_name || "Mix") + "</b><small>mix · " + m.length + " varieties</small></td><td></td>" + fills("rolling") + fills("production") + "<td></td>" +
         '<td><input class="ph-input pg-in pg-o-boxes" type="number" min="0" max="' + boxes + '" step="1" value="' + boxes + '" aria-label="Boxes of the mix to confirm"><small>of ' + boxes + " boxes</small></td>" +
         '<td><select class="ph-select pg-o-team" aria-label="Team for the mix">' + teamOptions(m[0].team) + "</select></td>" +
@@ -1604,14 +1613,17 @@
     // a mixed box or bunch is confirmed whole: this line and every other variety in it
     const members = l.mix_members || [];
     // the same figures as the Shelf and harvest forecast table, for the stock this line is confirmed from
-    const fr = (board.forecast || []).find((f) => f.variety === pool.pool.variety && f.length === (len || pool.pool.length)) || null;
+    const of = { variety: pool.pool.variety, length: len || pool.pool.length };
+    const figure = () => (board.forecast || []).find((f) => f.variety === of.variety && f.length === of.length) || null;
+    let fr = figure();
     const cap0 = Math.max(0, Math.round(l.ordered - (l.allocated || 0) - l.held - l.expected));
     // a plan counts on the forecast only (every harvest day to the delivery day less one); the stock on the shelf
     // is for the revision
-    const sc = [
+    const choices = () => [
       { basis: "rolling", label: "Rolling forecast", total: fr ? fr.rolling : 0 },
       { basis: "production", label: "Production forecast", total: fr ? fr.production : 0 },
     ].map((x, i) => ({ ...x, stems: Math.min(cap0, Math.round(x.total || 0)), i }));
+    let sc = choices();
     let pick = Math.max(0, sc.findIndex((x) => x.basis === basis()));
     const left = (v) => '<td class="is-num' + (v < 0 ? " ph-bad" : "") + '">' + n(v) + "</td>";
     const fcTable = () => '<div class="ph-table-wrap"><table class="ph-table"><thead><tr><th class="is-num">Rolling forecast</th><th class="is-num">Production forecast</th><th class="is-num">Ordered</th><th class="is-num">Left · rolling</th><th class="is-num">Left · production</th></tr></thead><tbody>' +
@@ -1642,7 +1654,7 @@
     };
     const draw = () => {
       el.innerHTML = '<p class="ph-muted">' + PH.esc(l.sales_order) + " · " + n(l.ordered) + " ordered" + (l.boxes ? " in " + l.boxes + (l.boxes === 1 ? " box" : " boxes") : "") + " · " + PH.fmt.date(l.delivery_date, true) + "</p>" +
-        '<div class="pg-cap ph-muted">' + PH.esc(pool.pool.variety) + " " + PH.esc(len || pool.pool.length) + " · forecast" + ((board.harvest_days || []).length ? " · harvest " + PH.fmt.date(board.harvest_days[0], true) + " – " + PH.fmt.date(board.harvest_days[board.harvest_days.length - 1], true) : "") + "</div>" + fcTable() +
+        '<div class="pg-cap ph-muted">' + PH.esc(of.variety) + " " + PH.esc(of.length) + " · forecast" + ((board.harvest_days || []).length ? " · harvest " + PH.fmt.date(board.harvest_days[0], true) + " – " + PH.fmt.date(board.harvest_days[board.harvest_days.length - 1], true) : "") + "</div>" + fcTable() +
         '<div class="pg-cap ph-muted">How much to confirm</div><div class="pg-safe">' + sc.map((x) => {
           const t = tag(x), b = l.per_box > 0 && !members.length ? Math.floor((before + x.stems) / l.per_box + 1e-9) : 0;
           return '<button type="button" class="pg-safe__tile' + (x.i === pick ? " is-on" : "") + '" data-pick="' + x.i + '"><span>' + x.label + "</span><b>" + n(x.stems) + "</b><small>" + (l.per_box > 0 && !members.length ? b + " of " + (l.boxes || "?") + " boxes" : "") + '</small><span class="pg-chip pg-chip--' + t[1] + '">' + PH.esc(t[0]) + "</span></button>";
@@ -1665,7 +1677,7 @@
       const nothing = !(toConfirm() > 0);
       if (btn) { btn.textContent = members.length ? "Confirm the mix" : "Confirm " + n(toConfirm()); btn.disabled = nothing; }
       const hu = el.querySelector("#pg-ld-hu");
-      const why = PH.esc(pool.pool.variety) + " " + PH.esc(len || pool.pool.length) + " has nothing forecast for this line.";
+      const why = PH.esc(of.variety) + " " + PH.esc(of.length) + " has nothing forecast for this line.";
       const noBox = !nothing && !members.length && l.per_box > 0 && fills(toConfirm()) < 1;
       if (hu) hu.innerHTML = !(cap > 0) || over ? '<div class="pg-hu pg-hu--red"><p>' + PH.esc(limit()) + "</p></div>"
         : nothing && typed == null ? '<div class="pg-hu pg-hu--red"><p>Nothing to confirm on this basis: ' + why + "</p></div>"
@@ -1673,11 +1685,18 @@
     };
     let m = null;
     draw();
-    m = PH.modal({ title: (act === "longer" ? "Confirm " + PH.esc(pool.pool.variety) + " " + PH.esc(len) : "Confirm " + PH.esc(pool.pool.variety) + " " + PH.esc(pool.pool.length)) + " for " + (l.customer || ""), body: el, size: "lg", actions: [
+    m = PH.modal({ title: (act === "longer" ? "Confirm " + PH.esc(of.variety) + " " + PH.esc(len) : "Confirm " + PH.esc(of.variety) + " " + PH.esc(of.length)) + " for " + (l.customer || ""), body: el, size: "lg", actions: [
       { label: "Cancel" },
       { label: "Confirm", primary: true, onClick: () => save(lines(sc[pick])) },
     ] });
     draw();
+    // new balances while it is open: the figures and the suggestion follow, stems typed by the planner stay
+    onBalances = () => {
+      if (!document.contains(el)) { onBalances = null; return; }
+      const typing = document.activeElement && document.activeElement.id === "pg-ld-stems";
+      fr = figure(); sc = choices(); draw();
+      if (typing) el.querySelector("#pg-ld-stems").focus();
+    };
   }
   // Substitute & confirm: the varieties the specification approves that have stock, one to pick; the order line
   // takes the new variety and is confirmed on it in full.
@@ -2684,15 +2703,65 @@
       if (!r || r.success === false) return false;
       const exp = r.lines.reduce((a, x) => a + x.held + x.expected, 0);
       PH.toast("Confirmed " + n(exp) + " stems.", "good");
-      // the confirmed lines leave the page at once. Nothing is read again: the stock balances stay as they are until
-      // the planner refreshes, reloads the page, or opens another variety, day or week
+      // the confirmed lines leave the page at once. The board is not read again: the server works out the new
+      // balances of the varieties confirmed and they are put in place (readBalances)
       made.push(...r.lines);
       Object.values(poolCache).forEach((x) => { if (x.pool !== pool) markPool(x.pool, r.lines); });
       if (pool) { markPool(pool, r.lines); drawPool(); }
       if (board) { markBoard(board, r.lines); drawKpis(); }
       if (S.pick && S.pick.order) drawOrder();
       if (board) drawList();
+      readBalances(r.lines);
     }, () => { done(false); return false; });
+  }
+
+  // The new balances of the varieties just confirmed, worked out by the server and put in place: the page is not
+  // reloaded or cleared, and what the planner has typed or opened stays.
+  const asked = new Set();
+  let bseq = 0, onBalances = null;
+  function readBalances(lines) {
+    lines.forEach((x) => { if (x.variety) asked.add(x.variety); });
+    if (!asked.size) return;
+    const my = ++bseq, at = seq, want = [...asked];
+    return pgCall(API + "get_balances", { ...plan(), farm: S.farm, varieties: JSON.stringify(want) }, { silent: true }).then((m) => {
+      if (my !== bseq || at !== seq || !m || !board) return;   // a later confirmation, or the whole board, brings them
+      asked.clear();
+      placeBalances(m, new Set(want));
+    }).catch(() => { if (my === bseq && at === seq) { asked.clear(); refresh(); } });
+  }
+  function placeBalances(m, varieties) {
+    const keyOf = (x) => x.variety + "|" + (x.length || "");
+    const fresh = new Map(m.forecast.map((f) => [keyOf(f), f])), pools = new Map(m.pools.map((p) => [keyOf(p), p]));
+    const cropOf = {};
+    (board.forecast || []).forEach((f) => { if (varieties.has(f.variety)) cropOf[f.variety] = f.crop; });
+    board.forecast = (board.forecast || []).filter((f) => !varieties.has(f.variety))
+      .concat([...fresh.values()].map((f) => ({ ...f, crop: cropOf[f.variety] || "" })));
+    board.pools.forEach((p) => Object.assign(p, pools.get(keyOf(p)) || {}));
+    // a variety whose every line is planned is done: it leaves the list
+    board.pools = board.pools.filter((p) => !pools.has(keyOf(p)) || p.lines_planned < p.lines);
+    Object.values(poolCache).map((x) => x.pool).concat(pool).forEach((x) => { if (x && x.pool) Object.assign(x.pool, pools.get(keyOf(x.pool)) || {}); });
+    PH.$$("#pg-detail [data-fc]").forEach((td) => {
+      const f = fcFor(td.dataset.v, td.dataset.l);
+      td.innerHTML = n(f[td.dataset.fc]) + atTag(f, td.dataset.l);
+    });
+    PH.$$("#pg-detail tr.pg-mixhead [data-fill]").forEach((td) => {
+      const fills = fillsOf[td.closest("tr").dataset.group];
+      if (fills) td.outerHTML = fills(td.dataset.fill);
+    });
+    if (S.mode === "unconfirmed" && S.pick && S.pick.mix) redrawMix();
+    drawList();
+    if (onBalances) onBalances();
+  }
+  // the open mix with the new balances; the boxes typed and the team chosen stay
+  function redrawMix() {
+    const boxes = $("pg-mix-boxes"), team = $("pg-mix-team");
+    if (!boxes || !team) return;
+    const typed = boxes.value !== boxes.defaultValue ? boxes.value : null, chosen = team.value, on = document.activeElement && document.activeElement.id;
+    drawMix();
+    if (!$("pg-mix-boxes")) return;
+    if (typed != null) $("pg-mix-boxes").value = typed;
+    $("pg-mix-team").value = chosen;
+    if (on === "pg-mix-boxes" || on === "pg-mix-team") $(on).focus();
   }
 
   // Every line confirmed on this page: a board or variety asked for before a confirmation and answered after it does
@@ -2727,7 +2796,7 @@
     poolCache = {};
     return pgCall(API + "get_board", { ...plan(), farm: S.farm, view: S.view }, { silent: true }).then((m) => {
       if (my !== seq || !m) return;
-      board = m; markBoard(m, made.slice(from));
+      board = m; markBoard(m, made.slice(from)); readBalances(made.slice(from));
       drawList();
       if (S.mode !== "unconfirmed") return;
       if (S.pick && S.pick.mix) return drawMix();
