@@ -448,8 +448,7 @@ def _harvest_room(day, farm, plan_name, variety, length, exclude_soi):
 	"""Stems of the day's harvest not yet received that no other customer's expected confirmation has already counted on."""
 	if _order_kind() == "qualityb":  # packed from the shelf: never from a harvest
 		return 0.0
-	# saved on the confirmation, so never the older answer a screen may show
-	cut = received.harvested_day(_cut_of(day), _growing_farms(farm), {variety}, fresh=True)
+	cut = received.harvested_day(_cut_of(day), _growing_farms(farm), {variety})
 	on_the_way = flt(cut.get((variety, length or ""), {}).get("not_received"))
 	used = sum(
 		flt(c.from_harvest)

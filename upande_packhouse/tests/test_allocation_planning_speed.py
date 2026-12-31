@@ -53,7 +53,7 @@ class TestKeptAnswers(unittest.TestCase):
 		self.cache.kept["k:at"]["at"] = time.time() - seconds
 
 	def ask(self, **kw):
-		return received._cached("k", self.read, again={"what": "received", "farms": None}, **kw)
+		return received._cached("k", self.read, again={"farms": None}, **kw)
 
 	def test_a_fresh_answer_is_shared(self):
 		self.assertEqual([self.ask(), self.ask()], [1, 1])
@@ -136,12 +136,66 @@ class TestPastHarvests(unittest.TestCase):
 		self.assertEqual(self.cache.ttl[received._past_key(old)], received.PAST_HARVEST_SECONDS)
 
 
-class TestHarvestRoom(unittest.TestCase):
-	def test_the_harvest_saved_on_a_confirmation_is_read_fresh(self):
-		asked = []
+class TestHarvestedDay(unittest.TestCase):
+	def test_the_day_is_the_same_as_asking_bucket_by_bucket(self):
+		last = frappe.db.sql(
+			"""SELECT MAX(posting_date) FROM `tabStock Entry`
+			   WHERE stock_entry_type = 'Harvesting' AND docstatus = 1"""
+		)[0][0]
+		if not last:
+			self.skipTest("no harvest on this site")
+		for back in (0, 1, 4):
+			day = add_days(last, -back)
+			entries = frappe.db.sql(
+				"""SELECT se.farm, se.custom_bucket_id AS bucket, sed.item_code AS variety, sed.transfer_qty AS stems,
+				          COALESCE(NULLIF(sed.custom_stem_length, ''), se.custom_stem_length, '') AS length
+				   FROM `tabStock Entry` se INNER JOIN `tabStock Entry Detail` sed ON sed.parent = se.name
+				   WHERE se.stock_entry_type = 'Harvesting' AND se.docstatus = 1 AND se.posting_date = %s
+				     AND IFNULL(se.farm, '') != ''""",
+				day,
+				as_dict=True,
+			)
+			if not entries:
+				continue
+			since = {
+				b.lower()
+				for (b,) in frappe.db.sql(
+					"""SELECT custom_bucket_id FROM `tabStock Entry` WHERE stock_entry_type IN %s
+					   AND docstatus = 1 AND posting_date >= %s AND IFNULL(custom_bucket_id, '') != ''""",
+					(received.RECEIPT_TYPES, day),
+				)
+			}
+			want = {}
+			for e in entries:
+				w = want.setdefault((e.variety, e.length), {"harvested": 0.0, "not_received": 0.0})
+				w["harvested"] += flt(e.stems)
+				if e.bucket and e.bucket.lower() not in since:
+					w["not_received"] += flt(e.stems)
+			got = received._harvested_day(day, tuple({e.farm for e in entries}))
+			self.assertEqual(set(got), set(want))
+			for k, w in want.items():
+				self.assertAlmostEqual(got[k]["harvested"], w["harvested"], places=3)
+				self.assertAlmostEqual(got[k]["not_received"], w["not_received"], places=3)
 
-		def harvested(day, farms, varieties, fresh=False):
-			asked.append(fresh)
+	def test_the_day_is_read_again_after_seconds_and_never_shown_older(self):
+		cache, reads = _Cache(), []
+		with (
+			patch.object(frappe, "cache", cache),
+			patch.object(frappe, "enqueue", side_effect=AssertionError("left to the background")),
+			patch.object(received, "_harvested_day", lambda d, f: reads.append(d) or {}),
+		):
+			received.harvested_day("2026-12-16", ["Kapkolia"], {"Lyrica"})
+			received.harvested_day("2026-12-16", ["Kapkolia"], {"Athena"})
+			self.assertEqual(len(reads), 1)
+			for kept in cache.kept.values():
+				kept["at"] -= received.HARVEST_SECONDS + 1
+			received.harvested_day("2026-12-16", ["Kapkolia"], {"Lyrica"})
+		self.assertEqual(len(reads), 2)
+
+
+class TestHarvestRoom(unittest.TestCase):
+	def test_a_confirmation_counts_only_on_harvest_no_other_line_has_taken(self):
+		def harvested(day, farms, varieties):
 			return {("Lyrica", "72cm"): {"harvested": 90.0, "not_received": 60.0}}
 
 		used = [frappe._dict(from_harvest=20, variety="Lyrica", length="72cm", sales_order_item="other")]
@@ -153,7 +207,7 @@ class TestHarvestRoom(unittest.TestCase):
 			room = pg._harvest_room("2026-12-18", "Kapkolia", "AP-1", "Lyrica", "72cm", "mine")
 			with patch.object(pg, "_order_kind", lambda: "qualityb"):
 				quality_b = pg._harvest_room("2026-12-18", "Kapkolia", "AP-1", "Lyrica", "72cm", "mine")
-		self.assertEqual((room, quality_b, asked), (40.0, 0.0, [True]))
+		self.assertEqual((room, quality_b), (40.0, 0.0))
 
 
 class TestBoardConvertsBehind(unittest.TestCase):

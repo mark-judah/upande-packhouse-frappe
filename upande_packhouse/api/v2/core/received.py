@@ -32,14 +32,17 @@ CACHE_SECONDS = 60
 #: who confirms every minute or two never waits for the Stock Entry table. Past it (or with no worker) it is read.
 KEPT_SECONDS = 180
 
+#: The day's harvest is quick to read (_harvested_day), so it is only shared by the reads of one page load.
+HARVEST_SECONDS = 10
 
-def _cached(key, fn, again=None, fresh=False):
-	"""`fn()`, kept. `again`: the arguments of refresh() that read it again in the background. `fresh`: never older
-	than CACHE_SECONDS, for whoever saves something from the answer."""
+
+def _cached(key, fn, again=None, fresh=False, seconds=CACHE_SECONDS):
+	"""`fn()`, kept for `seconds`. `again`: the arguments of refresh() that read it again in the background, while an
+	older answer is shown. `fresh`: never older than `seconds`, for whoever saves something from the answer."""
 	key += ":at"
 	got = frappe.cache.get_value(key)
 	if got:
-		if time.time() - got["at"] <= CACHE_SECONDS:
+		if time.time() - got["at"] <= seconds:
 			return got["rows"]
 		if again and not fresh:
 			frappe.enqueue(
@@ -47,16 +50,15 @@ def _cached(key, fn, again=None, fresh=False):
 			)
 			return got["rows"]
 	rows = fn()
-	frappe.cache.set_value(key, {"at": time.time(), "rows": rows}, expires_in_sec=KEPT_SECONDS)
+	frappe.cache.set_value(
+		key, {"at": time.time(), "rows": rows}, expires_in_sec=KEPT_SECONDS if again else seconds
+	)
 	return rows
 
 
-def refresh(what, farms, day=None):
-	"""Background job: read one of the kept answers again."""
-	if what == "harvest":
-		harvested_day(getdate(day), farms, ("",), fresh=True)
-	else:
-		received_unshelved(farms=farms, fresh=True)
+def refresh(farms):
+	"""Background job: read the received stock again."""
+	received_unshelved(farms=farms, fresh=True)
 
 
 def received_unshelved(*, farms=None, varieties=None, lengths=None, fresh=False):
@@ -77,9 +79,7 @@ def received_unshelved(*, farms=None, varieties=None, lengths=None, fresh=False)
 		today(),
 	)
 	farms = tuple(farms) if farms is not None else None
-	rows = _cached(
-		key, lambda: _received_unshelved(farms, cfg), again={"what": "received", "farms": farms}, fresh=fresh
-	)
+	rows = _cached(key, lambda: _received_unshelved(farms, cfg), again={"farms": farms}, fresh=fresh)
 	vs, ls = set(varieties or ()), set(lengths or ())
 	return [r for r in rows if (not vs or r.variety in vs) and (not ls or (r.stem_length or "") in ls)]
 
@@ -213,33 +213,35 @@ def unshelved_bucket_ids(bucket_ids):
 	return {r[0] for r in rows}
 
 
-def harvested_day(day, farms, varieties, fresh=False):
+def harvested_day(day, farms, varieties):
 	"""{(variety, length): {"harvested": stems, "not_received": stems}} for one cutting day.
 
 	`harvested` is every stem on that day's Harvesting entries at the farms; `not_received` the part whose
-	bucket has no Receiving entry since."""
+	bucket has no Receiving entry since. Never older than HARVEST_SECONDS, for a screen or for saving."""
 	if not farms or not varieties:
 		return {}
 	all_ = _cached(
 		"allocation_harvest:%s:%s" % (day, tuple(sorted(farms))),
 		lambda: _harvested_day(day, tuple(farms)),
-		again={"what": "harvest", "farms": tuple(farms), "day": str(day)},
-		fresh=fresh,
+		seconds=HARVEST_SECONDS,
 	)
 	wanted = set(varieties)
 	return {k: v for k, v in all_.items() if k[0] in wanted}
 
 
 def _harvested_day(day, farms):
+	# the buckets received since are listed once: asked bucket by bucket, MariaDB reads each bucket's whole history
+	# (buckets are used again and again), about 1.5 million index rows for one day
 	rows = frappe.db.sql(
 		"""
 		SELECT STRAIGHT_JOIN sed.item_code AS variety,
 		       COALESCE(NULLIF(sed.custom_stem_length, ''), se.custom_stem_length) AS stem_length,
 		       SUM(sed.transfer_qty) AS stems,
-		       SUM(CASE WHEN IFNULL(se.custom_bucket_id, '') != '' AND NOT EXISTS (
-		               SELECT 1 FROM `tabStock Entry` r
-		               WHERE r.custom_bucket_id = se.custom_bucket_id AND r.docstatus = 1
-		                 AND r.stock_entry_type IN %(rt)s AND r.posting_date >= se.posting_date)
+		       SUM(CASE WHEN IFNULL(se.custom_bucket_id, '') != '' AND se.custom_bucket_id NOT IN (
+		               SELECT r.custom_bucket_id
+		               FROM `tabStock Entry` r FORCE INDEX (stock_entry_type_docstatus_posting_date_index)
+		               WHERE r.stock_entry_type IN %(rt)s AND r.docstatus = 1 AND r.posting_date >= %(d)s
+		                 AND r.custom_bucket_id IS NOT NULL)
 		           THEN sed.transfer_qty ELSE 0 END) AS not_received
 		FROM `tabStock Entry` se FORCE INDEX (stock_entry_type_docstatus_posting_date_index)
 		INNER JOIN `tabStock Entry Detail` sed ON sed.parent = se.name
