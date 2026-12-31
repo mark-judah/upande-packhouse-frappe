@@ -324,8 +324,15 @@ doc_events = {
 			"upande_packhouse.stock_entry_cost_center.apply_post_harvest_cost_center",
 		],
 		# Stock Visibility keeps the quarantine totals (a long read) until a quarantine entry changes them.
-		"on_submit": "upande_packhouse.api.v2.stock_truth.forget_quarantine_cache",
-		"on_cancel": "upande_packhouse.api.v2.stock_truth.forget_quarantine_cache",
+		# Allocation Planning keeps each past day's harvest until a Harvesting entry of that day changes it.
+		"on_submit": [
+			"upande_packhouse.api.v2.stock_truth.forget_quarantine_cache",
+			"upande_packhouse.api.v2.core.received.forget_harvest",
+		],
+		"on_cancel": [
+			"upande_packhouse.api.v2.stock_truth.forget_quarantine_cache",
+			"upande_packhouse.api.v2.core.received.forget_harvest",
+		],
 	},
 	"Allocation Confirmation": {
 		# a Quality B line planned for a team: its pick list goes to that team
@@ -406,6 +413,8 @@ doc_events = {
 scheduler_events = {
 	"daily": [
 		"upande_packhouse.api.v2.production_vs_sales.warm_received",
+		# The harvests behind Allocation Planning's rolling forecast, read before anyone opens the page.
+		"upande_packhouse.api.v2.core.received.warm_past_harvests",
 		"upande_packhouse.spec.expire_temporary_specs",
 		# A plan for a delivery date that has passed holds nothing.
 		"upande_packhouse.allocation_plan.release_passed_days",

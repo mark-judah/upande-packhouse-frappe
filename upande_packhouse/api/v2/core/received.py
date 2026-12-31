@@ -15,6 +15,7 @@ Both are real stock, so the plan confirms from the first exactly like shelf stoc
 """
 
 import math
+import time
 from collections import defaultdict
 
 import frappe
@@ -27,16 +28,38 @@ from upande_packhouse.api.v2.core import stock
 #: page can reload after every confirmation without asking the huge Stock Entry table again.
 CACHE_SECONDS = 60
 
-
-def _cached(key, fn):
-	val = frappe.cache.get_value(key)
-	if val is None:
-		val = fn()
-		frappe.cache.set_value(key, val, expires_in_sec=CACHE_SECONDS)
-	return val
+#: Between CACHE_SECONDS and this a screen shows what was read and has it read again in the background, so a planner
+#: who confirms every minute or two never waits for the Stock Entry table. Past it (or with no worker) it is read.
+KEPT_SECONDS = 180
 
 
-def received_unshelved(*, farms=None, varieties=None, lengths=None):
+def _cached(key, fn, again=None, fresh=False):
+	"""`fn()`, kept. `again`: the arguments of refresh() that read it again in the background. `fresh`: never older
+	than CACHE_SECONDS, for whoever saves something from the answer."""
+	key += ":at"
+	got = frappe.cache.get_value(key)
+	if got:
+		if time.time() - got["at"] <= CACHE_SECONDS:
+			return got["rows"]
+		if again and not fresh:
+			frappe.enqueue(
+				f"{__name__}.refresh", queue="short", job_id=f"packhouse:{key}", deduplicate=True, **again
+			)
+			return got["rows"]
+	rows = fn()
+	frappe.cache.set_value(key, {"at": time.time(), "rows": rows}, expires_in_sec=KEPT_SECONDS)
+	return rows
+
+
+def refresh(what, farms, day=None):
+	"""Background job: read one of the kept answers again."""
+	if what == "harvest":
+		harvested_day(getdate(day), farms, ("",), fresh=True)
+	else:
+		received_unshelved(farms=farms, fresh=True)
+
+
+def received_unshelved(*, farms=None, varieties=None, lengths=None, fresh=False):
 	"""Buckets received and not yet shelved, within the discard age. One row per bucket with
 	bucket_id, farm, variety, stem_length, stems, cold_room, received_on, harvest_date, age_days, stock_entry."""
 	if farms is not None and not farms:
@@ -53,7 +76,10 @@ def received_unshelved(*, farms=None, varieties=None, lengths=None):
 		cfg["longest_discard_age"],
 		today(),
 	)
-	rows = _cached(key, lambda: _received_unshelved(tuple(farms) if farms is not None else None, cfg))
+	farms = tuple(farms) if farms is not None else None
+	rows = _cached(
+		key, lambda: _received_unshelved(farms, cfg), again={"what": "received", "farms": farms}, fresh=fresh
+	)
 	vs, ls = set(varieties or ()), set(lengths or ())
 	return [r for r in rows if (not vs or r.variety in vs) and (not ls or (r.stem_length or "") in ls)]
 
@@ -187,7 +213,7 @@ def unshelved_bucket_ids(bucket_ids):
 	return {r[0] for r in rows}
 
 
-def harvested_day(day, farms, varieties):
+def harvested_day(day, farms, varieties, fresh=False):
 	"""{(variety, length): {"harvested": stems, "not_received": stems}} for one cutting day.
 
 	`harvested` is every stem on that day's Harvesting entries at the farms; `not_received` the part whose
@@ -195,7 +221,10 @@ def harvested_day(day, farms, varieties):
 	if not farms or not varieties:
 		return {}
 	all_ = _cached(
-		"allocation_harvest:%s:%s" % (day, tuple(sorted(farms))), lambda: _harvested_day(day, tuple(farms))
+		"allocation_harvest:%s:%s" % (day, tuple(sorted(farms))),
+		lambda: _harvested_day(day, tuple(farms)),
+		again={"what": "harvest", "farms": tuple(farms), "day": str(day)},
+		fresh=fresh,
 	)
 	wanted = set(varieties)
 	return {k: v for k, v in all_.items() if k[0] in wanted}
@@ -227,3 +256,64 @@ def _harvested_day(day, farms):
 		out[k]["harvested"] += float(r.stems or 0)
 		out[k]["not_received"] += float(r.not_received or 0)
 	return dict(out)
+
+
+# ---------------------------------------------------------------- past harvests, for the rolling forecast
+
+#: A past day's harvest hardly changes: it is kept a day, read ahead every night (warm_past_harvests) and forgotten
+#: when a Harvesting entry of that day is submitted or cancelled (forget_harvest).
+PAST_HARVEST_SECONDS = 26 * 3600
+#: The last days still get late entries, and today is still being cut: kept 15 minutes.
+RECENT_HARVEST_SECONDS = 900
+RECENT_DAYS = 2
+#: Days read ahead: the 4 weeks behind every cutting day of last week, this week and the next.
+WARM_DAYS = 42
+
+
+def _past_key(day):
+	return f"packhouse_past_harvest:{getdate(day)}"
+
+
+def past_harvests(days, again=False):
+	"""[(farm, variety, length, stems)] harvested on these days, every farm. Each day is kept on its own, so the days
+	of a week's rolling forecast are shared by every farm, variety and cutting day that counts on them."""
+	days = sorted({getdate(d) for d in days})
+	kept = {d: None if again else frappe.cache.get_value(_past_key(d)) for d in days}
+	missing = [d for d in days if kept[d] is None]
+	if missing:
+		for d in missing:
+			kept[d] = []
+		for d, farm, variety, length, stems in frappe.db.sql(
+			"""SELECT se.posting_date, IFNULL(se.custom_farm, se.farm) AS cut_farm, sed.item_code,
+			          COALESCE(NULLIF(sed.custom_stem_length, ''), se.custom_stem_length, '') AS len,
+			          SUM(sed.transfer_qty)
+			   FROM `tabStock Entry` se FORCE INDEX (stock_entry_type_docstatus_posting_date_index)
+			   INNER JOIN `tabStock Entry Detail` sed ON sed.parent = se.name
+			   WHERE se.stock_entry_type = 'Harvesting' AND se.docstatus = 1 AND se.posting_date IN %(d)s
+			   GROUP BY se.posting_date, cut_farm, sed.item_code, len""",
+			{"d": tuple(missing)},
+		):
+			kept[getdate(d)].append((farm, variety, length, float(stems or 0)))
+		recent = getdate(add_days(today(), -RECENT_DAYS))
+		for d in missing:
+			frappe.cache.set_value(
+				_past_key(d),
+				kept[d],
+				expires_in_sec=RECENT_HARVEST_SECONDS if d >= recent else PAST_HARVEST_SECONDS,
+			)
+	return [r for d in days for r in kept[d]]
+
+
+def warm_past_harvests():
+	"""Daily job: the past harvests read ahead, so no planner waits for them."""
+	for back in range(1, WARM_DAYS + 1):
+		past_harvests([add_days(today(), -back)], again=True)
+
+
+def forget_harvest(doc, method=None):
+	"""Stock Entry submitted or cancelled: a Harvesting entry's day is read again (now, and once it is committed)."""
+	if doc.stock_entry_type != "Harvesting" or not doc.posting_date:
+		return
+	key = _past_key(doc.posting_date)
+	frappe.cache.delete_value(key)
+	frappe.db.after_commit.add(lambda: frappe.cache.delete_value(key))

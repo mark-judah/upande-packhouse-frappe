@@ -980,6 +980,41 @@ def _week_pools(days, farm, only_variety):
 	return out
 
 
+#: Seconds before opening the board asks for the same conversion again.
+CONVERT_EVERY = 60
+
+
+def _convert_behind(days, farm):
+	"""Have the days' expected stems that reached the shelf held for their lines, by a background job, at most once a
+	minute for the same days."""
+	names = [n for n in (_plan_name(d, farm) for d in days) if n]
+	if not names or not frappe.db.exists(
+		"Allocation Confirmation", {"plan": ("in", names), "source": "Virtual", "status": "Planned"}
+	):
+		return
+	key = "allocation_convert_asked:{0}:{1}:{2}".format(farm, days[0], days[-1])
+	if frappe.cache.get_value(key):
+		return
+	frappe.cache.set_value(key, 1, expires_in_sec=CONVERT_EVERY)
+	frappe.enqueue(
+		f"{__name__}.convert_days",
+		queue="short",
+		job_id=f"packhouse:{key}",
+		deduplicate=True,
+		days=days,
+		farm=farm,
+	)
+
+
+def convert_days(days, farm):
+	"""Background job of _convert_behind. Each day is saved on its own, so its locks are let go before the next."""
+	snapshot = plans.ShelfSnapshot()  # the shelves read once for every day
+	for d in days:
+		if plans.convert_virtual(d, farm, snapshot):
+			_changed()
+		frappe.db.commit()  # nosemgrep: frappe-manual-commit -- background job, each day on its own
+
+
 @frappe.whitelist()
 @_with_greenhouses
 def get_board(
@@ -1001,15 +1036,10 @@ def get_board(
 	all_days = days
 	days = [d for d in days if d not in closed] or days
 	day = days[0]
-	# Stock that has reached the shelf since the last visit takes over from the expected harvest -- held for the
-	# lines, so only when a planner opens the board, never for anyone else who can read it.
-	snapshot = plans.ShelfSnapshot()  # the shelves read once for the whole week
-	for d in days if set(PLANNERS) & set(frappe.get_roles()) else []:
-		plan_name = _plan_name(d, farm)
-		if plan_name and frappe.db.exists(
-			"Allocation Confirmation", {"plan": plan_name, "source": "Virtual", "status": "Planned"}
-		):
-			plans.convert_virtual(d, farm, snapshot)
+	# Stock that has reached the shelf since the last visit takes over from the expected harvest. In the background: a
+	# page that is read holds no locks on the lines other planners are confirming.
+	if set(PLANNERS) & set(frappe.get_roles()):
+		_convert_behind(days, farm)
 	pools = _build_pools_week(days, farm) if week else _build_pools(day, farm)
 	kpis = {
 		"lines": sum(p["lines"] for p in pools),
@@ -2069,7 +2099,7 @@ def rolling_forecast(variety, length, day, farm):
 
 def _rolling_by_pool(day, farm, varieties):
 	"""{(variety, length): rolling forecast} for the varieties, in one query (see rolling_forecast). `None`: every
-	variety harvested on those days."""
+	variety harvested on those days. The past harvests are read ahead and kept (received.past_harvests)."""
 	if varieties is not None and not varieties:
 		return {}
 	cut = getdate(day) - timedelta(days=plans.HARVEST_LEAD_DAYS)
@@ -2077,33 +2107,15 @@ def _rolling_by_pool(day, farm, varieties):
 	farms = tuple(_stock_farms(farm)) or ("",)
 
 	def load():
-		# every variety of those past cutting days at once, kept a while: they are past days, so switching
-		# from one variety to another reads them from the cache instead of the stock ledger again
-		key = "sa2_rolling:{0}:{1}".format(cut, ",".join(farms))
-		kept = frappe.cache.get_value(key)
-		if kept is None:
-			rows = frappe.db.sql(
-				"""SELECT sed.item_code, COALESCE(NULLIF(sed.custom_stem_length, ''), se.custom_stem_length, '') AS len,
-				          SUM(sed.transfer_qty)
-				   FROM `tabStock Entry` se
-				   INNER JOIN `tabStock Entry Detail` sed ON sed.parent = se.name
-				   WHERE se.stock_entry_type = 'Harvesting' AND se.docstatus = 1
-				     AND se.posting_date IN %(d)s
-				     AND IFNULL(se.custom_farm, se.farm) IN %(f)s
-				   GROUP BY sed.item_code, len""",
-				{"d": tuple(days), "f": farms},
-			)
-			kept = [[v, ln, flt(t)] for v, ln, t in rows]
-			frappe.cache.set_value(key, kept, expires_in_sec=ROLLING_KEPT)
-		return {(v, ln): t / len(days) for v, ln, t in kept if varieties is None or v in varieties}
+		out = defaultdict(float)
+		for f, v, ln, stems in received.past_harvests(days):
+			if f in farms and (varieties is None or v in varieties):
+				out[(v, ln)] += stems / len(days)
+		return dict(out)
 
 	return _memo(
 		("rolling", str(cut), farms, tuple(sorted(varieties)) if varieties is not None else None), load
 	)
-
-
-#: Seconds the past cutting days' harvests are kept for the rolling forecast.
-ROLLING_KEPT = 900
 
 
 def _line_view(day, farm, pool, rows, longer, sup, rolling, to_cut, week=None):

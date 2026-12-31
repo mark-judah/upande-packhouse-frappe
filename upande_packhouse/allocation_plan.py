@@ -103,7 +103,7 @@ class ShelfSnapshot:
 
 	def received(self, farm, variety, length):
 		if farm not in self._recv:
-			self._recv[farm] = received.received_unshelved(farms=[farm])
+			self._recv[farm] = received.received_unshelved(farms=[farm], fresh=True)
 		return [
 			r
 			for r in self._recv[farm]
@@ -140,7 +140,7 @@ def free_for_line(farm, variety, length, soi, harvested_from=None, snapshot=None
 			snapshot.received(farm, variety, length)
 			if snapshot
 			else received.received_unshelved(
-				farms=[farm], varieties=[variety], lengths=[length] if length else None
+				farms=[farm], varieties=[variety], lengths=[length] if length else None, fresh=True
 			)
 		)
 		if (r.stem_length or "") == (length or "")

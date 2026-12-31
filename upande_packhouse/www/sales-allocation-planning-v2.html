@@ -962,6 +962,7 @@
 
   function load() {
     // the board is read again (another day or week, a confirmation): what was opened before is read again too
+    clearTimeout(boardTimer);
     poolCache = {};
     const my = ++seq;
     PH.set($("pg-list"), loading("Loading the day…"));
@@ -2673,13 +2674,14 @@
       }
     }
     saving = true;
+    clearTimeout(boardTimer);
     const btn = pressed && document.contains(pressed) ? pressed : null, label = btn ? btn.textContent : "";
     if (btn) { btn.disabled = true; btn.classList.add("is-saving"); btn.textContent = "Confirming…"; }
     const end = savingBar(lines.length);
     const done = (ok) => { saving = false; end(ok); if (btn) { btn.disabled = false; btn.classList.remove("is-saving"); btn.textContent = label; } };
     return pgCall(API + "confirm_lines", body(lines), { type: "POST" }).then((r) => {
       done(!!r && r.success !== false);
-      if (!r || r.success === false) return false;
+      if (!r || r.success === false) { boardTimer = setTimeout(refresh, BOARD_PAUSE_MS); return false; }
       const exp = r.lines.reduce((a, x) => a + x.held + x.expected, 0);
       PH.toast("Confirmed " + n(exp) + " stems.", "good");
       // the confirmed lines leave the page at once; the board is read again quietly behind it
@@ -2694,12 +2696,24 @@
       (board && board.orders || []).forEach((o) => o.lines.forEach((x) => { if (got.has(x.soi)) { const y = r.lines.find((z) => z.soi === x.soi); x.planned = y.held + y.expected; } }));
       if (S.pick && S.pick.order) drawOrder();
       if (board) drawList();
-      refresh();
-    }, () => { done(false); return false; });
+      refreshVariety();
+    }, () => { done(false); boardTimer = setTimeout(refresh, BOARD_PAUSE_MS); return false; });
+  }
+
+  // After a confirmation only the open variety is read again; the whole board (every variety of the week) follows once
+  // the planner pauses, so confirming line after line reads it once and not every time.
+  const BOARD_PAUSE_MS = 8000;
+  let boardTimer = null;
+  function refreshVariety() {
+    clearTimeout(boardTimer);
+    poolCache = {};
+    if (S.mode === "unconfirmed" && S.pick && !S.pick.mix && !S.pick.order) openPool();
+    boardTimer = setTimeout(refresh, BOARD_PAUSE_MS);
   }
 
   // Read the board, and what is open, again without clearing the page: after a confirmation or an undo
   function refresh() {
+    clearTimeout(boardTimer);
     const my = ++seq;
     poolCache = {};
     return pgCall(API + "get_board", { ...plan(), farm: S.farm, view: S.view }, { silent: true }).then((m) => {
