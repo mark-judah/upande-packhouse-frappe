@@ -86,6 +86,11 @@ class TestPastHarvests(unittest.TestCase):
 		frappe.flags.allocation_planning_memo = {}
 
 	def _entry(self):
+		# a site with this app alone has neither (the farm field comes with upande_core)
+		if not frappe.db.has_column("Stock Entry", "custom_farm") or not frappe.db.has_index(
+			"tabStock Entry", "stock_entry_type_docstatus_posting_date_index"
+		):
+			self.skipTest("Stock Entry farm field or index missing on this site")
 		row = frappe.db.sql(
 			"""SELECT posting_date, IFNULL(custom_farm, farm) FROM `tabStock Entry`
 			   WHERE stock_entry_type = 'Harvesting' AND docstatus = 1 ORDER BY posting_date DESC LIMIT 1"""
@@ -131,7 +136,8 @@ class TestPastHarvests(unittest.TestCase):
 
 	def test_today_is_kept_for_minutes_and_a_past_day_for_a_day(self):
 		old = add_days(today(), -20)
-		received.past_harvests([today(), old])
+		with patch.object(frappe.db, "sql", lambda *a, **k: []):  # how long a day is kept, not what it holds
+			received.past_harvests([today(), old])
 		self.assertEqual(self.cache.ttl[received._past_key(today())], received.RECENT_HARVEST_SECONDS)
 		self.assertEqual(self.cache.ttl[received._past_key(old)], received.PAST_HARVEST_SECONDS)
 
