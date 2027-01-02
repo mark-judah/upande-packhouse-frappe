@@ -116,9 +116,84 @@ def suggest(variety, ordered, houses, forecast):
 	return _split(int(ordered), weights)
 
 
+def _cuttable(varieties, greenhouses, until):
+	"""{(variety, greenhouse): {date: stems}} forecast to be cut each day from today to `until`: the day the week was
+	broken down into (Daily Breakdown), else a seventh of the greenhouse's week. The week is its "all" row; only
+	where that is empty, its rows by length (adding both would count the stems twice)."""
+	first, last = getdate(today()), getdate(until)
+	out = defaultdict(lambda: defaultdict(float))
+	if not (varieties and greenhouses) or last < first:
+		return out
+	days = [first + timedelta(days=i) for i in range((last - first).days + 1)]
+	weeks = defaultdict(list)
+	for d in days:
+		weeks[d.isocalendar()[:2]].append(d)
+	conds = " OR ".join("(w.iso_year = %d AND w.week_number = %d)" % (int(y), int(n)) for y, n in weeks)
+	rows = frappe.db.sql(
+		"""SELECT f.name, f.variety, f.greenhouse, w.iso_year, w.week_number,
+		          SUM(IF(w.grade = 'all', IFNULL(w.revised_forecast_stems, 0), 0)) AS whole,
+		          SUM(IF(w.grade = 'all', 0, IFNULL(w.revised_forecast_stems, 0))) AS by_length
+		FROM `tabProduction Forecast Week` w
+		JOIN `tabProduction Forecast` f ON f.name = w.parent
+		WHERE f.variety IN %(v)s AND f.greenhouse IN %(g)s AND ("""
+		+ conds
+		+ """)
+		GROUP BY f.name, f.variety, f.greenhouse, w.iso_year, w.week_number""",
+		{"v": tuple(varieties), "g": tuple(greenhouses)},
+		as_dict=True,
+	)
+	broken = {}
+	if rows and frappe.db.table_exists("Production Forecast Day"):
+		broken = {
+			(x.parent, getdate(x.forecast_date)): flt(x.stems)
+			for x in frappe.db.sql(
+				"""SELECT parent, forecast_date, SUM(stems) AS stems FROM `tabProduction Forecast Day`
+				WHERE parenttype = 'Production Forecast' AND parent IN %(p)s
+				  AND forecast_date BETWEEN %(a)s AND %(b)s GROUP BY parent, forecast_date""",
+				{"p": tuple({x.name for x in rows}), "a": first, "b": last},
+				as_dict=True,
+			)
+		}
+	for x in rows:
+		week = flt(x.whole) or flt(x.by_length)
+		for d in weeks[(x.iso_year, x.week_number)]:
+			out[(x.variety, x.greenhouse)][d] += broken.get((x.name, d), week / 7.0)
+	return out
+
+
+def _promised(varieties, until):
+	"""[(so item, variety, greenhouse, delivery date, stems)] planned for sea freight orders delivering from today to
+	`until` and not harvested yet: those stems are no longer free for another order."""
+	if not varieties or not frappe.db.table_exists(PLAN):
+		return []
+	rows = frappe.db.sql(
+		"""SELECT p.sales_order_item AS soi, p.variety, r.greenhouse, so.delivery_date, SUM(r.stems) AS stems
+		FROM `tabSea Freight Greenhouse Plan` p
+		JOIN `tabSea Freight Greenhouse Plan Row` r ON r.parent = p.name
+		JOIN `tabSales Order` so ON so.name = p.sales_order
+		WHERE p.variety IN %(v)s AND so.docstatus = 1 AND so.status NOT IN %(c)s
+		  AND so.delivery_date BETWEEN %(a)s AND %(b)s
+		GROUP BY p.sales_order_item, p.variety, r.greenhouse, so.delivery_date""",
+		{"v": tuple(varieties), "c": CLOSED, "a": getdate(today()), "b": getdate(until)},
+		as_dict=True,
+	)
+	cut = _harvested(list({r.soi for r in rows}))
+	return [
+		(
+			r.soi,
+			r.variety,
+			r.greenhouse,
+			getdate(r.delivery_date),
+			max(0.0, flt(r.stems) - cut.get((r.soi, r.greenhouse), 0.0)),
+		)
+		for r in rows
+	]
+
+
 def line_greenhouses(sois):
-	"""{so item: {"greenhouses": [{name, label, farm, forecast}], "greenhouse": the default}} for sea freight
-	lines: the greenhouses growing the line's variety, the default being the one its saved plan cuts most from,
+	"""{so item: {"greenhouses": [{name, label, farm, forecast, can, promised}], "greenhouse": the default}} for sea
+	freight lines. `can`: the stems the greenhouse is forecast to cut from today to the day before the line's
+	delivery, less those `promised` to other sea freight lines delivering by then. The greenhouses growing the line's variety, the default being the one its saved plan cuts most from,
 	else the one with the most forecast to delivery (then the most planted area)."""
 	sois = [s for s in dict.fromkeys(sois or ()) if s]
 	if not sois:
@@ -136,6 +211,18 @@ def line_greenhouses(sois):
 	forecast = _forecast(
 		{ln.item_code for ln in lines}, houses, add_days(max(ln.delivery_date for ln in lines), -1)
 	)
+	last = max(ln.delivery_date for ln in lines)
+	cuttable = _cuttable({ln.item_code for ln in lines}, houses, add_days(last, -1))
+	promised = defaultdict(list)
+	for soi, variety, greenhouse, day, stems in _promised({ln.item_code for ln in lines}, last):
+		promised[(variety, greenhouse)].append((soi, day, stems))
+
+	def room(ln, greenhouse):
+		key, due = (ln.item_code, greenhouse), getdate(ln.delivery_date)
+		can = sum(v for d, v in cuttable.get(key, {}).items() if d < due)
+		taken = sum(v for soi, d, v in promised.get(key, []) if soi != ln.name and d <= due)
+		return {"can": int(max(0.0, can - taken) + 1e-6), "promised": int(taken)}
+
 	planned = {}
 	if frappe.db.table_exists(PLAN):
 		for r in frappe.db.sql(
@@ -155,6 +242,7 @@ def line_greenhouses(sois):
 				"label": h["label"],
 				"farm": h["farm"],
 				"forecast": forecast.get((ln.item_code, h["name"]), 0.0),
+				**room(ln, h["name"]),
 			}
 			for h in hs
 		]

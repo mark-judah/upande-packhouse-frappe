@@ -446,7 +446,10 @@ def expected_arrivals(variety, length, delivery_date, farm=None):
 
 def _harvest_room(day, farm, plan_name, variety, length, exclude_soi):
 	"""Stems of the day's harvest not yet received that no other customer's expected confirmation has already counted on."""
-	on_the_way = flt(_stock_by_pool(farm, {variety}, day).get((variety, length or ""), {}).get("on_the_way"))
+	if _order_kind() == "qualityb":  # packed from the shelf: never from a harvest
+		return 0.0
+	cut = received.harvested_day(_cut_of(day), _growing_farms(farm), {variety})
+	on_the_way = flt(cut.get((variety, length or ""), {}).get("not_received"))
 	used = sum(
 		flt(c.from_harvest)
 		for c in (plans.live_confirmations(plan=plan_name, source="Virtual") if plan_name else [])
@@ -980,6 +983,97 @@ def _week_pools(days, farm, only_variety):
 	return out
 
 
+#: Seconds before opening the board asks for the same conversion again.
+CONVERT_EVERY = 60
+
+
+def _convert_behind(days, farm):
+	"""Have the days' expected stems that reached the shelf held for their lines, by a background job, at most once a
+	minute for the same days."""
+	names = [n for n in (_plan_name(d, farm) for d in days) if n]
+	if not names or not frappe.db.exists(
+		"Allocation Confirmation", {"plan": ("in", names), "source": "Virtual", "status": "Planned"}
+	):
+		return
+	key = "allocation_convert_asked:{0}:{1}:{2}".format(farm, days[0], days[-1])
+	if frappe.cache.get_value(key):
+		return
+	frappe.cache.set_value(key, 1, expires_in_sec=CONVERT_EVERY)
+	frappe.enqueue(
+		f"{__name__}.convert_days",
+		queue="short",
+		job_id=f"packhouse:{key}",
+		deduplicate=True,
+		days=days,
+		farm=farm,
+	)
+
+
+def convert_days(days, farm):
+	"""Background job of _convert_behind. Each day is saved on its own, so its locks are let go before the next."""
+	snapshot = plans.ShelfSnapshot()  # the shelves read once for every day
+	for d in days:
+		if plans.convert_virtual(d, farm, snapshot):
+			_changed()
+		frappe.db.commit()  # nosemgrep: frappe-manual-commit -- background job, each day on its own
+
+
+def _board_days(delivery_date, week, farm):
+	"""(week, its days or the one day, the closed ones, the days planned on). A passed or closed delivery day takes no
+	more confirmations: in a week its orders and lines leave the lists; a day picked on its own still shows them
+	(confirm_lines refuses a passed day)."""
+	if week:
+		week, days = _week(week)
+	else:
+		days = [_day(delivery_date)]
+	closed = _closed_days(days, farm)
+	return week, days, closed, [d for d in days if d not in closed] or days
+
+
+def _forecast_left(days, farm, pools, varieties=None):
+	"""_forecast_supply less the stems already confirmed on the harvest, so the next order of the variety sees what is
+	left; `ordered` is what the variety's lines (`pools`) still have to plan. (rows, harvest days)."""
+	forecast, harvest_days = _forecast_supply(days, farm, varieties=varieties)
+	promised = _expected_confirmed(farm, max(days))
+	ordered = {(x["variety"], x["length"]): x["still_to_plan"] for x in pools}
+	for f in forecast:
+		took = promised.get((f["variety"], f["length"]), 0.0)
+		if took:
+			# promised from the harvest; what the harvest left to come cannot cover (it was cut and is on the
+			# shelf already) comes off the shelf
+			shelf = f["on_shelf"]
+			f["on_shelf"] = round(max(0.0, shelf - max(0.0, took - f["rolling"])))
+			shelf_production = round(max(0.0, shelf - max(0.0, took - f["production"])))
+			f["rolling"] = round(max(0.0, f["rolling"] - took))
+			f["production"] = round(max(0.0, f["production"] - took))
+			f["total"] = f["on_shelf"] + f["rolling"]
+			f["total_production"] = shelf_production + f["production"]
+		f["ordered"] = ordered.get((f["variety"], f["length"]), 0.0)
+	return forecast, harvest_days
+
+
+@frappe.whitelist()
+def get_balances(
+	delivery_date: str | None = None,
+	farm: str | None = None,
+	week: str | None = None,
+	varieties: str | list | None = None,
+):
+	"""What get_board shows for these varieties only: their balances and what is left of their forecast. The page asks
+	for the varieties just confirmed and puts the values in place, without reading the board again."""
+	farm = farm or _default_farm()
+	wanted = {str(v) for v in frappe.parse_json(varieties) or [] if v}
+	if not wanted:
+		return {"success": True, "pools": [], "forecast": []}
+	week, _all_days, _closed, days = _board_days(delivery_date, week, farm)
+	if week:
+		pools = _build_pools_week(days, farm, only_variety=tuple(sorted(wanted)))
+	else:
+		pools = [p for v in sorted(wanted) for p in _build_pools(days[0], farm, only_variety=v)]
+	forecast, _harvest_days = _forecast_left(days, farm, pools, varieties=wanted)
+	return {"success": True, "pools": pools, "forecast": [f for f in forecast if f["variety"] in wanted]}
+
+
 @frappe.whitelist()
 @_with_greenhouses
 def get_board(
@@ -991,25 +1085,12 @@ def get_board(
 	"""The four numbers and the list of varieties and lengths, most urgent first. With `week`, every delivery day of
 	that week (see _build_pools_week)."""
 	farm = farm or _default_farm()
-	if week:
-		week, days = _week(week)
-	else:
-		days = [_day(delivery_date)]
-	# a passed or closed delivery day takes no more confirmations: in a week its orders and lines leave the lists;
-	# a day picked on its own still shows them (confirm_lines refuses a passed day)
-	closed = _closed_days(days, farm)
-	all_days = days
-	days = [d for d in days if d not in closed] or days
+	week, all_days, closed, days = _board_days(delivery_date, week, farm)
 	day = days[0]
-	# Stock that has reached the shelf since the last visit takes over from the expected harvest -- held for the
-	# lines, so only when a planner opens the board, never for anyone else who can read it.
-	snapshot = plans.ShelfSnapshot()  # the shelves read once for the whole week
-	for d in days if set(PLANNERS) & set(frappe.get_roles()) else []:
-		plan_name = _plan_name(d, farm)
-		if plan_name and frappe.db.exists(
-			"Allocation Confirmation", {"plan": plan_name, "source": "Virtual", "status": "Planned"}
-		):
-			plans.convert_virtual(d, farm, snapshot)
+	# Stock that has reached the shelf since the last visit takes over from the expected harvest. In the background: a
+	# page that is read holds no locks on the lines other planners are confirming.
+	if set(PLANNERS) & set(frappe.get_roles()):
+		_convert_behind(days, farm)
 	pools = _build_pools_week(days, farm) if week else _build_pools(day, farm)
 	kpis = {
 		"lines": sum(p["lines"] for p in pools),
@@ -1046,22 +1127,7 @@ def get_board(
 		x["crop"] = crop_of.get(group_of.get(x["variety"])) or ""
 		x["kinds"] = sorted(kinds.get((x["variety"], x["length"])) or [])
 	kpis["confirmed_lines"] = len({c.sales_order_item for c in _confs})
-	ordered = {(x["variety"], x["length"]): x for x in pools}
-	forecast, harvest_days = _forecast_supply(days, farm)
-	# stems already confirmed on the harvest are taken off the forecast: the next order of the variety sees what is left
-	promised = _expected_confirmed(farm, max(days))
-	for f in forecast:
-		took = promised.get((f["variety"], f["length"]), 0.0)
-		if took:
-			# promised from the harvest; what the harvest left to come cannot cover (it was cut and is on the
-			# shelf already) comes off the shelf
-			shelf = f["on_shelf"]
-			f["on_shelf"] = round(max(0.0, shelf - max(0.0, took - f["rolling"])))
-			shelf_production = round(max(0.0, shelf - max(0.0, took - f["production"])))
-			f["rolling"] = round(max(0.0, f["rolling"] - took))
-			f["production"] = round(max(0.0, f["production"] - took))
-			f["total"] = f["on_shelf"] + f["rolling"]
-			f["total_production"] = shelf_production + f["production"]
+	forecast, harvest_days = _forecast_left(days, farm, pools)
 	for row in frappe.get_all(
 		"Item",
 		filters={"name": ("in", list({f["variety"] for f in forecast} - set(group_of)) or [""])},
@@ -1069,8 +1135,6 @@ def get_board(
 	):
 		group_of[row.name] = row.item_group
 	for f in forecast:
-		p = ordered.get((f["variety"], f["length"]))
-		f["ordered"] = p["still_to_plan"] if p else 0.0
 		f["crop"] = crop_of.get(group_of.get(f["variety"])) or ""
 	forecast.sort(key=lambda f: (-f["total"], f["variety"], f["length"]))
 	kpis["planned_pct"] = round(100.0 * kpis["lines_planned"] / kpis["lines"]) if kpis["lines"] else None
@@ -1291,13 +1355,14 @@ def _expected_confirmed(farm, last_day):
 	return out
 
 
-def _forecast_supply(days, farm, only=None):
+def _forecast_supply(days, farm, only=None, varieties=None):
 	"""[{variety, length, on_shelf, rolling, production, total, total_production}] for every variety, ordered or
 	not: what is free on the sales farm's shelves (and received, not shelved yet) now, and what every harvest day
 	from today to the last delivery day less the harvest lead is forecast to bring. Today counts only what is
 	still to be cut, plus what was cut and not received yet (the rest is already on the shelf). `only`: the
-	(variety, length) pairs wanted, read for those varieties only."""
-	varieties = {k[0] for k in only} if only is not None else None
+	(variety, length) pairs wanted, read for those varieties only; `varieties`: these, at every length."""
+	if only is not None:
+		varieties = {k[0] for k in only}
 	farms = tuple(_growing_farms(farm) or ())
 	first = getdate(today())
 	last = max(getdate(d) for d in days) - timedelta(days=plans.HARVEST_LEAD_DAYS)
@@ -2069,7 +2134,7 @@ def rolling_forecast(variety, length, day, farm):
 
 def _rolling_by_pool(day, farm, varieties):
 	"""{(variety, length): rolling forecast} for the varieties, in one query (see rolling_forecast). `None`: every
-	variety harvested on those days."""
+	variety harvested on those days. The past harvests are read ahead and kept (received.past_harvests)."""
 	if varieties is not None and not varieties:
 		return {}
 	cut = getdate(day) - timedelta(days=plans.HARVEST_LEAD_DAYS)
@@ -2077,33 +2142,15 @@ def _rolling_by_pool(day, farm, varieties):
 	farms = tuple(_stock_farms(farm)) or ("",)
 
 	def load():
-		# every variety of those past cutting days at once, kept a while: they are past days, so switching
-		# from one variety to another reads them from the cache instead of the stock ledger again
-		key = "sa2_rolling:{0}:{1}".format(cut, ",".join(farms))
-		kept = frappe.cache.get_value(key)
-		if kept is None:
-			rows = frappe.db.sql(
-				"""SELECT sed.item_code, COALESCE(NULLIF(sed.custom_stem_length, ''), se.custom_stem_length, '') AS len,
-				          SUM(sed.transfer_qty)
-				   FROM `tabStock Entry` se
-				   INNER JOIN `tabStock Entry Detail` sed ON sed.parent = se.name
-				   WHERE se.stock_entry_type = 'Harvesting' AND se.docstatus = 1
-				     AND se.posting_date IN %(d)s
-				     AND IFNULL(se.custom_farm, se.farm) IN %(f)s
-				   GROUP BY sed.item_code, len""",
-				{"d": tuple(days), "f": farms},
-			)
-			kept = [[v, ln, flt(t)] for v, ln, t in rows]
-			frappe.cache.set_value(key, kept, expires_in_sec=ROLLING_KEPT)
-		return {(v, ln): t / len(days) for v, ln, t in kept if varieties is None or v in varieties}
+		out = defaultdict(float)
+		for f, v, ln, stems in received.past_harvests(days):
+			if f in farms and (varieties is None or v in varieties):
+				out[(v, ln)] += stems / len(days)
+		return dict(out)
 
 	return _memo(
 		("rolling", str(cut), farms, tuple(sorted(varieties)) if varieties is not None else None), load
 	)
-
-
-#: Seconds the past cutting days' harvests are kept for the rolling forecast.
-ROLLING_KEPT = 900
 
 
 def _line_view(day, farm, pool, rows, longer, sup, rolling, to_cut, week=None):
@@ -2554,7 +2601,16 @@ def confirm_lines(
 		if want > 0:
 			plans.apply_team_to_group(info["mix_key"], line_team)
 		_log_confirmed(ln, item, before, want, line_team, stock_farm, length)
-		done.append({"soi": soi, "held": held, "expected": rest, "team": line_team, "farm": stock_farm})
+		done.append(
+			{
+				"soi": soi,
+				"variety": ln.item_code,
+				"held": held,
+				"expected": rest,
+				"team": line_team,
+				"farm": stock_farm,
+			}
+		)
 	for so in {_line(x["soi"]).parent for x in done}:
 		set_processing_farm(so)
 	for p_ in plan_of.values():
