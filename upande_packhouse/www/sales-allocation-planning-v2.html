@@ -275,7 +275,9 @@
   .pg-ghname{display:flex;flex-direction:column;justify-content:center;height:40px;font-size:13px;white-space:nowrap}
   .pg-ghname small{font-size:11px;color:var(--ax-mute)}
   .pg-ghname .pg-o-gh{width:96px;height:32px}
-  .pg-ghtot{display:block;margin-top:2px;font-size:12px}
+  .pg-ghname small.ph-bad{color:var(--bad,#B3261E);font-weight:600}
+  .pg-ghsum{height:24px;line-height:24px;font-size:12px;white-space:nowrap;color:var(--ax-mute)}
+  .pg-ghsum.ph-bad{color:var(--bad,#B3261E);font-weight:600}
   .pg-ghin{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:2px 0;font-size:12px;white-space:nowrap}
   .pg-ghin small{color:var(--ax-mute)}
   .pg-ghin .pg-o-gh{width:84px;height:30px}
@@ -654,9 +656,10 @@
     Object.values(x).forEach((v) => { if (v && typeof v === "object") sfKeep(v); });
   };
   const pgCall = (method, args, opts) => pgCallRaw(method, args, opts).then((r) => { if (S.orderKind === "seafreight" && r) sfKeep(r); return r; });
+  // shared out by what each greenhouse can still cut before delivery (its forecast when none can)
   const sfSplit = (stems, gs) => {
-    const w = {};
-    gs.forEach((g) => (w[g.name] = +g.forecast || 0));
+    const w = {}, by = gs.some((g) => +g.can > 0) ? "can" : "forecast";
+    gs.forEach((g) => (w[g.name] = +g[by] || 0));
     let tot = Object.values(w).reduce((a, v) => a + v, 0);
     if (tot <= 0) { gs.forEach((g) => (w[g.name] = 1)); tot = gs.length; }
     const out = {};
@@ -664,6 +667,20 @@
     let rest = stems - Object.values(out).reduce((a, v) => a + v, 0);
     Object.keys(w).sort((a, b) => w[b] - w[a]).forEach((k) => { if (rest > 0 && w[k] > 0) { out[k] += 1; rest -= 1; } });
     return out;
+  };
+  // the stems just confirmed are no longer free in their greenhouse for the other orders delivering that day or later
+  const sfTake = (lines) => {
+    const of = {};
+    ((board && board.orders) || []).forEach((o) => o.lines.forEach((x) => (of[x.soi] = { variety: x.variety, day: String(o.delivery_date) })));
+    lines.forEach((l) => (l.greenhouses || []).forEach((c) => {
+      const me = of[l.sales_order_item];
+      Object.keys(S.sfOpts).forEach((soi) => {
+        const x = of[soi];
+        if (!me || !x || soi === l.sales_order_item || x.variety !== me.variety || x.day < me.day) return;
+        const g = S.sfOpts[soi].greenhouses.find((y) => y.name === c.greenhouse);
+        if (g) { g.can = Math.max(0, (+g.can || 0) - c.stems); g.promised = (+g.promised || 0) + c.stems; }
+      });
+    }));
   };
   const sfGhOf = (soi) => (S.sfGh || {})[soi] || ((S.sfOpts || {})[soi] || {}).greenhouse || "";
   const ghSelect = (soi) => {
@@ -1245,8 +1262,8 @@
       const gs = ((S.sfOpts || {})[x.soi] || {}).greenhouses || [];
       if (!gs.length) return '<td><span class="ph-muted">No greenhouse grows it</span></td><td></td>';
       const split = sfSplit(Math.round(stems), gs);
-      return '<td>' + gs.map((g) => '<div class="pg-ghname">' + PH.esc(g.label) + "</div>").join("") + "</td>" +
-        "<td>" + gs.map((g) => '<div class="pg-ghname"><input class="ph-input pg-o-gh" type="number" min="0" step="1" data-gh="' + PH.esc(g.name) + '" value="' + (split[g.name] || 0) + '" aria-label="Stems to confirm from ' + PH.esc(g.label) + '"></div>').join("") + "</td>";
+      return '<td>' + gs.map((g) => '<div class="pg-ghname">' + PH.esc(g.label) + '<small data-can="' + PH.esc(g.name) + '"></small></div>').join("") + '<div class="pg-ghsum">Total</div></td>' +
+        "<td>" + gs.map((g) => '<div class="pg-ghname"><input class="ph-input pg-in pg-o-gh" type="number" min="0" step="1" data-gh="' + PH.esc(g.name) + '" value="' + (split[g.name] || 0) + '" aria-label="Stems to confirm from ' + PH.esc(g.label) + '"></div>').join("") + '<div class="pg-ghsum pg-ghtot"></div></td>';
     };
     const head = '<thead><tr><th>Variety</th><th class="is-num">Ordered</th><th class="is-num">Rolling forecast</th><th class="is-num">Production forecast</th>' + (sfOrder ? "<th>Greenhouse</th>" : '<th class="is-num">Total stock</th>') + '<th>Confirm</th><th>Team</th><th class="pg-act"></th></tr></thead>';
     const fcCells = (x) => {
@@ -1293,10 +1310,30 @@
     // the stems box and the greenhouse boxes follow each other: a total typed is split again by forecast, a
     // greenhouse changed makes the total
     // only the greenhouses on the farms where the row's team packs take stems
+    // what each greenhouse can cut beside its stems, red when it is asked for more: a variety on several lines of
+    // the order asks the same greenhouse for all of them. Under the boxes, the stems entered of those needed.
+    const rowsGh = [];
+    const paintGh = () => {
+      const asked = {}, v = (i) => Math.max(0, Math.round(+i.value || 0));
+      rowsGh.forEach((r) => r.ghs.forEach((i) => { const k = r.variety + "|" + i.dataset.gh; asked[k] = (asked[k] || 0) + v(i); }));
+      rowsGh.forEach((r) => {
+        r.ghs.forEach((i) => {
+          const g = r.all.find((y) => y.name === i.dataset.gh), el = PH.$$("[data-can]", r.tr).find((y) => y.dataset.can === g.name);
+          const can = +g.can || 0, want = asked[r.variety + "|" + g.name], over = v(i) > 0 && want > can;
+          el.textContent = (can || g.promised ? "can cut " + n(can) : "no forecast") + (over && can ? " · " + n(want - can) + " too many" : "");
+          el.title = "Forecast to be cut from today to the day before delivery" + (g.promised ? ", less " + n(g.promised) + " stems planned for other sea freight orders" : "");
+          el.classList.toggle("ph-bad", over);
+        });
+        const sum = r.ghs.reduce((a, i) => a + v(i), 0), need = r.total(), tot = r.tr.querySelector(".pg-ghtot");
+        tot.textContent = n(sum) + " of " + n(need);
+        tot.classList.toggle("ph-bad", sum !== need);
+      });
+    };
     const splitRow = (tr, soi, stems, team, total) => {
       const ghs = PH.$$(".pg-o-gh", tr);
       if (!ghs.length) return;
       const all = ((S.sfOpts || {})[soi] || {}).greenhouses || [];
+      rowsGh.push({ tr, ghs, all, total, variety: o.lines.find((y) => y.soi === soi).variety });
       const allowed = () => { const f = teamFarms(team && team.value); return all.filter((g) => !f || !g.farm || f.includes(g.farm)); };
       // the greenhouses typed in keep their stems (never more than the line has left); the rest of the line goes
       // to the others, by forecast
@@ -1317,6 +1354,7 @@
           if (!on) i.value = 0;
           else if (!typed.has(i.dataset.gh)) i.value = sp[i.dataset.gh] || 0;
         });
+        paintGh();
       };
       if (stems) stems.addEventListener("change", () => { typed.clear(); fit(); });
       ghs.forEach((i) => i.addEventListener("input", () => fit(i)));
@@ -1332,18 +1370,6 @@
     const boxesIn = (head) => Math.max(0, Math.round(+head.querySelector(".pg-o-boxes").value || 0));
     if (sfOrder) PH.$$("#pg-detail tr.pg-mixhead").forEach((head) => mixes[head.dataset.group].forEach((x) =>
       splitRow(mixRow(x), x.soi, head.querySelector(".pg-o-boxes"), head.querySelector(".pg-o-team"), () => mixStems(x, boxesIn(head)))));
-    PH.$$("#pg-detail tr[data-soi]").forEach((tr) => {
-      const ghs = PH.$$(".pg-o-gh", tr), tot = tr.querySelector(".pg-ghtot");
-      if (!ghs.length || !tot || tr.querySelector(".pg-o-stems")) return;
-      const x = o.lines.find((y) => y.soi === tr.dataset.soi);
-      const paint = () => {
-        const sum = ghs.reduce((a, g) => a + Math.max(0, Math.round(+g.value || 0)), 0);
-        tot.textContent = n(sum) + " of " + n(Math.round(x.left)) + " · " + n(x.per_box || 0) + " a box";
-        tot.classList.toggle("ph-bad", sum > Math.round(x.left));
-      };
-      ghs.forEach((i) => i.addEventListener("input", paint));
-      paint();
-    });
     const housesOf = (tr) => PH.$$(".pg-o-gh", tr).map((i) => ({ greenhouse: i.dataset.gh, stems: Math.max(0, Math.round(+i.value || 0)) })).filter((g) => g.stems > 0);
     const lineOf = (tr) => {
       const ghs = PH.$$(".pg-o-gh", tr);
@@ -2726,6 +2752,7 @@
       // the confirmed lines leave the page at once. The board is not read again: the server works out the new
       // balances of the varieties confirmed and they are put in place (readBalances)
       made.push(...r.lines);
+      if (S.orderKind === "seafreight") sfTake(lines);
       Object.values(poolCache).forEach((x) => { if (x.pool !== pool) markPool(x.pool, r.lines); });
       if (pool) { markPool(pool, r.lines); drawPool(); }
       if (board) { markBoard(board, r.lines); drawKpis(); }
