@@ -1240,11 +1240,11 @@
     const sfOrder = S.orderKind === "seafreight";
     const stemsCell = (x) => '<td><input class="ph-input pg-in pg-o-stems" type="number" min="0" max="' + Math.round(x.left) + '" step="' + (Math.round(x.per_box) || 1) + '" value="' + Math.round(x.left) + '" aria-label="Stems to confirm for ' + PH.esc(x.variety) + '"><small>' + n(x.per_box || 0) + " a box</small></td>";
     // Sea freight: each greenhouse growing the variety on its own row, its stems to confirm beside it
-    const confirmCells = (x) => {
+    const confirmCells = (x, stems = x.left) => {
       if (!sfOrder) return stemsCell(x);
       const gs = ((S.sfOpts || {})[x.soi] || {}).greenhouses || [];
       if (!gs.length) return '<td><span class="ph-muted">No greenhouse grows it</span></td><td></td>';
-      const split = sfSplit(Math.round(x.left), gs);
+      const split = sfSplit(Math.round(stems), gs);
       return '<td>' + gs.map((g) => '<div class="pg-ghname">' + PH.esc(g.label) + "</div>").join("") + "</td>" +
         "<td>" + gs.map((g) => '<div class="pg-ghname"><input class="ph-input pg-o-gh" type="number" min="0" step="1" data-gh="' + PH.esc(g.name) + '" value="' + (split[g.name] || 0) + '" aria-label="Stems to confirm from ' + PH.esc(g.label) + '"></div>').join("") + "</td>";
     };
@@ -1258,6 +1258,8 @@
       '<td><select class="ph-select pg-o-team" aria-label="Team for ' + PH.esc(x.variety) + '">' + teamOptions(x.team) + "</select></td>" +
       '<td class="pg-act">' + subBtn(x.soi) + '<button type="button" class="ph-btn ph-btn--primary ph-btn--sm" data-o-line="' + PH.esc(x.soi) + '">Confirm</button></td></tr>').join("");
     fillsOf = {};
+    // the stems of a mix's variety for the boxes of the mix to confirm
+    const mixStems = (x, boxes) => Math.round(Math.min(x.ordered - x.allocated, boxes ? boxes * (x.per_box || 0) || x.left : 0));
     const mRows = Object.keys(mixes).map((k) => {
       const m = mixes[k], boxes = Math.max(...m.map((x) => x.boxes || 0));
       // the boxes of the mix a forecast fills: its scarcest variety against the mix ratio (stems a box)
@@ -1279,7 +1281,7 @@
         '<td><input class="ph-input pg-in pg-o-boxes" type="number" min="0" max="' + boxes + '" step="1" value="' + boxes + '" aria-label="Boxes of the mix to confirm"><small>of ' + boxes + " boxes</small></td>" +
         '<td><select class="ph-select pg-o-team" aria-label="Team for the mix">' + teamOptions(m[0].team) + "</select></td>" +
         '<td class="pg-act"><button type="button" class="ph-btn ph-btn--primary ph-btn--sm" data-o-group="' + PH.esc(k) + '">Confirm the mix</button></td></tr>' +
-        m.map((x) => '<tr class="pg-subrow"><td>' + PH.esc(x.variety) + " " + PH.esc(x.length) + "<small>" + n(x.per_box) + " a box</small></td>" + fcCells(x) + (sfOrder ? "<td></td>" : "") + '<td></td><td></td><td class="pg-act">' + subBtn(x.soi) + "</td></tr>").join("");
+        m.map((x) => '<tr class="pg-subrow" data-mixline="' + PH.esc(x.soi) + '"><td>' + PH.esc(x.variety) + " " + PH.esc(x.length) + "<small>" + n(x.per_box) + " a box</small></td>" + fcCells(x) + (sfOrder ? confirmCells(x, mixStems(x, boxes)) : "<td></td>") + '<td></td><td class="pg-act">' + subBtn(x.soi) + "</td></tr>").join("");
     }).join("");
     PH.set($("pg-detail"), '<div class="apx-card apx-vhead"><div class="apx-vhead__top"><h2>' + PH.esc(o.customer || "") + "</h2><span>" + PH.esc(o.order_name || "") + " · " + PH.esc(o.sales_order) + " · delivery " + PH.fmt.date(o.delivery_date, true) + "</span></div>" +
       '<div class="pg-mixfoot" style="justify-content:flex-start;padding:4px 0 0"><label>Team for the whole order <select id="pg-o-allteam" class="ph-select">' + teamOptions("") + "</select></label>" +
@@ -1291,12 +1293,10 @@
     // the stems box and the greenhouse boxes follow each other: a total typed is split again by forecast, a
     // greenhouse changed makes the total
     // only the greenhouses on the farms where the row's team packs take stems
-    PH.$$("#pg-detail tr[data-soi]").forEach((tr) => {
-      const ghs = PH.$$(".pg-o-gh", tr), stems = tr.querySelector(".pg-o-stems"), team = tr.querySelector(".pg-o-team");
+    const splitRow = (tr, soi, stems, team, total) => {
+      const ghs = PH.$$(".pg-o-gh", tr);
       if (!ghs.length) return;
-      const all = ((S.sfOpts || {})[tr.dataset.soi] || {}).greenhouses || [];
-      const x = o.lines.find((y) => y.soi === tr.dataset.soi);
-      const total = () => (stems ? Math.max(0, Math.round(+stems.value || 0)) : Math.round((x && x.left) || 0));
+      const all = ((S.sfOpts || {})[soi] || {}).greenhouses || [];
       const allowed = () => { const f = teamFarms(team && team.value); return all.filter((g) => !f || !g.farm || f.includes(g.farm)); };
       // the greenhouses typed in keep their stems (never more than the line has left); the rest of the line goes
       // to the others, by forecast
@@ -1322,7 +1322,16 @@
       ghs.forEach((i) => i.addEventListener("input", () => fit(i)));
       if (team) team.addEventListener("change", () => { typed.clear(); fit(); });
       fit();
+    };
+    PH.$$("#pg-detail tr[data-soi]").forEach((tr) => {
+      const x = o.lines.find((y) => y.soi === tr.dataset.soi), stems = tr.querySelector(".pg-o-stems");
+      splitRow(tr, tr.dataset.soi, stems, tr.querySelector(".pg-o-team"), () => (stems ? Math.max(0, Math.round(+stems.value || 0)) : Math.round((x && x.left) || 0)));
     });
+    // a mix: each variety's stems for the boxes typed, split over its own greenhouses where the mix's team packs
+    const mixRow = (x) => PH.$$("#pg-detail tr[data-mixline]").find((tr) => tr.dataset.mixline === x.soi);
+    const boxesIn = (head) => Math.max(0, Math.round(+head.querySelector(".pg-o-boxes").value || 0));
+    if (sfOrder) PH.$$("#pg-detail tr.pg-mixhead").forEach((head) => mixes[head.dataset.group].forEach((x) =>
+      splitRow(mixRow(x), x.soi, head.querySelector(".pg-o-boxes"), head.querySelector(".pg-o-team"), () => mixStems(x, boxesIn(head)))));
     PH.$$("#pg-detail tr[data-soi]").forEach((tr) => {
       const ghs = PH.$$(".pg-o-gh", tr), tot = tr.querySelector(".pg-ghtot");
       if (!ghs.length || !tot || tr.querySelector(".pg-o-stems")) return;
@@ -1335,29 +1344,40 @@
       ghs.forEach((i) => i.addEventListener("input", paint));
       paint();
     });
+    const housesOf = (tr) => PH.$$(".pg-o-gh", tr).map((i) => ({ greenhouse: i.dataset.gh, stems: Math.max(0, Math.round(+i.value || 0)) })).filter((g) => g.stems > 0);
     const lineOf = (tr) => {
       const ghs = PH.$$(".pg-o-gh", tr);
       if (ghs.length) {
         const x = o.lines.find((y) => y.soi === tr.dataset.soi), team = tr.querySelector(".pg-o-team").value;
-        const greenhouses = ghs.map((i) => ({ greenhouse: i.dataset.gh, stems: Math.max(0, Math.round(+i.value || 0)) })).filter((g) => g.stems > 0);
+        const greenhouses = housesOf(tr);
         const total = greenhouses.reduce((a, g) => a + g.stems, 0);
         return { sales_order_item: x.soi, stems: Math.min(Math.round(x.left), total), team, stock_farm: x.stock_farm || S.farm, greenhouses };
       }
       const x = o.lines.find((y) => y.soi === tr.dataset.soi), team = tr.querySelector(".pg-o-team").value;
+      // sea freight no greenhouse grows: sent on without one, so go() says so
+      if (sfOrder) return { sales_order_item: x.soi, stems: Math.round(x.left), team, stock_farm: x.stock_farm || S.farm };
       const typed = Math.max(0, Math.round(+tr.querySelector(".pg-o-stems").value || 0));
       const whole = x.per_box > 0 && typed > 0 ? Math.ceil(typed / x.per_box - 1e-9) * x.per_box : typed;
       return { sales_order_item: x.soi, stems: Math.min(x.left, whole), team, stock_farm: x.stock_farm || S.farm };
     };
     const mixOf = (tr) => {
       const m = mixes[tr.dataset.group], team = tr.querySelector(".pg-o-team").value;
-      const boxes = Math.max(0, Math.round(+tr.querySelector(".pg-o-boxes").value || 0));
-      return m.map((x) => ({ sales_order_item: x.soi, stems: Math.round(Math.min(x.ordered - x.allocated, boxes ? boxes * (x.per_box || 0) || x.left : 0)), team, stock_farm: x.stock_farm || S.farm }));
+      const boxes = boxesIn(tr);
+      return m.map((x) => ({ sales_order_item: x.soi, stems: mixStems(x, boxes), team, stock_farm: x.stock_farm || S.farm, ...(sfOrder ? { greenhouses: housesOf(mixRow(x)) } : {}) }));
     };
     const go = (items) => {
       const missing = items.find((x) => x.stems > 0 && !x.team);
       if (missing) return PH.toast("Choose a team for every line first.", "bad");
       const send = items.filter((x) => x.stems > 0);
       if (!send.length) return PH.toast("Nothing to confirm.", "bad");
+      // sea freight: every stem is cut in a greenhouse (a mix is packed whole, so none of its varieties may be short)
+      const cut = (x) => (x.greenhouses || []).reduce((a, g) => a + g.stems, 0);
+      const short = sfOrder && send.find((x) => cut(x) !== x.stems);
+      if (short) {
+        const v = o.lines.find((y) => y.soi === short.sales_order_item).variety;
+        if (!(((S.sfOpts || {})[short.sales_order_item] || {}).greenhouses || []).length) return PH.toast("No greenhouse grows " + v + ", so it cannot be confirmed.", "bad");
+        return PH.toast(cut(short) ? v + ": the greenhouses add up to " + n(cut(short)) + " of " + n(short.stems) + " stems." : "No greenhouse grows " + v + " where team " + short.team + " packs. Choose another team.", "bad");
+      }
       save(send);
     };
     PH.$$("#pg-detail [data-o-line]").forEach((b) => (b.onclick = () => go([lineOf(b.closest("tr"))])));
